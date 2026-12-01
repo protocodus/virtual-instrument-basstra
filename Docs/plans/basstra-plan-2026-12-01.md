@@ -81,7 +81,13 @@ ring; MPE channels 2-16 each own a string; Lookahead as Electry.
    circuit-modelled)"). The amp, cab, mic and room core is shared with
    Electry, which leads it, in the owner's shared DSP repository
    `protocodus/dsp-shared-lib` (created 2026-12-01); Basstra takes it from
-   there and keeps no copy of its own. Basstra adds its own three amps and cabs,
+   there and keeps no copy of its own. Each microphone can be switched off
+   and the sound goes mono (owner, 2026-12-01, by way of the panel thread):
+   a saved On/Off per microphone, both on by default; with one off, the
+   other feeds both outputs. Copying one channel's microphone to the other
+   leaves On/Off as it is, and an off microphone's controls stay editable,
+   dimmed. Both off is still open (silence is proposed).
+   Basstra adds its own three amps and cabs,
    proposed as the Ampeg B-15N with its 1x15, the Ampeg SVT with its 8x10
    and a solid-state Gallien-Krueger 800RB with a 4x10.
 7. **The Rack device.** The panel (within 9U, decision 5), patches, the README demos and local
