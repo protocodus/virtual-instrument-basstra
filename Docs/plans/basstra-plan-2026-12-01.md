@@ -22,7 +22,7 @@ work.
 | 2 | Built-in amp | A high-quality amp shared with Electry (owner, 2026-12-01, superseding "ok lets add basic builtin amp"): "HIGH QUALITY amp, circuit-modelled after real popular amps (3 models are enough) and cabs - if we can avoid IR, it is better, we should be able to model amp + room + mics (angle, position, distance, type) for each channel LR"; the room "a nice, cozy, living-room like studio with amazing acoustics" |
 | 3 | Front end | Rack-first (standard P4), the code ready for a plug-in |
 | 4 | Panel names | Generic: P, J, Active, Short |
-| 5 | Panel layout | Electry's layout with a bass on it; with the amp, the 11U layout with Amp and Cab sections (Pencil Option C), to grow Mic and Room sections for the amp of decision 2 |
+| 5 | Panel layout | Electry's layout with a bass on it, within Reason's 9U limit: Pencil Option C's 11U layout with Amp and Cab sections cannot ship, so the amp's controls (amp, cab, microphones, room) take a page of the panel as Electry's do |
 | 6 | Repository | `protocodus/virtual-instrument-basstra`, public (owner, 2026-12-01: "make the repo public"); nothing reaches `main` until the owner approves |
 | 7 | Effects | None (owner, 2026-12-01: "i do nto want FX - just transparent limiter (as an insurance) + amp + cab sims. no rev, delay, nothing else"): after the amp and cab only a transparent safety limiter; the studio compressor Electry's engine brought goes |
 
@@ -74,9 +74,15 @@ ring; MPE channels 2-16 each own a string; Lookahead as Electry.
 6. **The amp.** Three bass amps circuit-modelled from their published
    schematics, their cabinets, and the studio room with two microphones
    (type, distance, position and angle for each of the left and right
-   channels), all modelled rather than convolved. The amp, cab, mic and room
-   core is shared with Electry, which builds it for guitar; Basstra adds
-   its own three amps and cabs.
+   channels), all modelled rather than convolved, with clean, overdrive and
+   distortion channels, also circuit-modelled (owner, 2026-12-01: "amp can
+   also have clean and dist channel (clean, overdrive, distortion, also
+   circuit-modelled)"). The amp, cab, mic and room core is shared with
+   Electry, which leads it (a portfolio master under the Rack repository's
+   `Tools/portfolio/Source/DSP/Amp/`, copied byte for byte into
+   `Source/DSP/Amp/`); Basstra adds its own three amps and cabs,
+   proposed as the Ampeg B-15N with its 1x15, the Ampeg SVT with its 8x10
+   and a solid-state Gallien-Krueger 800RB with a 4x10.
 7. **The Rack device.** The 11U panel, patches, the README demos and local
    checks; a `d1` build for the owner to play in Reason.
 8. **Release.** An `f1` build, the Shop copy and images, and the website page.
