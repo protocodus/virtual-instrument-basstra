@@ -25,6 +25,7 @@ work.
 | 5 | Panel layout | Electry's layout with a bass on it, within Reason's 9U limit: Pencil Option C's 11U layout with Amp and Cab sections cannot ship, so the amp's controls (amp, cab, microphones, room) take a page of the panel as Electry's do |
 | 6 | Repository | `protocodus/virtual-instrument-basstra`, public (owner, 2026-12-01: "make the repo public"); nothing reaches `main` until the owner approves |
 | 7 | Effects | None (owner, 2026-12-01: "i do nto want FX - just transparent limiter (as an insurance) + amp + cab sims. no rev, delay, nothing else"): after the amp and cab only a transparent safety limiter; the studio compressor Electry's engine brought goes |
+| 8 | Shared DSP | Reuse before writing (owner, 2026-12-01: "the goal is that we do not implement the same things over and over if we already have good quality ones"): whatever `protocodus/dsp-shared-lib` holds that the bass needs (the amp, cab, microphones and room, and any string, pickup, circuit or limiter code moved there from Electry or the Acu family), Basstra builds on rather than keeping a copy |
 
 ## On every bass
 
@@ -83,7 +84,7 @@ ring; MPE channels 2-16 each own a string; Lookahead as Electry.
    there and keeps no copy of its own. Basstra adds its own three amps and cabs,
    proposed as the Ampeg B-15N with its 1x15, the Ampeg SVT with its 8x10
    and a solid-state Gallien-Krueger 800RB with a 4x10.
-7. **The Rack device.** The 11U panel, patches, the README demos and local
+7. **The Rack device.** The panel (within 9U, decision 5), patches, the README demos and local
    checks; a `d1` build for the owner to play in Reason.
 8. **Release.** An `f1` build, the Shop copy and images, and the website page.
 
