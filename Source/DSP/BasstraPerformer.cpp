@@ -15,11 +15,14 @@ bool inCompass(int note) noexcept
     return note >= BasstraPerformer::lowestNote && note <= BasstraPerformer::highestNote;
 }
 
-// A key under the compass has one string: the E made longer.
+// A key past the compass has one string: the E made longer or the G
+// shorter.
 bool stringTakes(int s, int note) noexcept
 {
     if (note < BasstraPerformer::lowestNote)
         return s == 0;
+    if (note > BasstraPerformer::highestNote)
+        return s == BasstraEngine::stringCount - 1;
     return note >= openNote[s] && note - openNote[s] <= BasstraPerformer::frets;
 }
 constexpr double scale = BassString::scaleMetres;
@@ -457,16 +460,15 @@ constexpr double latchedVibratoSemitones = 0.34;
 constexpr double memberBendSemitones = 48.0;
 constexpr double maximumFingerBend = 4.0;
 
-// The host reads 10 V at the jack as full scale. The portfolio's look-ahead
-// peak limiter (OutputStage.h) holds the output at or under outputCeiling
-// there, with no distortion: the owner asked for headroom without clipping
-// (2026-11-23). It replaced a tanh knee from -3.1 dBFS, which distorted the
-// hardest strums it bent.
-constexpr double jackToHost = 0.1;
-// The shared limiter's ceiling is -1.5 dBFS. A direct guitar's pick attacks
-// stand 9 to 11 dB over its meter reading, and the owner asked for ordinary
-// playing at -11 VU with the limiter left out of it (2026-11-25), which
-// needs the ceiling at -0.5 dBFS. A limiter's gain depends only on its input
+// The host reads voltsAtFullScale at the jack as full scale (the header has
+// the level it sets). The portfolio's look-ahead peak limiter (OutputStage.h)
+// holds the output at or under outputCeiling there, with no distortion:
+// Electry's owner asked for headroom without clipping (2026-11-23).
+constexpr double jackToHost = 1.0 / BasstraPerformer::voltsAtFullScale;
+// The shared limiter's ceiling is -1.5 dBFS. Electry's owner asked for
+// ordinary playing at -11 VU with the limiter left out of it (2026-11-25),
+// which needs the ceiling at -0.5 dBFS: the bass's ordinary fingered notes
+// peak 9.6 dB over their reading, at -1.4 dBFS (BasstraLevels). A limiter's gain depends only on its input
 // over its ceiling, so the signal goes through it that much lower and comes
 // back up.
 constexpr float jackToLimiter =

@@ -37,27 +37,29 @@ struct BasstraControls
     }
 };
 
-// MIDI to a bassist's hands. Notes 28 to 63 sound at concert pitch on the
-// four strings and 20 frets; 23 to 27, under the open E, sound on the E
-// slackened to the key, as a detuned string does. Keyswitches sit below the
-// notes, on 0 to 22 (C-2 to A#-1 in Reason's names):
+// MIDI to a bassist's hands. Every key of a piano, A0 to C8 (21 to 108),
+// sounds at its own pitch (the owner's rule for every device; the Rack
+// repository's rack-extension skill). Notes 28 to 63 sound at concert pitch
+// on the four strings and 20 frets; 21 to 27, under the open E, sound on
+// the E made longer, and 64 to 108 on the G made shorter than its 20th
+// fret, at its own tension: no bass reaches them. Keyswitches sit below
+// A0, on 0 to 20 (C-2 to G#-1 in Reason's names):
 //   0 to 8 latch Normal, Ghost (a dead note), Legato (hammer-on and
 //     pull-off), Slide, Harmonic, Bend (struck a whole tone low and bent up
 //     to the note), Slide in (slid up into the note from below), Vibrato (a
 //     fretted note the hand rocks as channel pressure's median player does)
 //     and Half bend (struck a semitone low);
-//   10 latches plucking with the fingers, the default; 12 and 13 latch the
+//   9 latches plucking with the fingers, the default; 11 and 12 latch the
 //     pick, Downstrokes and Alternate strokes (down from rest, alternating
 //     while the hand keeps moving);
-//   16, held, lays both hands across the strings: it stops what rings, and
+//   15, held, lays both hands across the strings: it stops what rings, and
 //     strokes under it are muted;
-//   18 to 21 solo the E to the G string while held. While any string is
+//   17 to 20 solo the E to the G string while held. While any string is
 //     soloed, every note goes to a soloed string that can play it, a free
 //     one first; only a note none of them can reach, or a chord's notes
 //     beyond them, go to the other strings, as they would without the solo.
-//   9 (Staccato), 11 (Thumb), 14 (Slap), 15 (Pop) and 17 (the B string's
-//     solo) are kept for what the plan brings later (Docs/plans) and do
-//     nothing yet.
+//   10 (Thumb), 13 (Slap), 14 (Pop, held) and 16 (the B string's solo) are
+//     kept for what the plan brings later (Docs/plans) and do nothing yet.
 // reset() starts the sound and the held keys again (Damp and the solos) and
 // keeps what the keyswitches latched.
 // On channel 1 the pitch wheel pulls the most recently plucked fretted
@@ -79,8 +81,8 @@ public:
     static constexpr int lowestNote = 28;
     static constexpr int highestNote = 63;
     static constexpr int frets = 20;
-    static constexpr int lowestKey = 23;
-    static constexpr int highestKey = highestNote;
+    static constexpr int lowestKey = 21;  // a piano's A0
+    static constexpr int highestKey = 108; // and its C8
     static constexpr double lookaheadSeconds = 0.050;
     // The pick's travel from one string to the next on a stroke of this
     // velocity (the stroke's mean), for a Strum setting: BasstraPerformer.cpp.
@@ -106,11 +108,11 @@ public:
         down,
         alternate
     };
-    static constexpr int fingerKey = 10;
-    static constexpr int pickDownKey = 12;
-    static constexpr int pickAlternateKey = 13;
-    static constexpr int dampKey = 16;
-    static constexpr int firstSoloKey = 18;
+    static constexpr int fingerKey = 9;
+    static constexpr int pickDownKey = 11;
+    static constexpr int pickAlternateKey = 12;
+    static constexpr int dampKey = 15;
+    static constexpr int firstSoloKey = 17;
     static constexpr int soloKeyEnd = firstSoloKey + BasstraEngine::stringCount; // one past the G's
     static_assert(soloKeyEnd <= lowestKey, "the keyswitches sit below the notes");
     static constexpr bool isPlayableKey(int note) noexcept
@@ -144,6 +146,13 @@ public:
     // What the output is delayed by: the lookahead's, when on, and the
     // output limiter's 2 ms.
     int latencySamples() const noexcept { return latency + limiter.DelaySamples(); }
+    // render() gives the jack's volts; the host reads this many as full
+    // scale. Electry's guitar takes 10 V, where its ordinary playing reads
+    // -11 VU on Reason's meter, as its owner asked (2026-11-25). The bass's
+    // reads -17.4 VU there, so its sibling takes it 6.42 dB hotter, at
+    // 4.78 V, and reads -11 VU too (Tools/BasstraLevels.cpp --typical -11).
+    // Front ends divide render()'s output by it.
+    static constexpr double voltsAtFullScale = 4.775292736576909;
     // The highest sample the output limiter lets through, of the host's
     // full scale: -0.5 dBFS.
     static constexpr double outputCeiling = 0.9440608762859234;

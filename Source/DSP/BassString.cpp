@@ -842,10 +842,7 @@ double BassString::damperPhaseDelay(double omega) const noexcept
             break;
         const double nextSigma = clamp(-std::log(mag) / loopSamples, 0.0, maxSigma);
         if (std::abs(nextSigma - sigma) < 1e-11)
-        {
-            sigma = nextSigma;
             break;
-        }
         sigma = nextSigma;
     }
     return clamp(-phase / omega, -2.0 * static_cast<double>(last), 0.0);
