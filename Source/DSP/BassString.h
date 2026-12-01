@@ -250,6 +250,8 @@ public:
                std::array<float, tapCount>& alongTop) noexcept;
     // The latest stroke set the swing along the top against its own.
     bool planesOpposed() const noexcept { return topDrive < 0.0f; }
+    // Where the latest stroke caught the string, metres from the bridge.
+    double pluckMetres() const noexcept { return pickMetres; }
     // A release or its high-passed tail is still driving the string.
     bool isDriven() const noexcept
     {

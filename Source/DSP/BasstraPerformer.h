@@ -174,7 +174,7 @@ private:
         double place = 1.0 / 3.0;
         bool fretted = false;   // pressed to the fret (not touching)
         bool released = false;  // let go, the finger still on it
-        bool handResting = false; // free, under the hand that let a note go
+        bool handResting = false; // free, under a resting hand
         double bend = 1.0;      // finger bend and vibrato, pitch ratio
         double wheelPull = 0.0, wheelMotion = 0.0; // finger travel in semitones and its smoothed target
         bool slide = false;
@@ -290,6 +290,9 @@ private:
     void stopRub(int stringIndex) noexcept;
     void release(int stringIndex) noexcept;
     void liftRestingHand() noexcept;
+    // The playing hands lie across every string but `struck` that holds no
+    // note (BasstraPerformer.cpp).
+    void restOnIdleStrings(int struck) noexcept;
     void dampStrings(bool down) noexcept;
     bool nextTiltOpposed() noexcept;
     static constexpr std::uint32_t tiltSeed = 0x9E3779B9u;
@@ -310,6 +313,11 @@ private:
     // The palm as the Palm mute key, the mod wheel and this stroke's
     // pressure off the Palm control (palmOffset) put it.
     void applyPalm() noexcept;
+    // The plucking hand on one string: the palm while the wheel holds it
+    // down, else a fingertip resting where it plucks on an open string it
+    // stopped (release), else off it.
+    void placePluckingHand(int stringIndex) noexcept;
+    void liftPluckingHand(int stringIndex) noexcept;
     void controlUpdate() noexcept;
 
     std::unique_ptr<BasstraEngine> guitar;
@@ -324,6 +332,10 @@ private:
     std::uint8_t solo = 0;
 
     std::array<StringState, BasstraEngine::stringCount> strings {};
+    // Open strings the plucking hand stopped and rests on (release). Kept
+    // apart from StringState, which every new note clears, because the
+    // fingertip stays until that string is played again.
+    std::array<bool, BasstraEngine::stringCount> pluckHandResting {};
     std::array<double, 16> channelBend {};
     // Channel 1's wheel pulls the last plucked string (controlUpdate).
     int lastPickedString = -1;

@@ -1,10 +1,16 @@
-// The performer as a guitarist: chord shapes on the strings a player would
-// use, strums that cross the strings in order and alternate, releases that
-// stop a note unless the pedal is down and quiet the free strings with it,
-// legato and slides on the ringing
-// string, harmonics at their pitch, pinch harmonics, the palm, the arm and
-// finger bends, the stroke and damping keyswitches, and the same sound
-// whatever the host's block size.
+// The performer as a bassist: shapes on the strings a bassist would use, the
+// fingers plucking from the lowest string up and the pick crossing down and
+// back, releases that stop a note unless the pedal is down and quiet the
+// free strings with it, legato and slides on the ringing string, harmonics
+// at their pitch, the palm, finger bends and the wheel's pull, the
+// keyswitches, the strings' balance and tuning at the ordinary stroke, and
+// the same sound whatever the host's block size.
+//
+// Where a check reads a recording, the recording is IDMT-SMT-Bass (Fraunhofer
+// IDMT, CC BY-NC-SA 4.0, read for analysis only and never committed): three
+// basses, every string at frets 0 to 12, at its first EQ setting. The
+// guitar's own readings (IDMT-SMT-Guitar's Stratocaster) stand where the
+// bass's recordings hold nothing to read, and say so.
 #include "DSP/BasstraPerformer.h"
 
 #include <algorithm>
@@ -22,6 +28,7 @@ namespace
 using basstra::BasstraEngine;
 using basstra::BasstraPerformer;
 using basstra::BassString;
+using Articulation = BasstraPerformer::Articulation;
 
 int failures = 0;
 
@@ -36,11 +43,41 @@ void check(bool condition, const char* what)
 
 constexpr double pi = 3.14159265358979323846;
 constexpr double rate = 48000.0;
+constexpr int strings = BasstraEngine::stringCount;
 // The output limiter's ceiling in volts (10 V is 0 dBFS), with float rounding.
-constexpr float ceilingVolts = 10.0f * static_cast<float>(basstra::BasstraPerformer::outputCeiling) * 1.0001f;
-constexpr int openNote[6] = {40, 45, 50, 55, 59, 64};
+constexpr float ceilingVolts = 10.0f * static_cast<float>(BasstraPerformer::outputCeiling) * 1.0001f;
+constexpr int openNote[strings] = {28, 33, 38, 43};
 
-// What a fret plays over the open string on the intonated guitar
+constexpr int key(Articulation a)
+{
+    return BasstraPerformer::firstArticulationKey + static_cast<int>(a);
+}
+constexpr int sustainKey = key(Articulation::sustain);
+constexpr int deadKey = key(Articulation::deadNote);
+constexpr int legatoKey = key(Articulation::legato);
+constexpr int slideKey = key(Articulation::slide);
+constexpr int harmonicKey = key(Articulation::harmonic);
+constexpr int bendKey = key(Articulation::bend);
+constexpr int slideInKey = key(Articulation::slideIn);
+constexpr int vibratoKey = key(Articulation::vibrato);
+constexpr int halfBendKey = key(Articulation::halfBend);
+constexpr int fingerKey = BasstraPerformer::fingerKey;
+constexpr int pickDownKey = BasstraPerformer::pickDownKey;
+constexpr int pickAlternateKey = BasstraPerformer::pickAlternateKey;
+constexpr int dampKey = BasstraPerformer::dampKey;
+constexpr int soloKey(int s)
+{
+    return BasstraPerformer::firstSoloKey + s;
+}
+// Kept for what the plan brings later (BasstraPerformer.h): nothing yet.
+constexpr int reservedKeys[] = {9, 11, 14, 15, 17, 22};
+
+double hzOf(int note)
+{
+    return 440.0 * std::pow(2.0, (note - 69) / 12.0);
+}
+
+// What a fret plays over the open string on the intonated bass
 // (BasstraEngine::intonation): the open speaking length over the length from
 // the fret to the set-back saddle. The bridge's tension ratio comes on top.
 double fretRatio(int s, double fret)
@@ -54,6 +91,13 @@ double fretRatio(int s, double fret)
 double tunedHz(int s)
 {
     return BassString::construction(s).openHz * BasstraEngine::restPitch(s);
+}
+
+// A partial of string s as it stands at `fret`, stiffness and all.
+double partialHz(const BasstraPerformer& p, int s, int k)
+{
+    const double b = BassString::construction(s).stiffness * std::pow(2.0, p.stringFret(s) / 6.0);
+    return k * p.engine().fundamentalHz(s) * std::sqrt((1.0 + b * k * k) / (1.0 + b));
 }
 
 std::unique_ptr<BasstraPerformer> makePerformer()
@@ -76,6 +120,14 @@ std::vector<float> render(BasstraPerformer& p, double seconds, int block = 480)
     return out;
 }
 
+int stringOf(const BasstraPerformer& p, int note)
+{
+    for (int s = 0; s < strings; ++s)
+        if (p.stringNote(s) == note)
+            return s;
+    return -1;
+}
+
 double level(const std::vector<float>& x, double start, double length, double f)
 {
     const int a = static_cast<int>(start * rate), n = static_cast<int>(length * rate);
@@ -95,21 +147,62 @@ double energy(const std::vector<float>& x, double start, double length)
     return sum;
 }
 
-void testChordShapes()
+double decibels(double ratio)
+{
+    return 10.0 * std::log10(ratio + 1e-300);
+}
+
+// The Hann-windowed stretch's energy in its DFT bins from `low` up to `high`
+// Hz, dB.
+double levelBetween(const std::vector<float>& x, double start, double length, double low,
+                    double high)
+{
+    const auto a = static_cast<size_t>(std::lround(start * rate));
+    const auto n = static_cast<size_t>(std::lround(length * rate));
+    std::vector<double> w(n);
+    for (size_t i = 0; i < n; ++i)
+        w[i] = x[a + i] * (0.5 - 0.5 * std::cos(2.0 * pi * (i + 0.5) / static_cast<double>(n)));
+    double sum = 0.0;
+    for (int k = std::max(1, static_cast<int>(std::ceil(low * length)));
+         k <= static_cast<int>(high * length); ++k)
+    {
+        // Goertzel at bin k.
+        const double c = 2.0 * std::cos(2.0 * pi * k / static_cast<double>(n));
+        double s1 = 0.0, s2 = 0.0;
+        for (const double v : w)
+        {
+            const double s0 = v + c * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        sum += s1 * s1 + s2 * s2 - c * s1 * s2;
+    }
+    return 10.0 * std::log10(sum + 1e-30);
+}
+
+// The same below `hz`.
+double levelBelow(const std::vector<float>& x, double start, double length, double hz)
+{
+    return levelBetween(x, start, length, 0.0, hz);
+}
+
+// Bass shapes: power chords, octaves and tenths on the strings a bassist
+// plays them, low notes on the low strings, open strings in the first
+// position, the fretted notes within a four-fret stretch.
+void testShapes()
 {
     struct Shape
     {
         const char* name;
-        int notes[6];
-        int frets[6]; // -1 not played
+        int notes[strings];
+        int frets[strings]; // -1 not played
     };
     const Shape shapes[] = {
-        {"E", {40, 47, 52, 56, 59, 64}, {0, 2, 2, 1, 0, 0}},
-        {"A", {45, 52, 57, 61, 64, 0}, {-1, 0, 2, 2, 2, 0}},
-        {"G", {43, 47, 50, 55, 59, 67}, {3, 2, 0, 0, 0, 3}},
-        {"D", {50, 57, 62, 66, 0, 0}, {-1, -1, 0, 2, 3, 2}},
-        {"C", {48, 52, 55, 60, 64, 0}, {-1, 3, 2, 0, 1, 0}},
-        {"F", {41, 48, 53, 57, 60, 65}, {1, 3, 3, 2, 1, 1}},
+        {"E5", {28, 35, 40, 0}, {0, 2, 2, -1}},
+        {"A5", {33, 40, 45, 0}, {-1, 0, 2, 2}},
+        {"F#5", {30, 37, 42, 0}, {2, 4, 4, -1}},
+        {"B5", {35, 42, 47, 0}, {-1, 2, 4, 4}},
+        {"G and its tenth", {31, 47, 0, 0}, {3, -1, -1, 4}},
     };
     auto p = makePerformer();
     for (const Shape& shape : shapes)
@@ -119,14 +212,14 @@ void testChordShapes()
                 p->noteOn(0, n, 100);
         render(*p, 0.1);
         bool same = true;
-        for (int s = 0; s < 6; ++s)
+        for (int s = 0; s < strings; ++s)
             same = same
                 && (shape.frets[s] < 0 ? p->stringNote(s) < 0
                                        : p->stringFret(s) == shape.frets[s]
                                              && p->stringNote(s) == openNote[s] + shape.frets[s]);
         if (!same)
             std::printf("  shape %s differs\n", shape.name);
-        check(same, "open chords take the shapes a guitarist plays");
+        check(same, "shapes go on the strings a bassist plays them on");
         for (int n : shape.notes)
             if (n > 0)
                 p->noteOff(0, n);
@@ -136,22 +229,22 @@ void testChordShapes()
 
 // First sample at which each string is struck. (Sounding will not do: a
 // stroke sets the others moving through the neck at once.)
-std::array<int, 6> onsets(BasstraPerformer& p, int samples)
+std::array<int, strings> onsets(BasstraPerformer& p, int samples)
 {
-    std::array<int, 6> first {};
+    std::array<int, strings> first {};
     first.fill(-1);
     float y = 0.0f;
     for (int i = 0; i < samples; ++i)
     {
         p.render(&y, 1);
-        for (int s = 0; s < 6; ++s)
+        for (int s = 0; s < strings; ++s)
             if (first[static_cast<size_t>(s)] < 0 && p.engine().isDriven(s))
                 first[static_cast<size_t>(s)] = i;
     }
     return first;
 }
 
-bool paced(const std::array<int, 6>& onset, std::initializer_list<int> order, int pace)
+bool paced(const std::array<int, strings>& onset, std::initializer_list<int> order, int pace)
 {
     int expected = 0;
     for (int s : order)
@@ -163,64 +256,64 @@ bool paced(const std::array<int, 6>& onset, std::initializer_list<int> order, in
     return true;
 }
 
+// The fingers pluck a chord from its lowest string up, straight after
+// another as from rest; the pick on Alternate goes down from rest and comes
+// back up while the hand keeps moving.
 void testStrums()
 {
     basstra::BasstraControls controls;
     // Every stroke here is at velocity 100, which crosses a string in 10 ms
     // at this setting (strumTravelSeconds).
     controls.strumSeconds = 0.010 * 100.0 / 77.0;
-    const int pace = static_cast<int>(std::lround(BasstraPerformer::strumTravelSeconds(controls.strumSeconds, 100) * rate));
+    const int pace = static_cast<int>(
+        std::lround(BasstraPerformer::strumTravelSeconds(controls.strumSeconds, 100) * rate));
 
-    // A stroke from rest goes down, low string first, at the strum pace.
     auto p = makePerformer();
     p->setControls(controls);
-    for (int n : {40, 47, 52, 56, 59, 64})
+    for (int n : openNote)
         p->noteOn(0, n, 100);
-    const auto down = onsets(*p, 6 * pace);
-    bool ordered = true;
-    for (int s = 0; s < 6; ++s)
-        ordered = ordered && down[static_cast<size_t>(s)] == s * pace;
-    check(ordered, "a down-stroke crosses the strings low to high at the strum pace");
+    check(paced(onsets(*p, strings * pace), {0, 1, 2, 3}, pace),
+          "the fingers pluck a chord low to high at the strum pace");
 
-    // One that follows quickly comes back up, high string first.
-    auto q = makePerformer();
-    q->setControls(controls);
-    q->noteOn(0, 40, 100);
-    render(*q, 0.1, 1);
-    for (int n : {45, 52, 57, 61, 64})
-        q->noteOn(0, n, 100);
-    const auto up = onsets(*q, 12 * pace);
-    check(paced(up, {5, 4, 3, 2, 1}, pace), "a stroke that follows quickly goes up, high to low");
-    // A slow strum still alternates: an upstroke 0.75 s on, a quarter at
-    // 80 bpm (owner, 2026-11-23; it was a downstroke past 0.35 s).
-    auto slow = makePerformer();
-    slow->setControls(controls);
-    slow->noteOn(0, 40, 100);
-    render(*slow, 0.75, 1);
-    for (int n : {45, 52, 57, 61, 64})
-        slow->noteOn(0, n, 100);
-    check(paced(onsets(*slow, 12 * pace), {5, 4, 3, 2, 1}, pace),
-          "a slow strum's next stroke still comes back up");
-    // After the hand has rested it starts down again.
+    const auto after = [&](int strokeKey, double seconds) {
+        auto q = makePerformer();
+        q->setControls(controls);
+        if (strokeKey >= 0)
+            q->noteOn(0, strokeKey, 1);
+        q->noteOn(0, 43, 100);
+        render(*q, seconds);
+        for (int n : {28, 33, 38})
+            q->noteOn(0, n, 100);
+        return onsets(*q, 8 * pace);
+    };
+    check(paced(after(-1, 0.1), {0, 1, 2}, pace), "straight after a stroke the fingers go up again");
+
     auto r = makePerformer();
     r->setControls(controls);
-    r->noteOn(0, 64, 100);
-    render(*r, 2.5, 1);
-    for (int n : {40, 47, 52, 56, 59})
+    r->noteOn(0, pickAlternateKey, 1);
+    for (int n : openNote)
         r->noteOn(0, n, 100);
-    const auto again = onsets(*r, 12 * pace);
-    check(paced(again, {0, 1, 2, 3, 4}, pace), "after a rest the next stroke goes down");
+    check(paced(onsets(*r, strings * pace), {0, 1, 2, 3}, pace),
+          "the pick's stroke from rest goes down, low to high");
+    check(paced(after(pickAlternateKey, 0.1), {2, 1, 0}, pace),
+          "a pick stroke that follows quickly comes back up, high to low");
+    // A quarter at 80 bpm still alternates (owner, 2026-11-23).
+    check(paced(after(pickAlternateKey, 0.75), {2, 1, 0}, pace),
+          "a slow strum's next pick stroke still comes back up");
+    check(paced(after(pickAlternateKey, 2.5), {0, 1, 2}, pace), "after a rest the pick goes down again");
 
     // A harder stroke crosses the strings faster: the setting is the pace at
     // velocity 77, and a soft stroke is at most twice as slow.
     const auto lastOnset = [&](int velocity) {
         auto h = makePerformer();
         h->setControls(controls);
-        for (int n : {40, 47, 52, 56, 59, 64})
+        for (int n : openNote)
             h->noteOn(0, n, velocity);
-        return onsets(*h, static_cast<int>(12 * controls.strumSeconds * rate))[5];
+        return onsets(*h, static_cast<int>(8 * controls.strumSeconds * rate))[3];
     };
-    const auto across = [&](double factor) { return std::lround(5 * factor * controls.strumSeconds * rate); };
+    const auto across = [&](double factor) {
+        return std::lround(3 * factor * controls.strumSeconds * rate);
+    };
     check(lastOnset(77) == across(1.0) && lastOnset(127) == across(77.0 / 127.0)
               && lastOnset(20) == across(2.0) && lastOnset(127) < lastOnset(77),
           "the stroke's velocity sets its pace across the strings");
@@ -233,136 +326,147 @@ void testPickTiming()
     for (const bool lookahead : {false, true})
         for (const double feel : {0.0, 0.25, 1.0})
             for (const double spread : {0.0, 0.00325})
-            {
-                auto p = makePerformer();
-                basstra::BasstraControls controls;
-                controls.playerNoise = feel;
-                controls.lookahead = lookahead;
-                controls.strumSeconds = spread;
-                p->setControls(controls);
-                // The strings are struck before the output limiter's delay.
-                const int latency = p->latencySamples() - protocodus::OutputStage<1>::DelayFor(rate);
-
-                // Unaligned MIDI offsets on successive strings, including a
-                // repick. A nonzero strum setting leaves each single on time.
-                for (const int s : {0, 2})
+                for (const bool pick : {false, true})
                 {
-                    render(*p, 0.037, 17);
-                    p->noteOn(0, openNote[s], 90, s);
-                    const auto first = onsets(*p, latency + 1);
-                    check(first[static_cast<size_t>(s)] == latency,
-                          "single strokes keep their MIDI frames at every Player Feel setting");
-                    p->noteOff(0, openNote[s]);
-                }
-                // isDriven includes the DC-blocked pick tail. Let that force
-                // expire before using it to observe a repick on the same string.
-                render(*p, 1.7);
-                p->noteOn(0, openNote[0], 100, 0);
-                check(onsets(*p, latency + 1)[0] == latency,
-                      "a repick keeps its MIDI frame at every Player Feel setting");
-                render(*p, 0.073, 31);
+                    auto p = makePerformer();
+                    basstra::BasstraControls controls;
+                    controls.playerNoise = feel;
+                    controls.lookahead = lookahead;
+                    controls.strumSeconds = spread;
+                    p->setControls(controls);
+                    if (pick)
+                        p->noteOn(0, pickDownKey, 1);
+                    // The strings are struck before the output limiter's delay.
+                    const int latency = p->latencySamples() - protocodus::OutputStage<1>::DelayFor(rate);
 
-                // Force the direction and skip a string in the shape. Only
-                // distance crossed, strum pace and velocity affect the offset.
-                p->noteOn(0, BasstraPerformer::firstStrokeKey, 1);
-                for (const int s : {1, 3, 4})
-                    p->noteOn(0, openNote[s], 100, s);
-                const double travel = BasstraPerformer::strumTravelSeconds(spread, 100);
-                const auto chord = onsets(*p, latency + static_cast<int>(std::lround(3 * travel * rate)) + 1);
-                for (const int s : {1, 3, 4})
-                    check(chord[static_cast<size_t>(s)] == latency + std::lround((s - 1) * travel * rate),
-                          "a chord has only the explicit strum distance at every Player Feel setting");
-            }
+                    // Unaligned MIDI offsets on successive strings, including
+                    // a repick. A nonzero strum setting leaves each single on
+                    // time.
+                    for (const int s : {0, 2})
+                    {
+                        render(*p, 0.037, 17);
+                        p->noteOn(0, openNote[s], 90, s);
+                        check(onsets(*p, latency + 1)[static_cast<size_t>(s)] == latency,
+                              "single strokes keep their MIDI frames at every Player Feel setting");
+                        p->noteOff(0, openNote[s]);
+                    }
+                    // isDriven includes the DC-blocked stroke's tail. Let that
+                    // force expire before using it to observe a repick.
+                    render(*p, 1.7);
+                    p->noteOn(0, openNote[0], 100, 0);
+                    check(onsets(*p, latency + 1)[0] == latency,
+                          "a repick keeps its MIDI frame at every Player Feel setting");
+                    render(*p, 0.073, 31);
+
+                    // A stroke downward that skips the D: only the distance
+                    // crossed, the strum pace and the velocity offset each string.
+                    for (const int s : {1, 3})
+                        p->noteOn(0, openNote[s], 100, s);
+                    const double travel = BasstraPerformer::strumTravelSeconds(spread, 100);
+                    const auto chord = onsets(*p, latency + static_cast<int>(std::lround(2 * travel * rate)) + 1);
+                    for (const int s : {1, 3})
+                        check(chord[static_cast<size_t>(s)] == latency + std::lround((s - 1) * travel * rate),
+                              "a chord has only the explicit strum distance at every Player Feel setting");
+                }
 }
 
-// The stroke keyswitches: G1 latches downstrokes, G#1 upstrokes and A1 the
-// alternating hand of testStrums.
+// The pick's keys: 12 latches downstrokes and 13 the alternating hand of
+// testStrums, and 10 takes the fingers back, which go up whatever stroke the
+// pick had latched.
 void testStrokeKeys()
 {
     basstra::BasstraControls controls;
-    // Every stroke here is at velocity 100, which crosses a string in 10 ms
-    // at this setting (strumTravelSeconds).
     controls.strumSeconds = 0.010 * 100.0 / 77.0;
-    const int pace = static_cast<int>(std::lround(BasstraPerformer::strumTravelSeconds(controls.strumSeconds, 100) * rate));
+    const int pace = static_cast<int>(
+        std::lround(BasstraPerformer::strumTravelSeconds(controls.strumSeconds, 100) * rate));
 
-    auto p = makePerformer();
-    p->setControls(controls);
-    p->noteOn(0, BasstraPerformer::firstStrokeKey + 1, 1);
-    check(p->stroke() == BasstraPerformer::Stroke::up, "G#1 latches upstrokes");
-    for (int n : {40, 47, 52, 56, 59, 64})
-        p->noteOn(0, n, 100);
-    const auto up = onsets(*p, 6 * pace);
-    bool ordered = true;
-    for (int s = 0; s < 6; ++s)
-        ordered = ordered && up[static_cast<size_t>(s)] == (5 - s) * pace;
-    check(ordered, "an upstroke from rest crosses the strings high to low");
+    auto fresh = makePerformer();
+    check(fresh->isFingerPlucking() && fresh->stroke() == BasstraPerformer::Stroke::alternate,
+          "a fresh bass is plucked with the fingers, the pick set to alternate");
 
-    auto q = makePerformer();
-    q->setControls(controls);
-    q->noteOn(0, BasstraPerformer::firstStrokeKey, 1);
-    q->noteOn(0, 40, 100);
-    render(*q, 0.1, 1);
-    for (int n : {45, 52, 57, 61, 64})
-        q->noteOn(0, n, 100);
-    const auto down = onsets(*q, 12 * pace);
-    check(paced(down, {1, 2, 3, 4, 5}, pace), "with downstrokes latched a quick second stroke goes down too");
-
-    // Back to alternating after upstrokes: from rest down, then a quick one up.
-    auto r = makePerformer();
-    r->setControls(controls);
-    r->noteOn(0, BasstraPerformer::firstStrokeKey + 1, 1);
-    r->noteOn(0, BasstraPerformer::firstStrokeKey + 2, 1);
-    check(r->stroke() == BasstraPerformer::Stroke::alternate, "A1 latches alternate strokes");
-    r->noteOn(0, 40, 100);
-    render(*r, 0.1, 1);
-    for (int n : {45, 52, 57, 61, 64})
-        r->noteOn(0, n, 100);
-    const auto back = onsets(*r, 12 * pace);
-    check(paced(back, {5, 4, 3, 2, 1}, pace), "alternating again, a quick stroke after one from rest goes up");
+    const auto second = [&](std::initializer_list<int> keys) {
+        auto p = makePerformer();
+        p->setControls(controls);
+        for (int k : keys)
+            p->noteOn(0, k, 1);
+        p->noteOn(0, 28, 100);
+        render(*p, 0.1);
+        for (int n : {33, 38, 43})
+            p->noteOn(0, n, 100);
+        return onsets(*p, 8 * pace);
+    };
+    auto down = makePerformer();
+    down->noteOn(0, pickDownKey, 1);
+    check(down->stroke() == BasstraPerformer::Stroke::down && !down->isFingerPlucking(),
+          "12 latches the pick's downstrokes");
+    check(paced(second({pickDownKey}), {1, 2, 3}, pace),
+          "with downstrokes latched a quick second stroke goes down too");
+    auto alternate = makePerformer();
+    alternate->noteOn(0, pickDownKey, 1);
+    alternate->noteOn(0, pickAlternateKey, 1);
+    check(alternate->stroke() == BasstraPerformer::Stroke::alternate && !alternate->isFingerPlucking(),
+          "13 latches the pick's alternate strokes");
+    check(paced(second({pickAlternateKey}), {3, 2, 1}, pace),
+          "alternating, a quick stroke after one from rest goes up");
+    alternate->noteOn(0, fingerKey, 1);
+    check(alternate->isFingerPlucking(), "10 takes the fingers back");
+    check(paced(second({pickAlternateKey, fingerKey}), {1, 2, 3}, pace),
+          "the fingers go up from the lowest string whatever the pick had latched");
 }
 
-// B1 latches the fingers: plucked further from the bridge and let go more
-// slowly, a note keeps its fundamental and loses its top against the pick's.
-void testFingerKey()
+// The pick strikes 20 mm nearer the bridge than the fingers and leaves the
+// string sooner: a picked note is brighter. On IDMT-SMT-Bass's three basses
+// each note's 1 kHz octave, 20 to 200 ms after the onset against its own
+// 125-500 Hz, stands 14.6 dB brighter picked (median of 156 pairs; 7.1 on
+// the least bright bass). The fingers pluck alike whatever the pick had
+// latched; the pick's upstroke is not its downstroke.
+void testFingersAndPick()
 {
-    const auto tilt = [](bool fingers) {
-        auto p = makePerformer();
-        if (fingers)
-            p->noteOn(0, BasstraPerformer::fingerKey, 1);
-        p->noteOn(0, 45, 100);
-        const auto x = render(*p, 0.3);
-        return level(x, 0.02, 0.2, 110.0 * 12.0) - level(x, 0.02, 0.2, 110.0);
+    const auto tilt = [](bool pick) {
+        double sum = 0.0;
+        for (int s = 0; s < strings; ++s)
+        {
+            auto p = makePerformer();
+            if (pick)
+                p->noteOn(0, pickDownKey, 1);
+            p->noteOn(0, openNote[s] + 5, 77, s);
+            const auto x = render(*p, 0.25);
+            sum += levelBetween(x, 0.02, 0.18, 707.0, 1414.0) - levelBetween(x, 0.02, 0.18, 125.0, 500.0);
+        }
+        return sum / strings;
     };
-    check(tilt(true) < tilt(false) - 3.0, "a finger-plucked note is darker than a picked one");
+    const double fingers = tilt(false), picked = tilt(true);
+    std::printf("fret 5, the 1 kHz octave over 125-500 Hz: fingers %.1f dB, pick %.1f dB\n", fingers,
+                picked);
+    check(picked - fingers > 7.1, "a finger-plucked note is as much darker than a picked one as a bassist's");
 
-    auto p = makePerformer();
-    p->noteOn(0, BasstraPerformer::fingerKey, 1);
-    check(p->isFingerPlucking(), "B1 latches finger plucking");
-    p->noteOn(0, BasstraPerformer::firstStrokeKey, 1);
-    check(!p->isFingerPlucking(), "G1 takes the pick back");
-
-    // The fingers ignore the stroke latched before them.
-    const auto chord = [](int strokeKey, bool fingers) {
+    // Two strokes 0.1 s apart, the second the chord's.
+    const auto twice = [](std::initializer_list<int> keys) {
         auto q = makePerformer();
-        q->noteOn(0, strokeKey, 1);
-        if (fingers)
-            q->noteOn(0, BasstraPerformer::fingerKey, 1);
-        for (int n : {45, 52, 57, 61, 64})
+        for (int k : keys)
+            q->noteOn(0, k, 1);
+        q->noteOn(0, 28, 100);
+        auto y = render(*q, 0.1);
+        for (int n : {33, 38, 43})
             q->noteOn(0, n, 100);
-        return render(*q, 0.3);
+        const auto z = render(*q, 0.3);
+        y.insert(y.end(), z.begin(), z.end());
+        return y;
     };
-    const int down = BasstraPerformer::firstStrokeKey, up = down + 1;
-    check(chord(up, false) != chord(down, false), "the pick's upstroke is not its downstroke");
-    check(chord(up, true) == chord(down, true) && chord(down + 2, true) == chord(down, true),
-          "the fingers pluck alike whatever stroke is latched");
+    check(twice({pickAlternateKey}) != twice({pickDownKey}), "the pick's upstroke is not its downstroke");
+    check(twice({pickDownKey, fingerKey}) == twice({}) && twice({pickAlternateKey, fingerKey}) == twice({}),
+          "the fingers pluck alike whatever the pick had latched");
 }
 
 void testNewNoteOwnsAQueuedString()
 {
-    struct Case { int string, before, note; };
-    constexpr std::array<Case, 4> cases {{{5,64,64}, {5,64,65}, {3,55,55}, {3,55,57}}};
+    struct Case
+    {
+        int string, before, note;
+    };
+    constexpr std::array<Case, 4> cases {{{3, 43, 43}, {3, 43, 45}, {2, 38, 38}, {2, 38, 40}}};
     std::array<std::vector<float>, cases.size()> picked;
-    for (int articulation : {24, 26, 27}) // sustain, legato, slide
+    for (int articulation : {sustainKey, legatoKey, slideKey})
         for (size_t index = 0; index < cases.size(); ++index)
         {
             const Case c = cases[index];
@@ -370,17 +474,17 @@ void testNewNoteOwnsAQueuedString()
             basstra::BasstraControls controls;
             controls.strumSeconds = 0.040;
             p->setControls(controls);
-            p->noteOn(0, 40, 100, 0);
+            p->noteOn(0, 28, 100, 0);
             p->noteOn(0, c.before, 100, c.string); // reached by the slow strum later
             render(*p, 0.010);
             p->noteOn(0, articulation, 1);
             p->noteOn(0, c.note, 100, c.string); // a new stroke takes it first
             const auto first = render(*p, 0.010);
-            if (articulation == 24)
+            if (articulation == sustainKey)
                 picked[index] = first;
             else
                 check(first == picked[index],
-                      "a queued note cannot start a legato line before its picked onset");
+                      "a queued note cannot start a legato line before its plucked onset");
             check(p->engine().isDriven(c.string),
                   "taking an unstruck queued string supplies a replacement pluck");
             const double pitch = p->engine().fundamentalHz(c.string);
@@ -390,42 +494,42 @@ void testNewNoteOwnsAQueuedString()
                   "a later note retains ownership past a superseded strum's due time");
             check(p->engine().fundamentalHz(c.string) == pitch,
                   "a superseded queued strike cannot retune the string's current note");
-            check(p->stringNote(0) == 40,
+            check(p->stringNote(0) == 28,
                   "legato honors the explicit string instead of stealing an older line");
-            check(energy(first, 0.0, 0.01) > 0.0,
-                  "replacing a queued note produces sound");
+            check(energy(first, 0.0, 0.01) > 0.0, "replacing a queued note produces sound");
         }
 }
 
-void testFirstUpstrokePickPosition()
+// The pick's upstroke catches the string 2.5 mm nearer the bridge than its
+// downstroke (BasstraPerformer.cpp), the downstroke 20 mm nearer than the
+// fingers; read where the engine was plucked. Each stroke read is the
+// hand's second, after a note on the E let go, so the hand's scatter draws
+// alike for both and the direction is the event's own. Reading the third
+// partial's null off the output, as Electry does, finds it 4 to 15 mm from
+// the third of the bass's string, shallow and moved by the pickup's
+// nonlinearity, the two planes and the scatter.
+void testUpstrokeLandsNearerTheBridge()
 {
-    // A downstroke at L/3 has a third-partial pluck null. The explicit
-    // upstroke catches 2.5 mm nearer the bridge, so its null must move even
-    // on the very first stroke. This spatial-mode oracle does not depend
-    // on fitting an attack centroid or a new release-time constant.
-    for (int fret : {0, 5, 12})
+    for (const int fret : {5, 12})
     {
-        double notch[2] {};
-        for (int up = 0; up < 2; ++up)
+        double at[3] {};
+        for (int stroke = 0; stroke < 3; ++stroke)
         {
             auto p = makePerformer();
-            basstra::BasstraControls controls;
-            controls.circuit.position = basstra::BassCircuit::Position::bridge;
-            controls.pickMetres = p->engine().fretMetres(5, fret) / 3.0 - 0.012;
-            p->setControls(controls);
-            p->noteOn(0, BasstraPerformer::firstStrokeKey + up, 1);
-            p->noteOn(0, 64 + fret, 1, 5);
-            const auto y = render(*p, 0.25);
-            const double hz = p->engine().fundamentalHz(5);
-            const double b = BassString::construction(5).stiffness * std::pow(2.0, fret / 6.0);
-            const auto partial = [&](int h) {
-                return level(y, 0.02, 0.2,
-                             h * hz * std::sqrt((1.0 + b * h * h) / (1.0 + b)));
-            };
-            notch[up] = partial(3) - 0.5 * (partial(2) + partial(4));
+            if (stroke > 0)
+                p->noteOn(0, stroke == 2 ? pickAlternateKey : pickDownKey, 1);
+            p->noteOn(0, 28, 77, 0);
+            render(*p, 0.1);
+            p->noteOff(0, 28);
+            render(*p, 0.3);
+            p->noteOn(0, openNote[3] + fret, 77, 3);
+            render(*p, 0.01);
+            at[stroke] = p->engine().pluckMetres(3);
         }
-        check(notch[1] > notch[0] + 10.0,
-              "the first explicit upstroke moves the spatial pluck null");
+        std::printf("fret %d: fingers at %.1f mm, the pick down %.1f, up %.1f\n", fret, 1e3 * at[0],
+                    1e3 * at[1], 1e3 * at[2]);
+        check(std::abs(at[0] - at[1] - 0.020) < 1e-9 && std::abs(at[1] - at[2] - 0.0025) < 1e-9,
+              "the pick's downstroke lands 20 mm nearer the bridge than the fingers, its upstroke 2.5 more");
     }
 }
 
@@ -434,7 +538,7 @@ void testGestureBoundsAtEveryHostRate()
     // The shipping wrapper accepts these rates. Exercise valid MIDI extremes
     // and overlapping queued gestures through the public performer, with
     // guard samples around irregular host blocks. This is a bounds/finite
-    // check, not a claim that a 48-semitone MPE bend is a playable guitar bend.
+    // check, not a claim that a 48-semitone MPE bend is a playable bend.
     for (double hostRate : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0})
     {
         auto p = std::make_unique<BasstraPerformer>();
@@ -466,9 +570,9 @@ void testGestureBoundsAtEveryHostRate()
                     auto controls = p->controls();
                     controls.lookahead = (draw() & 1u) != 0;
                     controls.strumSeconds = (draw() & 1u) ? 0.040 : 0.0;
-                    controls.pickMetres = (draw() & 1u) ? 0.025 : 0.250;
+                    controls.pickMetres = (draw() & 1u) ? 0.025 : 0.270;
                     controls.pick = (draw() & 1u) ? 1.0 : 0.0;
-                    controls.circuit.position = static_cast<basstra::BassCircuit::Position>(draw() % 5u);
+                    controls.circuit.tone = (draw() & 1u) ? 1.0 : 0.0;
                     p->setControls(controls);
                     break;
                 }
@@ -488,12 +592,12 @@ void testGestureBoundsAtEveryHostRate()
     }
 }
 
-// A#1 held lays the fretting hand across the strings: a chord the pedal holds
-// stops, a stroke under it is muted, and the strings ring again once it lifts.
+// 16 held lays both hands across the strings: what the pedal holds stops, a
+// stroke under them is muted, and the strings ring again once they lift.
 void testDampAll()
 {
     const auto chord = [](BasstraPerformer& p) {
-        for (int n : {40, 47, 52, 56, 59, 64})
+        for (int n : openNote)
             p.noteOn(0, n, 100);
     };
     auto free = makePerformer();
@@ -506,15 +610,14 @@ void testDampAll()
     p->sustain(true);
     chord(*p);
     render(*p, 0.3);
-    p->noteOn(0, BasstraPerformer::dampKey, 1);
-    check(p->isDamping(), "A#1 lays the hand on the strings");
+    p->noteOn(0, dampKey, 1);
+    check(p->isDamping(), "16 lays the hands on the strings");
     const auto choked = render(*p, 0.5);
     const double stopped = energy(choked, 0.3, 0.2) / energy(ringing, 0.3, 0.2);
-    std::printf("damp all: the held chord %.1f dB under its free ring\n",
-                10.0 * std::log10(stopped));
-    check(stopped < 1e-4, "damping stops a chord the pedal holds");
+    std::printf("damp all: the held strings %.1f dB under their free ring\n", decibels(stopped));
+    check(stopped < 1e-4, "damping stops what the pedal holds");
     bool cleared = true;
-    for (int s = 0; s < 6; ++s)
+    for (int s = 0; s < strings; ++s)
         cleared = cleared && p->stringNote(s) < 0;
     check(cleared, "damping lets go of every string");
 
@@ -522,18 +625,18 @@ void testDampAll()
         return energy(y, 0.15, 0.1) / energy(y, 0.0, 0.05);
     };
     p->sustain(false);
-    p->noteOn(0, 64, 100);
+    p->noteOn(0, 43, 100);
     const auto muted = render(*p, 0.3);
-    p->noteOff(0, 64);
-    p->noteOff(0, BasstraPerformer::dampKey);
-    check(!p->isDamping(), "releasing A#1 lifts the hand");
+    p->noteOff(0, 43);
+    p->noteOff(0, dampKey);
+    check(!p->isDamping(), "releasing 16 lifts the hands");
     render(*p, 0.5);
-    p->noteOn(0, 64, 100);
+    p->noteOn(0, 43, 100);
     const auto open = render(*p, 0.3);
-    std::printf("damp all: a stroke under the hand keeps %.1f dB, after it lifts %.1f dB\n",
-                10.0 * std::log10(decay(muted)), 10.0 * std::log10(decay(open)));
-    check(decay(muted) < 1e-3 * decay(open), "a stroke under the damping hand is muted");
-    check(decay(open) > 0.1, "the strings ring once the hand lifts");
+    std::printf("damp all: a stroke under the hands keeps %.1f dB, after they lift %.1f dB\n",
+                decibels(decay(muted)), decibels(decay(open)));
+    check(decay(muted) < 1e-3 * decay(open), "a stroke under the damping hands is muted");
+    check(decay(open) > 0.1, "the strings ring once the hands lift");
 }
 
 void testReleaseAndPedal()
@@ -543,79 +646,71 @@ void testReleaseAndPedal()
         if (pedal)
             p->sustain(true);
         // The B-flat on the G string's 3rd fret.
-        p->noteOn(0, 58, 100);
+        p->noteOn(0, 46, 100);
         render(*p, 0.2);
-        p->noteOff(0, 58);
+        p->noteOff(0, 46);
         const auto y = render(*p, 0.6);
         return energy(y, 0.4, 0.2) / energy(y, 0.0, 0.05);
     };
     const double released = ring(false), held = ring(true);
-    std::printf("after release %.1f dB, held by the pedal %.1f dB\n",
-                10.0 * std::log10(released), 10.0 * std::log10(held));
+    std::printf("after release %.1f dB, held by the pedal %.1f dB\n", decibels(released), decibels(held));
     check(released < 1e-3 * held, "a released note stops unless the pedal holds it");
 
     auto p = makePerformer();
     p->sustain(true);
-    p->noteOn(0, 57, 100);
+    p->noteOn(0, 45, 100);
     render(*p, 0.1);
-    p->noteOff(0, 57);
+    p->noteOff(0, 45);
     render(*p, 0.1);
-    const int s = [&] {
-        for (int k = 0; k < 6; ++k)
-            if (p->stringNote(k) == 57)
-                return k;
-        return -1;
-    }();
+    const int s = stringOf(*p, 45);
     check(s >= 0, "the pedal keeps a released note on its string");
     p->sustain(false);
     check(s >= 0 && p->stringNote(s) < 0, "lifting the pedal releases it");
 }
 
-// A strummed chord let go just before the next strum keeps ringing into it,
-// as a strumming hand keeps the shape (owner, 2026-11-23: Slow Strum sounded
-// muted at every restrum); let go with no strum after, it stops once the
-// grace runs out, and a single note let go still stops at once.
 // A chord change finds its shape the same with the fretting lookahead as
-// without: the fingers the hand sent ahead are the shape it plays. (The
-// search once pruned the prepared shape away and played C3 at the low E's
-// 8th fret and D3 at its 10th.)
+// without: the fingers the hand sent ahead are the shape it plays.
 void testChordChangeShapes()
 {
-    const int G[] = {43, 47, 50, 55, 59, 67}, C[] = {48, 52, 55, 62, 67}, D[] = {50, 57, 62, 66};
-    // Each string's fret after G, C and D, strummed as Slow Strum does:
-    // keys up 37 ms before the next chord.
+    const int G[] = {31, 38, 43}, C[] = {36, 43, 48}, D[] = {38, 45, 50};
+    // Each string's fret after G, C and D, keys up 37 ms before the next.
     const auto shapes = [&](bool lookahead) {
         auto p = makePerformer();
         basstra::BasstraControls controls;
         controls.lookahead = lookahead;
         controls.strumSeconds = 0.010;
         p->setControls(controls);
-        std::array<std::array<int, 6>, 3> fret {};
-        const auto strum = [&](const int* notes, int count, int index) {
-            for (int i = 0; i < count; ++i)
+        std::array<std::array<int, strings>, 3> fret {};
+        const auto strum = [&](const int* notes, int index) {
+            for (int i = 0; i < 3; ++i)
                 p->noteOn(0, notes[i], 100);
             render(*p, 0.713);
-            for (int s = 0; s < 6; ++s)
+            for (int s = 0; s < strings; ++s)
                 fret[static_cast<size_t>(index)][static_cast<size_t>(s)]
                     = p->stringNote(s) >= 0 ? p->stringFret(s) : -1;
-            for (int i = 0; i < count; ++i)
+            for (int i = 0; i < 3; ++i)
                 p->noteOff(0, notes[i]);
             render(*p, 0.037);
         };
-        strum(G, 6, 0);
-        strum(C, 5, 1);
-        strum(D, 4, 2);
+        strum(G, 0);
+        strum(C, 1);
+        strum(D, 2);
         return fret;
     };
     const auto plain = shapes(false), ahead = shapes(true);
-    const std::array<int, 6> c {-1, 3, 2, 0, 3, 3}, d {-1, -1, 0, 2, 3, 2};
+    // G with the open D and G; C and D as the movable root-fifth-octave.
+    const std::array<int, strings> g {3, -1, 0, 0}, c {-1, 3, 5, 5}, d {-1, 5, 7, 7};
     check(plain == ahead, "the lookahead plays a chord change on the strings it plays without");
-    check(plain[1] == c && plain[2] == d, "C and D take their open shapes after G");
+    check(plain[0] == g && plain[1] == c && plain[2] == d, "G, C and D take a bassist's shapes");
 }
 
+// A chord let go just before the next stroke keeps ringing into it, as a
+// hand keeps the shape between strokes (owner, 2026-11-23); let go with no
+// stroke after, it stops once the grace runs out, and a single note let go
+// still stops at once.
 void testStrumHoldsTheShape()
 {
-    const int G[] = {43, 47, 50, 55, 59, 67};
+    const int G[] = {31, 38, 43};
     // dB under the ringing before the key-up, late in the gap and 0.2 s on.
     // The restrum's notes come `spread` apart, as a humanised chord's do.
     const auto gap = [&](bool chord, bool strumAgain, bool keysUp, double seconds, double spread) {
@@ -624,7 +719,7 @@ void testStrumHoldsTheShape()
             for (int n : G)
                 p->noteOn(0, n, 100);
         else
-            p->noteOn(0, 55, 100);
+            p->noteOn(0, 43, 100);
         const double ringing = energy(render(*p, 0.5), 0.45, 0.05);
         if (keysUp)
             for (int n : G)
@@ -640,134 +735,134 @@ void testStrumHoldsTheShape()
             }
         const auto rest = render(*p, 0.3);
         z.insert(z.end(), rest.begin(), rest.end());
-        return std::array<double, 2> {10.0 * std::log10(energy(y, seconds - 0.012, 0.012) / ringing),
-                                      10.0 * std::log10(energy(z, 0.2, 0.05) / ringing)};
+        return std::array<double, 2> {decibels(energy(y, seconds - 0.012, 0.012) / ringing),
+                                      decibels(energy(z, 0.2, 0.05) / ringing)};
     };
-    // 37 ms: Slow Strum's key-up before each restrum; 100 ms the most a
-    // played or humanised chord change is taken to leave (owner).
+    // 37 ms: Electry's Slow Strum's key-up before each restrum; 100 ms the
+    // most a played or humanised chord change is taken to leave (owner).
     bool rings = true;
     for (const double seconds : {0.037, 0.100})
         for (const double spread : {0.0, 0.008})
         {
             const auto kept = gap(true, true, false, seconds, spread);
             const auto held = gap(true, true, true, seconds, spread);
-            std::printf("strum gap %.0f ms, notes %.0f ms apart: let go %.1f / %.1f dB, "
+            std::printf("chord gap %.0f ms, notes %.0f ms apart: let go %.1f / %.1f dB, "
                         "kept down %.1f / %.1f dB\n", 1e3 * seconds, 1e3 * spread,
                         held[0], held[1], kept[0], kept[1]);
             rings = rings && std::abs(held[0] - kept[0]) < 0.5 && std::abs(held[1] - kept[1]) < 1.0;
         }
-    check(rings, "a chord let go up to 100 ms before the next strum rings into it as if held");
+    check(rings, "a chord let go up to 100 ms before the next stroke rings into it as if held");
     const auto letGo = gap(true, false, true, 0.037, 0.0), single = gap(false, false, true, 0.037, 0.0);
     std::printf("chord let go then nothing %.1f dB 0.2 s on; single note %.1f dB in the gap\n",
                 letGo[1], single[0]);
-    check(letGo[1] < -30.0, "a chord let go with no strum after stops once the grace runs out");
+    check(letGo[1] < -30.0, "a chord let go with no stroke after stops once the grace runs out");
     check(single[0] < -10.0, "a single note let go still stops at once");
 }
 
-// The A on the G string's 2nd fret drives the open A at its octave through
-// the neck (BassString's neck); a free string that hears the B-flat rings at
-// its own pitch. The hand that lets the A go stops both, and lifts at the
-// next stroke.
+// The A2 on the G string's 2nd fret drives the open A at its octave through
+// the neck; a free string that hears the B-flat rings at its own pitch. The
+// hand that lets the A go stops both, and a bassist's hands keep the strings
+// they are not playing quiet from the first stroke (restOnIdleStrings): under
+// the hand, 58 dB and more under the note (release, the Strat's evidence).
 void testRestingHand()
 {
     auto p = makePerformer();
-    p->noteOn(0, 57, 100);
+    p->noteOn(0, 45, 100);
     render(*p, 0.2);
-    p->noteOff(0, 57);
+    p->noteOff(0, 45);
     const auto y = render(*p, 0.6);
     const double left = energy(y, 0.4, 0.2) / energy(y, 0.0, 0.05);
-    std::printf("after an A, the open A %.1f dB\n", 10.0 * std::log10(left));
+    std::printf("after an A, the open A %.1f dB\n", decibels(left));
     check(left < 1e-5, "the hand that lets a note go stops the open string it drives");
 
     const auto sympathy = [](bool afterRelease) {
         auto q = makePerformer();
         if (afterRelease)
         {
-            q->noteOn(0, 57, 100);
+            q->noteOn(0, 45, 100);
             render(*q, 0.2);
-            q->noteOff(0, 57);
+            q->noteOff(0, 45);
             render(*q, 0.3);
         }
-        q->noteOn(0, 58, 100);
+        q->noteOn(0, 46, 100);
         const auto z = render(*q, 1.0);
-        return level(z, 0.5, 0.4, 110.0) - level(z, 0.5, 0.4, 233.08);
+        return level(z, 0.5, 0.4, tunedHz(1)) - level(z, 0.5, 0.4, hzOf(46));
     };
     const double fresh = sympathy(false), after = sympathy(true);
     std::printf("open A under a B-flat: fresh %.1f dB, after a release %.1f dB\n", fresh, after);
-    check(std::abs(after - fresh) < 3.0, "the free strings ring again from the next stroke");
+    check(fresh < -58.0 && after < -58.0, "the hands keep the strings they are not playing quiet");
 }
 
+// A released fretted note stops as fast as the recorded basses' do, even
+// over a node of the open string the finger then lies on (BasstraPerformer.cpp,
+// liftSeconds): the G at its 12th and 7th frets, the E at its 3rd. IDMT-SMT-
+// Bass's finger-style notes, each stopped by its player, fall 18 to 20 dB in
+// their steepest 20 ms (medians of the three basses' 48 fretted notes, the 4
+// ms energy within 40 dB of the attack), 14.4 to 15.1 dB at the tenth
+// percentile; and 15 to 27 dB at these three places.
 void testReleaseLift()
 {
-    // A released fretted note stops fast, even over a node of the open
-    // string the finger then lies on (BasstraPerformer.cpp, liftSeconds): the
-    // high E at the 12th and 7th frets, the low E at the 3rd.
-    // The finger lying beside the fret alone let them fall 14, 16 and 11 dB.
     struct Case
     {
         int note, string;
-        double least;
     };
-    for (const Case c : {Case {76, 5, 20.0}, Case {71, 5, 20.0}, Case {43, 0, 13.0}})
+    for (const Case c : {Case {55, 3}, Case {50, 3}, Case {31, 0}})
     {
         auto p = makePerformer();
-        p->noteOn(0, c.note, 90);
+        p->noteOn(0, c.note, 90, c.string);
         auto held = render(*p, 0.4);
         check(p->stringNote(c.string) == c.note, "the note is on the string the test means");
         p->noteOff(0, c.note);
-        auto after = render(*p, 0.2);
+        const auto after = render(*p, 0.2);
         held.insert(held.end(), after.begin(), after.end());
         // The steepest 20 ms fall of its 4 ms energy around the release.
         double fall = 0.0;
         for (double t = 0.39; t < 0.46; t += 0.001)
-            fall = std::max(fall, 10.0 * std::log10(energy(held, t, 0.004) / energy(held, t + 0.02, 0.004)));
+            fall = std::max(fall, decibels(energy(held, t, 0.004) / energy(held, t + 0.02, 0.004)));
         std::printf("release of note %d: falls %.1f dB in 20 ms\n", c.note, fall);
-        check(fall > c.least, "a released fretted note stops");
+        check(fall > 14.4, "a released fretted note stops as the recorded basses' do");
     }
 
     // The same note again within the lift sounds on its fret and rings.
     auto p = makePerformer();
-    p->noteOn(0, 76, 90);
+    p->noteOn(0, 55, 90, 3);
     render(*p, 0.3);
-    p->noteOff(0, 76);
+    p->noteOff(0, 55);
     render(*p, 0.005);
-    p->noteOn(0, 76, 90);
+    p->noteOn(0, 55, 90, 3);
     const auto again = render(*p, 0.6);
-    const double want = tunedHz(5) * fretRatio(5, 12.0)
-        * std::sqrt(p->engine().bridge().tensionRatio(5));
-    check(std::abs(p->engine().fundamentalHz(5) / want - 1.0) < 1e-9
-              && level(again, 0.45, 0.1, 659.26) > level(again, 0.05, 0.1, 659.26) - 12.0,
-          "a note struck again as the finger lifts rings on its fret");
+    const double want = tunedHz(3) * fretRatio(3, 12.0) * std::sqrt(p->engine().bridge().tensionRatio(3));
+    check(std::abs(p->engine().fundamentalHz(3) / want - 1.0) < 1e-9
+              && level(again, 0.45, 0.1, hzOf(55)) > level(again, 0.05, 0.1, hzOf(55)) - 12.0,
+          "a note plucked again as the finger lifts rings on its fret");
 }
 
 void testLegatoAndSlide()
 {
-    // Hammer-on: the next note sounds on the same string without a pick.
+    // Hammer-on: the next note sounds on the same string without a pluck.
     auto p = makePerformer();
-    p->noteOn(0, 26, 1);
-    p->noteOn(0, 69, 100);
+    p->noteOn(0, legatoKey, 1);
+    p->noteOn(0, 45, 100);
     render(*p, 0.2);
-    int s = -1;
-    for (int k = 0; k < 6; ++k)
-        if (p->stringNote(k) == 69)
-            s = k;
-    p->noteOn(0, 71, 100);
+    int s = stringOf(*p, 45);
+    p->noteOn(0, 47, 100);
     render(*p, 0.01);
-    check(s >= 0 && p->stringNote(s) == 71
-              && p->stringFret(s) == 71 - openNote[s],
+    check(s >= 0 && p->stringNote(s) == 47 && p->stringFret(s) == 47 - openNote[s],
           "a hammer-on moves the ringing string's fret");
 
     // Slide: the finger travels, then rests on the target in tune.
-    int middle = -1;
     auto q = makePerformer();
-    q->noteOn(0, 27, 1);
-    q->noteOn(0, 62, 100);
+    q->noteOn(0, slideKey, 1);
+    q->noteOn(0, 40, 100);
     render(*q, 0.2);
-    for (int k = 0; k < 6; ++k)
-        if (q->stringNote(k) == 62)
-            s = k;
-    const int from = q->stringFret(s);
-    q->noteOn(0, 67, 100);
+    s = stringOf(*q, 40);
+    if (s < 0)
+    {
+        check(false, "the slide's first note sounds");
+        return;
+    }
+    const int from = q->stringFret(s), to = 45 - openNote[s];
+    q->noteOn(0, 45, 100);
     // Frets stop the string all the way: every control period of the slide
     // it sounds a fret, one after another, and every fret between.
     // fretRatio turned round: the fret a pitch is stopped at.
@@ -777,7 +872,7 @@ void testLegatoAndSlide()
         return -12.0 * std::log2((length * open / hz - setback) / BassString::scaleMetres);
     };
     bool fretted = true, inOrder = true;
-    int visited = 0;
+    int visited = 0, middle = -1;
     double last = fretFrom(q->engine().fundamentalHz(s));
     for (int i = 0; i < 400; ++i)
     {
@@ -793,182 +888,134 @@ void testLegatoAndSlide()
         if (i == 99)
             middle = q->stringFret(s);
     }
-    check(fretted && inOrder && visited == 67 - openNote[s] - from,
-          "a slide steps through every fret between");
+    check(fretted && inOrder && visited == to - from, "a slide steps through every fret between");
     // The fretting finger stretches the string (BasstraEngine::fretPressMetres),
     // and the bridge's tension ratio carries it.
-    const double want = tunedHz(s) * fretRatio(s, 67 - openNote[s])
-        * std::sqrt(q->engine().bridge().tensionRatio(s));
-    check(middle > from && middle < 67 - openNote[s], "a slide's finger passes the frets between");
-    check(q->stringNote(s) == 67
-              && std::abs(q->engine().fundamentalHz(s) / want - 1.0) < 1e-9,
+    const double want = tunedHz(s) * fretRatio(s, to) * std::sqrt(q->engine().bridge().tensionRatio(s));
+    check(middle > from && middle < to, "a slide's finger passes the frets between");
+    check(q->stringNote(s) == 45 && std::abs(q->engine().fundamentalHz(s) / want - 1.0) < 1e-9,
           "a slide lands in tune");
 }
 
+// Natural harmonics on the E (12th and 7th fret), the G (12th and 7th) and
+// the D (7th), an octave harmonic over a fretted note, and on the strings a
+// tab names: the E's 5th fret (its 4th partial; untabbed, the A's 7th takes
+// the note) and the A's 4th (its 5th; untabbed, an octave harmonic over the
+// G's 6th fret). IDMT-SMT-Bass's harmonics, each file's sounding partial
+// against the open string's fundamental 0.3 to 0.9 s on, stand 35 to 55 dB
+// over it at partials 2 to 4 and 30 to 41 dB at the 5th (medians of the
+// three basses), 19 dB at the least below the 5th.
+// A natural harmonic sounds the partial asked for and leaves the open
+// string's fundamental far under it. IDMT-SMT-Bass's harmonics (three
+// basses, 145 notes, each the strongest of partials 2 to 8 over its open
+// fundamental, 0.3 to 0.9 s after the onset) stand at least 33.8, 31.7,
+// 26.4 and 14.2 dB over it at partials 2 to 5 nine times in ten.
 void testHarmonics()
 {
-    // Natural harmonics on the low E (12th and 7th fret), the high E (12th)
-    // and the G (7th), an octave harmonic over a fretted note, and on the
-    // strings a tab names: the A's 5th fret (the 4th partial; untabbed, the
-    // D's 7th takes it) and the D's 4th (the 5th partial).
-    const int tabbed[][2] = {{52, -1}, {59, -1}, {76, -1}, {74, -1}, {85, -1},
-                             {69, 1}, {78, 2}};
-    for (const auto& t : tabbed)
+    const int cases[][2] = {{40, -1}, {47, -1}, {55, -1}, {62, -1}, {57, -1}, {60, -1}, {52, 0}, {61, 1}};
+    for (const auto& c : cases)
     {
-        const int note = t[0];
+        const int note = c[0];
         auto p = makePerformer();
-        p->noteOn(0, 28, 1);
-        p->noteOn(0, note, 110, t[1]);
+        p->noteOn(0, harmonicKey, 1);
+        p->noteOn(0, note, 110, c[1]);
         const auto y = render(*p, 1.0);
-        int s = -1;
-        for (int k = 0; k < 6; ++k)
-            if (p->stringNote(k) == note)
-                s = k;
-        if (s < 0 || (t[1] >= 0 && s != t[1]))
+        const int s = stringOf(*p, note);
+        if (s < 0 || (c[1] >= 0 && s != c[1]))
         {
             check(false, "a harmonic finds a string, the one a tab names");
             continue;
         }
         const double base = p->engine().fundamentalHz(s);
-        const double tempered = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        const double k = std::round(tempered / base);
-        const double b = BassString::construction(s).stiffness
-            * std::pow(2.0, p->stringFret(s) / 6.0);
-        const double partial = k * base * std::sqrt((1.0 + b * k * k) / (1.0 + b));
-        // The touch lasts 0.2 s; listen after it lifts.
+        const double tempered = hzOf(note);
+        const int k = static_cast<int>(std::lround(tempered / base));
+        const double partial = partialHz(*p, s, k);
+        // The touch lasts 0.1 s; listen after it lifts, as the recordings
+        // are read (BasstraPerformer.cpp, harmonicTouchSeconds).
         const double harmonic = level(y, 0.3, 0.6, partial);
         const double fundamental = level(y, 0.3, 0.6, base);
-        check(std::abs(1200.0 * std::log2(partial / tempered)) < 20.0,
-              "a harmonic is the note asked for");
-        std::printf("harmonic %d on string %d: %.1f dB over the fundamental\n", note, s,
-                    harmonic - fundamental);
-        check(harmonic > fundamental + 25.0, "a harmonic leaves out the string's fundamental");
+        check(std::abs(1200.0 * std::log2(partial / tempered)) < 20.0, "a harmonic is the note asked for");
+        std::printf("harmonic %d on string %d fret %d (partial %d): %.1f dB over the fundamental\n", note,
+                    s, p->stringFret(s), k, harmonic - fundamental);
+        // Nine in ten of IDMT-SMT-Bass's harmonics at partials 2 to 5 stand
+        // this far over their open fundamental, or further.
+        constexpr double recordedTenth[] = {0.0, 0.0, 33.8, 31.7, 26.4, 14.2};
+        check(k >= 2 && k <= 5 && harmonic > fundamental + recordedTenth[k],
+              "a harmonic leaves out the string's fundamental as a bassist's does");
     }
 }
 
-// A pinch at the ordinary pick position, 130 mm from the bridge: its node a
-// fifth of the string from the bridge is within reach, so the 5th partial
-// comes out of the fundamental, open or at the 12th fret (2/5 of half the
-// string), where an ordinary stroke from there leaves it far under. The low
-// E's own fundamental lasts longest under the thumb.
-void testPinch()
+// What the palm (the mod wheel) adds to a partial's decay, dB/s, between two
+// times (0 the lightest rest at wheel 0.1, 1 the heaviest press at wheel 1):
+// least squares over the partial's level in windows of four of its periods
+// every 10 ms, so the planes' beats do not read as decay. Played softly: a
+// hard note starts sharp and settles (BassString's tension modulation), and
+// its level at the partial's resting frequency would read low early. The
+// partial is read once the note sounds: a fretted string is still open
+// until its strike.
+double addedDecay(int note, int string, int partial, double pressure, double from, double to)
 {
-    // The thumb picks the node: whichever partial it keeps, from the 3rd to
-    // the 12th, must come out of the stroke. The pick strikes the low E and A
-    // nearest the bridge (BasstraPerformer's pickLine), where the node within
-    // reach is the 7th partial's, which their wraps drain: there it comes out
-    // of the stroke but stays under the fundamental.
-    for (int note : {40, 45, 50, 55, 59, 64, 76})
+    double decay[2] {};
+    for (int palm = 0; palm < 2; ++palm)
     {
-        const auto pluck = [note](bool pinch) {
-            auto p = makePerformer();
-            if (pinch)
-                p->noteOn(0, BasstraPerformer::firstArticulationKey + 5, 1);
-            p->noteOn(0, note, 110);
-            const auto y = render(*p, 0.8);
-            int s = 0;
-            for (int k = 0; k < 6; ++k)
-                s = p->stringNote(k) == note ? k : s;
-            const double base = p->engine().fundamentalHz(s);
-            const double b = BassString::construction(s).stiffness
-                * std::pow(2.0, p->stringFret(s) / 6.0);
-            std::vector<double> over;
-            for (int k = 3; k <= 12; ++k)
-            {
-                const double partial = k * base * std::sqrt((1.0 + k * k * b) / (1.0 + b));
-                over.push_back(partial < 0.45 * rate
-                                   ? level(y, 0.2, 0.5, partial) - level(y, 0.2, 0.5, base)
-                                   : -1e9);
-            }
-            return over;
-        };
-        const auto pinched = pluck(true), ordinary = pluck(false);
-        size_t kept = 0;
-        for (size_t k = 1; k < pinched.size(); ++k)
-            if (pinched[k] - ordinary[k] > pinched[kept] - ordinary[kept])
-                kept = k;
-        std::printf("pinch %d: partial %zu %.1f dB over the fundamental (ordinary %.1f)\n", note,
-                    kept + 3, pinched[kept], ordinary[kept]);
-        check(note < 50 || pinched[kept] > 0.0, "a pinch's harmonic rings over the fundamental");
-        check(pinched[kept] > ordinary[kept] + 20.0,
-              "a pinch brings its harmonic out of an ordinary stroke");
+        auto p = makePerformer();
+        if (palm == 1)
+            p->modWheel(0.1 + 0.9 * pressure);
+        p->noteOn(0, note, 20, string);
+        const auto y = render(*p, to + 0.3);
+        const double f = partialHz(*p, string, partial);
+        const double window = 4.0 / f;
+        double st = 0.0, sy = 0.0, stt = 0.0, sty = 0.0;
+        int n = 0;
+        for (double t = from; t <= to + 1e-9; t += 0.010, ++n)
+        {
+            const double l = level(y, t, window, f);
+            st += t;
+            sy += l;
+            stt += t * t;
+            sty += t * l;
+        }
+        decay[palm] = -(n * sty - st * sy) / (n * stt - st * st);
     }
+    return decay[1] - decay[0];
 }
 
 void testPalm()
 {
-    // What the palm (controlled by the mod wheel across all play modes) adds
-    // to a partial, dB/s between two windows, at a pressure (0 = lightest rest
-    // at wheel 0.1, 1 = heaviest press at wheel 1.0).
-    // Played softly: a hard note starts sharp and settles (BassString's
-    // tension modulation), and its level at the partial's resting frequency
-    // would read low early; at velocity 100 the open G's third partial then
-    // seems to decay at 0.4 dB/s, against 3.4 at velocity 20.
-    const auto addedDecay = [](int note, int partial, double pressure, double from, double to,
-                               double window) {
-        double decay[2] {};
-        for (int palm = 0; palm < 2; ++palm)
-        {
-            auto p = makePerformer();
-            if (palm == 1)
-                p->modWheel(0.1 + 0.9 * pressure);
-            p->noteOn(0, note, 20);
-            const auto y = render(*p, to + window);
-            int s = 0;
-            for (int k = 0; k < 6; ++k)
-                s = p->stringNote(k) == note ? k : s;
-            const double b = BassString::construction(s).stiffness
-                * std::pow(2.0, p->stringFret(s) / 6.0);
-            const double f = partial * p->engine().fundamentalHz(s)
-                * std::sqrt((1.0 + b * partial * partial) / (1.0 + b));
-            decay[palm] = (level(y, from, window, f) - level(y, to, window, f)) / (to - from);
-        }
-        return decay[1] - decay[0];
-    };
-    // The recorded Strat's lightest rest damps every string alike.
+    // The palm's lightest rest is the same share of each string's mass
+    // (BasstraPerformer.cpp, palmRestPerSecond), so it damps every string
+    // alike: within the 30 % that law left the Strat's six strings.
     double lightest = 1e9, heaviest = 0.0;
-    for (int s = 0; s < 6; ++s)
+    for (int s = 0; s < strings; ++s)
     {
-        const double added = addedDecay(openNote[s], 3, 0.0, 0.2, 1.1, 0.1);
+        const double added = addedDecay(openNote[s], s, 3, 0.0, 0.2, 1.1);
         std::printf("lightest palm on open string %d adds %.1f dB/s to partial 3\n", s, added);
-        lightest = added < lightest ? added : lightest;
-        heaviest = added > heaviest ? added : heaviest;
+        lightest = std::min(lightest, added);
+        heaviest = std::max(heaviest, added);
     }
-    check(lightest > 0.0 && heaviest < 1.1 * lightest, "a light palm damps every string alike");
-    const double light = addedDecay(40, 1, 0.0, 0.2, 1.1, 0.1),
-                 middle = addedDecay(40, 1, 0.5, 0.2, 1.1, 0.1),
-                 heavy = addedDecay(40, 1, 1.0, 0.2, 1.1, 0.1);
-    std::printf("palm on the low E's fundamental: %.1f, %.1f, %.1f dB/s at 0, 0.5, 1\n", light,
-                middle, heavy);
+    check(lightest > 0.0 && heaviest < 1.3 * lightest, "a light palm damps every string alike");
+    const double light = addedDecay(28, 0, 1, 0.0, 0.2, 1.1), middle = addedDecay(28, 0, 1, 0.5, 0.2, 1.1),
+                 heavy = addedDecay(28, 0, 1, 1.0, 0.2, 1.1);
+    std::printf("palm on the E's fundamental: %.1f, %.1f, %.1f dB/s at 0, 0.5, 1\n", light, middle, heavy);
     check(light < middle && middle < heavy, "a harder palm damps more");
-    // Its heaviest mutes took the high E's fundamental at fret 5 down at 405
-    // and 490 dB/s more than an open-handed note.
-    const double pressed = addedDecay(69, 1, 1.0, 0.03, 0.08, 0.02);
-    std::printf("full palm on the high E's fret 5: %.0f dB/s\n", pressed);
-    check(pressed > 365.0 && pressed < 540.0, "a full palm damps as the recorded heaviest mutes");
-}
-
-void testPalmPickAttack()
-{
-    // Clean El. Guitar's medium downstrokes on these two training pitches
-    // have little energy in harmonics 5–12 at 8–48 ms (median of three takes,
-    // −56 and −59 dB relative to H1). The model was at −21 and −30 dB.
-    // Keep a margin on the corrected −31 and −43 dB without locking exact spectra.
-    struct Attack { int note; double ceilingDb; };
-    for (const Attack attack : {Attack{44, -26.0}, Attack{55, -36.0}})
+    // IDMT-SMT-Bass's muted style (the three basses' notes, each against the
+    // same note plucked open; the fundamental's decay over its first 25 dB,
+    // a Hann window of four periods) adds 6.2 to 14.1 dB/s to the
+    // fundamental between its quartiles at fret 5, 9.7 to 26.5 at fret 12
+    // (12 notes each). The wheel reaches past them both ways.
+    struct Mute
     {
-        auto p = makePerformer();
-        p->modWheel(1.0);
-        p->noteOn(0, attack.note, 68);
-        const auto y = render(*p, 0.055);
-        const double hz = 440.0 * std::pow(2.0, (attack.note - 69) / 12.0);
-        const double fundamental = level(y, 0.008, 0.040, hz);
-        double relativePower = 0.0;
-        for (int n = 5; n <= 12; ++n)
-            relativePower += std::pow(10.0, (level(y, 0.008, 0.040, n * hz) - fundamental) / 10.0);
-        const double upper = 10.0 * std::log10(relativePower);
-        std::printf("palm-muted MIDI %d: harmonics 5–12 %.1f dB re fundamental\n", attack.note, upper);
-        check(upper < attack.ceilingDb, "the upper harmonics recede in a palm-muted pick attack");
+        int note, string;
+        double lowerQuartile, upperQuartile;
+    };
+    for (const Mute m : {Mute {43, 2, 6.2, 14.1}, Mute {45, 1, 9.7, 26.5}})
+    {
+        const double rest = addedDecay(m.note, m.string, 1, 0.0, 0.05, 0.3);
+        const double full = addedDecay(m.note, m.string, 1, 1.0, 0.05, 0.3);
+        std::printf("palm on note %d's fundamental: %.1f dB/s at rest, %.1f fully pressed\n", m.note,
+                    rest, full);
+        check(rest < m.lowerQuartile && full > m.upperQuartile,
+              "the wheel's palm reaches past the recorded basses' mutes both ways");
     }
 }
 
@@ -976,22 +1023,37 @@ void testWheelAndPressure()
 {
     // The mod wheel lays the palm down across all play modes: off at the
     // bottom, a lighter touch in the middle, and full palm mute at the top.
-    const auto take = [](double wheel, bool harmonic = false) {
+    const auto take = [](double wheel) {
         auto p = makePerformer();
-        if (harmonic)
-            p->noteOn(0, 28, 1);
         p->modWheel(wheel);
-        p->noteOn(0, harmonic ? 52 : 45, 90);
+        p->noteOn(0, 33, 90);
         return render(*p, 0.6);
     };
     const auto open = take(0.0), half = take(0.4), top = take(1.0);
     const double late = energy(open, 0.4, 0.2), lateHalf = energy(half, 0.4, 0.2),
                  lateMuted = energy(top, 0.4, 0.2);
     std::printf("open A, its last 0.2 s: half wheel %.1f dB, full wheel %.1f dB from open\n",
-                10.0 * std::log10(lateHalf / late), 10.0 * std::log10(lateMuted / late));
+                decibels(lateHalf / late), decibels(lateMuted / late));
     check(lateMuted < lateHalf && lateHalf < late, "the palm mutes more as the wheel rises");
-    const auto harmOpen = take(0.0, true), harmMuted = take(0.8, true);
-    check(energy(harmMuted, 0.3, 0.2) < 0.1 * energy(harmOpen, 0.3, 0.2),
+    // A harmonic is a partial of the open string, and the palm takes it as
+    // it takes that partial plucked: the E's fourth (its 5th-fret harmonic)
+    // 0.3 to 0.5 s on. The palm 20 mm from the saddle sits near the low
+    // partials' nodes, so the E's octave loses only 4 dB either way, as the
+    // recorded basses' open strings hardly mute (testPalm).
+    const auto fourth = [](bool harmonic, double wheel) {
+        auto p = makePerformer();
+        if (harmonic)
+            p->noteOn(0, harmonicKey, 1);
+        p->modWheel(wheel);
+        p->noteOn(0, harmonic ? 52 : 28, 90, 0);
+        const auto y = render(*p, 0.6);
+        return level(y, 0.3, 0.2, partialHz(*p, 0, 4));
+    };
+    const double harmonicMuted = fourth(true, 0.8) - fourth(true, 0.0),
+                 pluckedMuted = fourth(false, 0.8) - fourth(false, 0.0);
+    std::printf("the E's fourth partial at 0.3-0.5 s, wheel 0.8 against open: harmonic %.1f dB, "
+                "plucked %.1f dB\n", harmonicMuted, pluckedMuted);
+    check(harmonicMuted < -10.0 && std::abs(harmonicMuted - pluckedMuted) < 3.0,
           "the mod wheel palm-mutes across play modes including harmonics");
 
     // Channel pressure rocks fretted notes; an open string has no finger to rock it.
@@ -1001,8 +1063,8 @@ void testWheelAndPressure()
         p->noteOn(0, note, 90);
         return render(*p, 0.6);
     };
-    check(rocked(47, 1.0) != rocked(47, 0.0), "channel pressure gives a fretted note vibrato");
-    check(rocked(45, 1.0) == rocked(45, 0.0), "channel pressure leaves an open string alone");
+    check(rocked(35, 1.0) != rocked(35, 0.0), "channel pressure gives a fretted note vibrato");
+    check(rocked(33, 1.0) == rocked(33, 0.0), "channel pressure leaves an open string alone");
 }
 
 // Decay of the octave band around `hz`, dB/s, over the first 80 ms after
@@ -1037,90 +1099,105 @@ double bandDecay(const std::vector<float>& x, double hz)
     return n < 3 ? 0.0 : -(n * sty - st * sy) / (n * stt - st * st);
 }
 
+// IDMT-SMT-Bass's dead notes (the three basses' 154 notes with both bands
+// clear, read by bandDecay over their first 150 ms) lose their 1 kHz octave
+// at 255 dB/s at the tenth percentile, 412 at the median, and their 2 kHz
+// octave at 233 and 533. The model's, every other note up the neck from the
+// E's 3rd fret, die no slower than the recorded tenth and, at the median,
+// within half to twice the recorded median.
 void testDeadNotes()
 {
-    // The recorded Strat's dead notes at frets 3, 8 and 14 lost their 2 kHz
-    // octave at 830 to 2360 dB/s and their 4 kHz octave at 980 to 2540.
-    // The performer picks the string, so a note is played once.
-    double slowest2 = 1e9, slowest4 = 1e9;
-    for (int note = openNote[0] + 3; note <= openNote[5] + 14; note += 2)
+    std::vector<double> one, two;
+    for (int note = openNote[0] + 3; note <= openNote[3] + 12; note += 2)
     {
         auto p = makePerformer();
-        p->noteOn(0, 25, 1);
+        p->noteOn(0, deadKey, 1);
         p->noteOn(0, note, 100);
         const auto y = render(*p, 0.15);
-        int s = 0;
-        for (int k = 0; k < 6; ++k)
-            s = p->stringNote(k) == note ? k : s;
-        const double two = bandDecay(y, 2000.0), four = bandDecay(y, 4000.0);
-        std::printf("dead note %d, string %d fret %d: 2 kHz %.0f dB/s, 4 kHz %.0f dB/s\n", note,
-                    s, note - openNote[s], two, four);
-        slowest2 = two < slowest2 ? two : slowest2;
-        slowest4 = four < slowest4 ? four : slowest4;
+        const int s = std::max(stringOf(*p, note), 0);
+        one.push_back(bandDecay(y, 1000.0));
+        two.push_back(bandDecay(y, 2000.0));
+        std::printf("dead note %d, string %d fret %d: 1 kHz %.0f dB/s, 2 kHz %.0f dB/s\n", note, s,
+                    note - openNote[s], one.back(), two.back());
     }
-    check(slowest2 > 0.8 * 830.0 && slowest4 > 0.8 * 980.0,
-          "a dead note's top dies as fast as the recorded dead notes'");
+    const auto median = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    };
+    check(*std::min_element(one.begin(), one.end()) > 255.0
+              && *std::min_element(two.begin(), two.end()) > 233.0,
+          "no dead note's top outlasts the recorded basses' slowest tenth");
+    check(median(one) > 0.5 * 412.0 && median(one) < 2.0 * 412.0 && median(two) > 0.5 * 533.0
+              && median(two) < 2.0 * 533.0,
+          "a dead note's top dies about as fast as the recorded basses'");
 }
 
-void testArmAndBends()
+// Every string follows the bridge; a member channel's bend takes its string
+// up and channel 1's wheel pulls the last plucked fretted string by up to a
+// tone, gliding as a finger does, and nothing below centre.
+void testBendsAndWheelPull()
 {
     auto p = makePerformer();
-    p->noteOn(0, 64, 100);
-    p->noteOn(1, 69, 100); // B string, 10th fret, on a member channel
+    p->noteOn(0, 31, 100); // the E's 3rd fret
+    p->noteOn(1, 45, 100); // the G's 2nd, on a member channel
     render(*p, 0.05);
-    p->pitchBend(0, -0.5);
     p->pitchBend(1, 2.0 / 48.0);
     render(*p, 0.01);
     bool tuned = true;
-    for (int s = 0; s < 6; ++s)
+    for (int s = 0; s < strings; ++s)
     {
         const double fret = p->stringNote(s) >= 0 ? p->stringFret(s) : 0.0;
-        const double want = tunedHz(s) * fretRatio(s, fret)
-            * std::sqrt(p->engine().bridge().tensionRatio(s));
+        const double want = tunedHz(s) * fretRatio(s, fret) * std::sqrt(p->engine().bridge().tensionRatio(s));
         tuned = tuned && std::abs(p->engine().fundamentalHz(s) / want - 1.0) < 1e-9;
     }
     check(tuned, "every string follows the bridge");
-    int bent = -1;
-    for (int s = 0; s < 6; ++s)
-        if (p->stringNote(s) == 69)
-            bent = s;
-    // The pitch the string would have unbent: the same arm, and the same
-    // fretting fingers stretching their strings.
+    const int bent = stringOf(*p, 45);
+    // The pitch the string would have unbent: the same fretting fingers
+    // stretching their strings.
     basstra::BassBridge reference;
-    reference.setArm(-0.5);
-    for (int s = 0; s < 6; ++s)
+    for (int s = 0; s < strings; ++s)
         if (p->stringNote(s) >= 0 && p->stringFret(s) > 0)
-            reference.setPress(s, basstra::BasstraEngine::fretPressMetres
-                                      + basstra::BasstraEngine::actionStretchMetres(p->stringFret(s)));
+            reference.setPress(s, BasstraEngine::fretPressMetres + BasstraEngine::actionStretchMetres(p->stringFret(s)));
     check(bent >= 0
               && std::abs(p->engine().bridge().tensionRatio(bent)
                           / (std::pow(2.0, 4.0 / 12.0) * reference.tensionRatio(bent)) - 1.0)
                   < 1e-9,
           "a member channel's bend takes its string a whole tone up");
 
-    // A stream of arm messages is one movement: the arm glides from each to
-    // the next over the time between them instead of stepping.
-    const auto angleAt = [](double position) {
-        basstra::BassBridge b;
-        b.setArm(position);
-        return b.angle();
-    };
     auto q = makePerformer();
-    q->noteOn(0, 45, 90);
-    render(*q, 0.05);
-    q->pitchBend(0, -0.2);
-    render(*q, 0.02);
-    q->pitchBend(0, -0.4);
-    render(*q, 0.01);
-    const double between = q->engine().bridge().angle();
-    render(*q, 0.015);
-    const double arrived = q->engine().bridge().angle();
-    check(between > angleAt(-0.2) && between < angleAt(-0.4), "the arm glides between messages");
-    check(std::abs(arrived / angleAt(-0.4) - 1.0) < 1e-12, "and arrives as the next one is due");
-    render(*q, 0.3);
+    q->noteOn(0, 40, 90, 2);
+    render(*q, 0.080);
+    q->noteOn(0, 47, 90, 3);
+    render(*q, 0.080);
+    const auto cents = [&](int s) { return 1200.0 * std::log2(q->engine().bridge().bendRatio(s)); };
+    q->pitchBend(0, 1.0);
+    render(*q, 0.004);
+    const double start = cents(3);
+    render(*q, 0.030);
+    const double moving = cents(3);
+    render(*q, 0.200);
+    std::printf("wheel pull: %.2f cents at 4 ms, %.2f at 34 ms\n", start, moving);
+    check(start >= 0.0 && start < 20.0 && moving > 80.0 && moving < 180.0
+              && std::abs(cents(3) - 200.0) < 0.1 && cents(2) == 0.0,
+          "the wheel progressively pulls the last fretted string to pitch");
     q->pitchBend(0, 0.0);
-    render(*q, 0.001);
-    check(q->engine().bridge().angle() == 0.0, "a message after a pause is a jump");
+    render(*q, 0.008);
+    check(cents(3) > 100.0 && cents(3) < 199.0, "the finger unloads gradually as the wheel returns");
+    render(*q, 0.160);
+    check(std::abs(cents(3)) < 0.1, "the released pull settles on the fret");
+    q->noteOn(0, 28, 90, 0);
+    render(*q, 0.050);
+    q->pitchBend(0, 1.0);
+    render(*q, 0.180);
+    check(cents(3) == 0.0 && cents(0) == 0.0, "an open note cannot pass the pull to an older fretted note");
+    q->noteOn(0, 31, 90, 0);
+    render(*q, 0.050);
+    q->pitchBend(0, -1.0);
+    render(*q, 0.250);
+    bool still = true;
+    for (int s = 0; s < strings; ++s)
+        still = still && q->engine().bridge().bendRatio(s) == 1.0;
+    check(still, "below centre the wheel moves nothing");
 }
 
 // The frequency the windowed spectrum peaks at within `span` of a guess.
@@ -1138,7 +1215,7 @@ double peakHz(const std::vector<float>& x, double start, double length, double g
     return 0.5 * (low + high);
 }
 
-// Each open string, picked at the ordinary stroke by a fresh hand, reads in
+// Each open string, plucked at the ordinary stroke by a fresh hand, reads in
 // tune on a tuner once the attack has passed (BasstraEngine::restPitch): its
 // fundamental over 0.4 to 0.8 s within 0.3 cents of equal temperament from
 // A4 = 440 Hz.
@@ -1146,18 +1223,54 @@ void testTunedAtTheOrdinaryStroke()
 {
     double worst = 0.0;
     std::printf("open strings at the ordinary stroke, cents over 0.4-0.8 s:");
-    for (int s = 0; s < 6; ++s)
+    for (int s = 0; s < strings; ++s)
     {
         auto p = makePerformer();
         p->noteOn(0, openNote[s], 77, s);
         const auto y = render(*p, 0.8);
-        const double tempered = 440.0 * std::pow(2.0, (openNote[s] - 69) / 12.0);
-        const double off = 1200.0 * std::log2(peakHz(y, 0.4, 0.4, tempered, 2.0) / tempered);
+        const double tempered = hzOf(openNote[s]);
+        const double off = 1200.0 * std::log2(peakHz(y, 0.4, 0.4, tempered, 1.0) / tempered);
         std::printf(" %+.2f", off);
         worst = std::max(worst, std::abs(off));
     }
     std::printf("\n");
     check(worst < 0.3, "every open string reads in tune at the ordinary stroke");
+}
+
+// The strings' balance through the split coil at one finger stroke. IDMT-
+// SMT-Bass's bass 3, a Yamaha BB604 read through its Precision-style coil
+// alone (its EQ 1), finger-plucked at frets 0 to 12 on every string: each
+// note's level below 1.2 kHz 0.5 to 0.75 s after its onset, median over the
+// frets, stands at +3.5, 0, -2.8 and -1.0 dB on the E, A, D and G
+// (BasstraEngine.cpp, poleBalanceDb, which this measures).
+void testPoleBalance()
+{
+    constexpr double recorded[strings] = {3.5, 0.0, -2.8, -1.0};
+    double median[strings] {};
+    for (int s = 0; s < strings; ++s)
+    {
+        std::vector<double> levels;
+        for (int fret = 0; fret <= 12; ++fret)
+        {
+            auto p = makePerformer();
+            p->noteOn(0, openNote[s] + fret, 77, s);
+            const auto y = render(*p, 0.8);
+            const double onset = p->latencySamples() / rate;
+            levels.push_back(levelBelow(y, onset + 0.5, 0.25, 1200.0));
+        }
+        std::sort(levels.begin(), levels.end());
+        median[s] = levels[levels.size() / 2];
+    }
+    bool balanced = true;
+    std::printf("strings' balance at one finger stroke, dB on the A (recorded):");
+    for (int s = 0; s < strings; ++s)
+    {
+        const double reading = median[s] - median[1];
+        std::printf(" %+.2f (%+.1f)", reading, recorded[s]);
+        balanced = balanced && std::abs(reading - recorded[s]) < 0.3;
+    }
+    std::printf("\n");
+    check(balanced, "the strings stand to one another as the recorded bass's do");
 }
 
 std::vector<float> performance(int block, bool lookahead = false)
@@ -1173,12 +1286,12 @@ std::vector<float> performance(int block, bool lookahead = false)
         void (*act)(BasstraPerformer&);
     };
     const Step steps[] = {
-        {0, [](BasstraPerformer& q) { for (int n : {40, 47, 52, 56, 59, 64}) q.noteOn(0, n, 100); }},
-        {9000, [](BasstraPerformer& q) { q.channelPressure(0.8); q.modWheel(0.3); q.pitchBend(0, -0.3); }},
-        {14001, [](BasstraPerformer& q) { for (int n : {40, 47, 52, 56, 59, 64}) q.noteOff(0, n); }},
-        {14001, [](BasstraPerformer& q) { q.noteOn(0, 27, 1); q.noteOn(0, 62, 90); }},
-        {20000, [](BasstraPerformer& q) { q.noteOn(0, 66, 90); }},
-        {33333, [](BasstraPerformer& q) { q.noteOn(0, 28, 1); q.noteOn(0, 64, 120); }},
+        {0, [](BasstraPerformer& q) { for (int n : {28, 35, 40}) q.noteOn(0, n, 100); }},
+        {9000, [](BasstraPerformer& q) { q.channelPressure(0.8); q.modWheel(0.3); q.pitchBend(0, 0.3); }},
+        {14001, [](BasstraPerformer& q) { for (int n : {28, 35, 40}) q.noteOff(0, n); }},
+        {14001, [](BasstraPerformer& q) { q.noteOn(0, slideKey, 1); q.noteOn(0, 40, 90); }},
+        {20000, [](BasstraPerformer& q) { q.noteOn(0, 45, 90); }},
+        {33333, [](BasstraPerformer& q) { q.noteOn(0, harmonicKey, 1); q.noteOn(0, 55, 120); }},
         {45000, [](BasstraPerformer& q) { q.allNotesOff(); }},
     };
     size_t done = 0;
@@ -1214,12 +1327,12 @@ void testTilt()
     bool firstWith = true;
     for (int k = 0; k < 16; ++k)
     {
-        p->noteOn(0, 45, 90);
+        p->noteOn(0, 33, 90);
         render(*p, 0.05);
         const bool against = p->engine().planesOpposed(1);
         firstWith = k > 0 ? firstWith : !against;
         opposed += against ? 1 : 0;
-        p->noteOff(0, 45);
+        p->noteOff(0, 33);
         render(*p, 0.5);
     }
     std::printf("tilt: %d of 16 strokes against the top\n", opposed);
@@ -1229,23 +1342,24 @@ void testTilt()
 
 // The hand's scatter: the first stroke after a reset lands where the controls
 // put it, sample for sample; the strokes after it differ in force and in where
-// they land, by about the 0.9 dB and 6 mm the recorded player's notes spread.
+// they land, by about the 0.9 dB and 6 mm the guitar's recorded player's notes
+// spread (BasstraPerformer.cpp; no recording of the bass's reads them).
 // Strokes are compared at one tilt, which moves the level by itself.
 void testScatter()
 {
     const double f0 = BassString::construction(3).openHz;
     auto q = makePerformer();
-    q->noteOn(0, 55, 100);
+    q->noteOn(0, 43, 100);
     const auto fresh = render(*q, 0.25);
     auto p = makePerformer();
     std::vector<double> fundamental, third;
     bool firstSame = true;
     for (int k = 0; k < 24; ++k)
     {
-        p->noteOn(0, 55, 100);
+        p->noteOn(0, 43, 100);
         const auto y = render(*p, 0.25);
         const bool against = p->engine().planesOpposed(3);
-        p->noteOff(0, 55);
+        p->noteOff(0, 43);
         render(*p, 0.25);
         if (k == 0)
             firstSame = y == fresh;
@@ -1287,7 +1401,7 @@ void testBlockPartition()
 }
 
 // The lookahead delays everything by its 50 ms and spends them on the
-// fretting hand: the finger reaches its fret before the pick, with a tick
+// fretting hand: the finger reaches its fret before the pluck, with a tick
 // far under the note, and the note lands as late as the latency says.
 void testLookahead()
 {
@@ -1297,8 +1411,8 @@ void testLookahead()
         controls.lookahead = lookahead;
         p->setControls(controls);
         latency = p->latencySamples();
-        // The C on the B string's 1st fret.
-        p->noteOn(0, 60, 100);
+        // The C on the A string's 3rd fret.
+        p->noteOn(0, 36, 100);
         return render(*p, 0.4);
     };
     int off = 0, on = 0;
@@ -1321,37 +1435,40 @@ void testLookahead()
     std::printf("lookahead: attack %d samples later, peak %.1f dB against without\n",
                 aheadOnset - plainOnset, 20.0 * std::log10(aheadPeak / plainPeak));
     check(std::abs(aheadOnset - plainOnset - (on - off)) < static_cast<int>(0.002 * rate),
-          "the pick lands the latency later");
+          "the pluck lands the latency later");
     float before = 0.0f;
     for (int i = 0; i < aheadOnset - static_cast<int>(0.003 * rate); ++i)
         before = std::max(before, std::abs(ahead[static_cast<size_t>(i)]));
     const double tick = 20.0 * std::log10(before / aheadPeak + 1e-30);
-    std::printf("the finger's tick before the pick: %.1f dB under the note\n", -tick);
-    check(tick > -80.0 && tick < -25.0, "the finger reaches its fret audibly but quietly before the pick");
+    std::printf("the finger's tick before the pluck: %.1f dB under the note\n", -tick);
+    // The guitar's recorded fret ticks stand 35 to 52 dB under their notes
+    // (BasstraPerformer.cpp); no recording of the bass's isolates them.
+    check(tick > -80.0 && tick < -25.0, "the finger reaches its fret audibly but quietly before the pluck");
     float plainBefore = 0.0f;
     for (int i = 0; i < plainOnset - static_cast<int>(0.003 * rate); ++i)
         plainBefore = std::max(plainBefore, std::abs(plain[static_cast<size_t>(i)]));
-    check(plainBefore < 1e-6f, "without the lookahead nothing sounds before the pick");
+    check(plainBefore < 1e-6f, "without the lookahead nothing sounds before the pluck");
 }
 
 // The fretting hand's scatter: with the lookahead on, the finger reaches its
-// fret before each pick, the first time after a reset as the controls put
+// fret before each pluck, the first time after a reset as the controls put
 // it and every time after at a speed of its own, so the ticks before the
-// notes spread about as the recorded player's do (6.2 dB, BasstraPerformer.cpp).
+// notes spread about as the guitar's recorded player's do (6.2 dB,
+// BasstraPerformer.cpp).
 void testFrettingHandScatter()
 {
     basstra::BasstraControls controls;
     controls.lookahead = true;
-    // The C on the B string's 1st fret, picked, and let go.
+    // The C on the A string's 3rd fret, plucked, and let go.
     const auto play = [](BasstraPerformer& p) {
-        p.noteOn(0, 60, 90);
+        p.noteOn(0, 36, 90);
         const auto y = render(p, 0.4);
-        p.noteOff(0, 60);
+        p.noteOff(0, 36);
         render(p, 0.3);
-        // The steepest step before the pick: the tick's sharp edge.
-        const int pick = p.latencySamples();
+        // The steepest step before the pluck: the tick's sharp edge.
+        const int pluck = p.latencySamples();
         double tick = 0.0;
-        for (int i = pick - static_cast<int>(0.045 * rate); i < pick - static_cast<int>(0.003 * rate); ++i)
+        for (int i = pluck - static_cast<int>(0.045 * rate); i < pluck - static_cast<int>(0.003 * rate); ++i)
             tick = std::max(tick, std::abs(static_cast<double>(y[static_cast<size_t>(i)])
                                            - y[static_cast<size_t>(i - 1)]));
         return 20.0 * std::log10(tick + 1e-30);
@@ -1385,15 +1502,17 @@ void testReleaseNoise()
         controls.releaseNoise = amount;
         p->setControls(controls);
         // Play a high fretted note, let it decay under the palm until quiet,
-        // then release the key to isolate the finger-lift release brush.
+        // then release the key to isolate the finger-lift release brush. A
+        // bass string under the palm still stands at -57 dB a second on, over
+        // the brush; two seconds take it to -66.
         p->modWheel(1.0);
-        p->noteOn(0, 76, 10);
-        render(*p, 1.0);
+        p->noteOn(0, 55, 10, 3);
+        render(*p, 2.0);
         p->modWheel(0.0);
         render(*p, 0.1);
-        p->noteOff(0, 76);
+        p->noteOff(0, 55);
         const auto y = render(*p, 0.05);
-        return 10.0 * std::log10(energy(y, 0.0, 0.03) + 1e-30);
+        return decibels(energy(y, 0.0, 0.03));
     };
     const double silent = releaseEnergy(0.0), half = releaseEnergy(0.5), full = releaseEnergy(1.0);
     std::printf("release noise (0, 0.5, 1.0): %.1f, %.1f, %.1f dB\n", silent, half, full);
@@ -1401,38 +1520,29 @@ void testReleaseNoise()
           "releaseNoise scales the finger-lift release brush from silent to full");
 }
 
-} // namespace
-
-// Bend, Slide in, Vibrato and Half bend (F#1 and C2 to D2): a bend is struck
-// a whole tone low on the note's string and pushed up to it; a slide in starts
-// three frets low and lands on the note's fret; the Vibrato key rocks a
-// fretted note.
+// Bend, Slide in, Vibrato and Half bend (5 to 8): a bend is struck a whole
+// tone low on the note's string and pushed up to it; a slide in starts three
+// frets low and lands on the note's fret; the Vibrato key rocks a fretted
+// note.
 void testGestureKeys()
 {
-    const auto stringOf = [](const BasstraPerformer& p, int note) {
-        for (int k = 0; k < 6; ++k)
-            if (p.stringNote(k) == note)
-                return k;
-        return -1;
-    };
     const auto cents = [](double hz, double want) { return 1200.0 * std::log2(hz / want); };
     const auto open = [](const BasstraPerformer& p, int s) {
         return tunedHz(s) * std::sqrt(p.engine().bridge().tensionRatio(s));
     };
 
     auto p = makePerformer();
-    p->noteOn(0, 30, 1);
-    check(p->articulation() == BasstraPerformer::Articulation::bend, "F#1 latches Bend");
-    p->noteOn(0, 69, 100);
+    p->noteOn(0, bendKey, 1);
+    check(p->articulation() == Articulation::bend, "5 latches Bend");
+    p->noteOn(0, 50, 100);
     render(*p, 0.002);
-    int s = stringOf(*p, 69);
-    check(s >= 0 && p->stringFret(s) == 69 - 2 - openNote[s], "a bend is struck two frets low");
+    int s = stringOf(*p, 50);
+    check(s >= 0 && p->stringFret(s) == 50 - 2 - openNote[s], "a bend is struck two frets low");
     if (s >= 0)
     {
-        const double low = open(*p, s) * fretRatio(s, 69 - 2 - openNote[s]);
+        const double low = open(*p, s) * fretRatio(s, 50 - 2 - openNote[s]);
         std::printf("bend: struck %+.1f cents from two frets low\n", cents(p->engine().fundamentalHz(s), low));
-        check(std::abs(cents(p->engine().fundamentalHz(s), low)) < 5.0,
-              "a bend starts a whole tone below the note");
+        check(std::abs(cents(p->engine().fundamentalHz(s), low)) < 5.0, "a bend starts a whole tone below the note");
         render(*p, 0.6);
         const double high = low * std::pow(2.0, 2.0 / 12.0);
         std::printf("bend: reaches %+.1f cents from the note\n", cents(p->engine().fundamentalHz(s), high));
@@ -1440,75 +1550,75 @@ void testGestureKeys()
     }
 
     auto q = makePerformer();
-    q->noteOn(0, 36, 1);
-    check(q->articulation() == BasstraPerformer::Articulation::slideIn, "C2 latches Slide in");
-    q->noteOn(0, 70, 100);
+    q->noteOn(0, slideInKey, 1);
+    check(q->articulation() == Articulation::slideIn, "6 latches Slide in");
+    q->noteOn(0, 51, 100);
     render(*q, 0.005);
-    s = stringOf(*q, 70);
-    check(s >= 0 && q->stringFret(s) == 70 - 3 - openNote[s], "a slide in starts three frets low");
+    s = stringOf(*q, 51);
+    check(s >= 0 && q->stringFret(s) == 51 - 3 - openNote[s], "a slide in starts three frets low");
     render(*q, 0.5);
-    check(s >= 0 && q->stringFret(s) == 70 - openNote[s]
-              && std::abs(q->engine().fundamentalHz(s)
-                              / (open(*q, s) * fretRatio(s, 70 - openNote[s])) - 1.0) < 1e-9,
+    check(s >= 0 && q->stringFret(s) == 51 - openNote[s]
+              && std::abs(q->engine().fundamentalHz(s) / (open(*q, s) * fretRatio(s, 51 - openNote[s])) - 1.0)
+                  < 1e-9,
           "a slide in lands on the note in tune");
 
     // An open string's note has nowhere below to come from: it plays plain.
     auto r = makePerformer();
-    r->noteOn(0, 30, 1);
-    r->noteOn(0, 40, 100);
+    r->noteOn(0, bendKey, 1);
+    r->noteOn(0, 28, 100);
     render(*r, 0.3);
-    check(r->stringNote(0) == 40 && r->stringFret(0) == 0, "a bend below the low E plays it plain");
+    check(r->stringNote(0) == 28 && r->stringFret(0) == 0, "a bend below the E plays it plain");
     // A note whose shift lands on an open string comes up from its first fret.
     auto u = makePerformer();
-    u->noteOn(0, 36, 1);
-    u->noteOn(0, 67, 100);
+    u->noteOn(0, slideInKey, 1);
+    u->noteOn(0, 46, 100);
     render(*u, 0.005);
-    s = stringOf(*u, 67);
-    check(s >= 0 && u->stringFret(s) >= 1 && u->stringFret(s) < 67 - openNote[s],
+    s = stringOf(*u, 46);
+    check(s >= 0 && u->stringFret(s) >= 1 && u->stringFret(s) < 46 - openNote[s],
           "a slide in never starts from the open string");
 
-    const auto rocked = [](int key) {
+    const auto rocked = [](int k) {
         auto v = makePerformer();
-        v->noteOn(0, key, 1);
-        v->noteOn(0, 66, 90);
+        v->noteOn(0, k, 1);
+        v->noteOn(0, 47, 90);
         return render(*v, 0.6);
     };
-    check(rocked(37) != rocked(24), "the Vibrato key rocks a fretted note");
+    check(rocked(vibratoKey) != rocked(sustainKey), "the Vibrato key rocks a fretted note");
     auto v = makePerformer();
-    v->noteOn(0, 37, 1);
-    check(v->articulation() == BasstraPerformer::Articulation::vibrato, "C#2 latches Vibrato");
-    v->noteOn(0, 38, 1);
-    check(v->articulation() == BasstraPerformer::Articulation::halfBend, "D2 latches Half bend");
-    v->noteOn(0, 69, 100);
+    v->noteOn(0, vibratoKey, 1);
+    check(v->articulation() == Articulation::vibrato, "7 latches Vibrato");
+    v->noteOn(0, halfBendKey, 1);
+    check(v->articulation() == Articulation::halfBend, "8 latches Half bend");
+    v->noteOn(0, 50, 100);
     render(*v, 0.002);
-    s = stringOf(*v, 69);
-    check(s >= 0 && v->stringFret(s) == 69 - 1 - openNote[s], "a half bend is struck a fret low");
+    s = stringOf(*v, 50);
+    check(s >= 0 && v->stringFret(s) == 50 - 1 - openNote[s], "a half bend is struck a fret low");
     if (s >= 0)
     {
-        const double low = open(*v, s) * fretRatio(s, 69 - 1 - openNote[s]);
+        const double low = open(*v, s) * fretRatio(s, 50 - 1 - openNote[s]);
         render(*v, 0.6);
         check(std::abs(cents(v->engine().fundamentalHz(s), low * std::pow(2.0, 1.0 / 12.0))) < 5.0,
               "a half bend reaches the note");
     }
-    v->noteOn(0, 24, 1);
-    check(v->articulation() == BasstraPerformer::Articulation::sustain, "C1 takes Vibrato back");
+    v->noteOn(0, sustainKey, 1);
+    check(v->articulation() == Articulation::sustain, "0 takes the articulations back");
 }
 
 void testLookaheadAndEventInvariants()
 {
-    // 1. After a chord is released, all six strings fall silent within 2.5 s
-    // (against ~28 s before the 0 Hz saddle bleed) without a residual DC offset.
+    // 1. After a chord is released, every string falls silent within 2.5 s
+    // without a residual DC offset.
     {
         auto p = makePerformer();
-        for (int n : {40, 47, 52, 56, 59, 64})
+        for (int n : {28, 35, 40, 45})
             p->noteOn(0, n, 110);
         render(*p, 0.5);
-        for (int n : {40, 47, 52, 56, 59, 64})
+        for (int n : {28, 35, 40, 45})
             p->noteOff(0, n);
         render(*p, 2.3);
         const auto tail = render(*p, 0.2);
         bool anySounding = false;
-        for (int s = 0; s < 6; ++s)
+        for (int s = 0; s < strings; ++s)
             anySounding = anySounding || p->engine().isSounding(s);
         double mean = 0.0;
         for (float v : tail)
@@ -1524,12 +1634,12 @@ void testLookaheadAndEventInvariants()
             basstra::BasstraControls controls;
             controls.lookahead = true;
             p->setControls(controls);
-            const int chord[] = {48, 52, 55, 60, 64};
+            const int chord[] = {36, 43, 48};
             if (reverseOrder)
-                for (int i = 4; i >= 0; --i)
+                for (int i = 2; i >= 0; --i)
                     p->noteOn(0, chord[i], 95);
             else
-                for (int i = 0; i < 5; ++i)
+                for (int i = 0; i < 3; ++i)
                     p->noteOn(0, chord[i], 95);
             return render(*p, 0.15);
         };
@@ -1537,26 +1647,26 @@ void testLookaheadAndEventInvariants()
               "lookahead prepares and strikes a chord identically regardless of MIDI note order");
     }
 
-    // 3. Lookahead honours gesture keyswitches (Bend does not pre-press the
-    // unbent target fret; Vibrato does pre-press the fret before the pick).
+    // 3. The lookahead honours gesture keyswitches: Bend does not pre-press
+    // the unbent target fret; Vibrato does pre-press the fret before the pluck.
     {
         basstra::BasstraControls controls;
         controls.lookahead = true;
-        auto bendPerf = makePerformer();
-        bendPerf->setControls(controls);
-        bendPerf->noteOn(0, 30, 1); // F#1: Bend
-        bendPerf->noteOn(0, 69, 100);
-        const auto bendOut = render(*bendPerf, 0.045); // before 50 ms latency expires
+        auto bend = makePerformer();
+        bend->setControls(controls);
+        bend->noteOn(0, bendKey, 1);
+        bend->noteOn(0, 50, 100);
+        const auto bendOut = render(*bend, 0.045); // before the 50 ms latency expires
         float bendPrePick = 0.0f;
         for (float v : bendOut)
             bendPrePick = std::max(bendPrePick, std::abs(v));
         check(bendPrePick < 1e-6f, "a queued Bend gesture does not pre-press the unbent fret");
 
-        auto vibPerf = makePerformer();
-        vibPerf->setControls(controls);
-        vibPerf->noteOn(0, 37, 1); // C#2: Vibrato gesture
-        vibPerf->noteOn(0, 60, 100);
-        const auto vibOut = render(*vibPerf, 0.045);
+        auto vibrato = makePerformer();
+        vibrato->setControls(controls);
+        vibrato->noteOn(0, vibratoKey, 1);
+        vibrato->noteOn(0, 36, 100);
+        const auto vibOut = render(*vibrato, 0.045);
         float vibPrePick = 0.0f;
         for (float v : vibOut)
             vibPrePick = std::max(vibPrePick, std::abs(v));
@@ -1569,115 +1679,85 @@ void testLookaheadAndEventInvariants()
     {
         const auto harmonicTail = [](bool releaseEarly) {
             auto p = makePerformer();
-            p->noteOn(0, 28, 1); // Harmonic
-            p->noteOn(0, 76, 110, 5); // 12th-fret harmonic on high E (touch lasts 200 ms)
+            p->noteOn(0, harmonicKey, 1);
+            p->noteOn(0, 55, 110, 3); // the G's 12th-fret harmonic
             render(*p, 0.08);
             if (releaseEarly)
-                p->noteOff(0, 76); // Released at 80 ms
-            const auto y = render(*p, 0.5); // Spans past the old t = 200 ms liftTouch
+                p->noteOff(0, 55);
+            const auto y = render(*p, 0.5); // spans past the touch's lift at 200 ms
             return energy(y, 0.3, 0.2);
         };
         check(harmonicTail(true) < 1e-4 * harmonicTail(false),
               "releasing a harmonic early cancels its pending liftTouch");
     }
 
-    // 5. Striking a second fretted note while another fretted string is mid-
+    // 5. Plucking a second fretted note while another fretted string is mid-
     // vibrato eases the held string's pitch smoothly instead of stepping.
     {
         auto p = makePerformer();
         p->channelPressure(1.0);
-        p->noteOn(0, 50, 90, 1); // A string, 5th fret
+        p->noteOn(0, 38, 90, 1); // the A's 5th fret
         render(*p, 0.18);        // well into the first vibrato cycle
         const double beforeHz = p->engine().fundamentalHz(1);
-        p->noteOn(0, 62, 90, 3); // G string, 7th fret
+        p->noteOn(0, 50, 90, 3); // the G's 7th fret
         render(*p, static_cast<double>(BasstraEngine::controlPeriod) / rate);
         const double stepCents = std::abs(1200.0 * std::log2(p->engine().fundamentalHz(1) / beforeHz));
-        check(stepCents < 5.0,
-              "striking a new fretted string does not snap a held string's vibrato pitch");
+        check(stepCents < 5.0, "plucking a new fretted string does not snap a held string's vibrato pitch");
     }
 
-    // 6. Clean DI compressor and the output limiter: lifts single-note
-    // sustain, narrows the chord-to-single-note dynamic gap, and the limiter
-    // holds extreme +12 dB strums at its -0.5 dBFS ceiling.
+    // 6. The output limiter holds the hardest +12 dB chord at its -0.5 dBFS
+    // ceiling and lets it up to it.
     {
-        const auto playSingleAndChord = [](double comp, double outDb = 0.0) {
-            basstra::BasstraControls controls;
-            controls.compressor = comp;
-            controls.outputDecibels = outDb;
-            // The velocity-127 chord crosses its strings 8 ms apart, as it
-            // did before the stroke's velocity set the pace: this measures
-            // the compressor, not the strum.
-            controls.strumSeconds = 0.008 * 127.0 / 77.0;
-            auto single = makePerformer();
-            single->setControls(controls);
-            single->noteOn(0, 64, 90);
-            const auto sOut = render(*single, 0.4);
-            double singleRms = std::sqrt(energy(sOut, 0.05, 0.3) / (0.3 * rate));
-
-            auto chord = makePerformer();
-            chord->setControls(controls);
-            for (int n : {40, 47, 52, 56, 59, 64})
-                chord->noteOn(0, n, 127);
-            const auto cOut = render(*chord, 0.4);
-            double chordRms = std::sqrt(energy(cOut, 0.05, 0.3) / (0.3 * rate));
-            float chordPeak = 0.0f;
-            for (float v : cOut)
-                chordPeak = std::max(chordPeak, std::abs(v));
-            return std::array<double, 3> {singleRms, chordRms, chordPeak};
-        };
-        const auto dry = playSingleAndChord(0.0);
-        const auto comp = playSingleAndChord(0.65);
-        const auto hot = playSingleAndChord(1.0, 12.0);
-        const double singleLiftDb = 20.0 * std::log10(comp[0] / dry[0]);
-        const double dryGapDb = 20.0 * std::log10(dry[1] / dry[0]);
-        const double compGapDb = 20.0 * std::log10(comp[1] / comp[0]);
-        std::printf("compressor: single-note sustain %+.2f dB, chord/single gap %.2f dB -> %.2f dB, "
-                    "+12 dB peak %.2f V\n",
-                    singleLiftDb, dryGapDb, compGapDb, hot[2]);
-        check(singleLiftDb > 1.8, "the clean DI compressor lifts single-note sustain");
-        check(compGapDb < dryGapDb - 1.5,
-              "the clean DI compressor narrows the chord-to-single-note dynamic spread");
-        check(hot[2] <= ceilingVolts, "the limiter keeps +12 dB 6-string strums at -0.5 dBFS");
-        check(hot[2] > 9.4, "and lets them up to it, past the shared limiter's own -1.5 dBFS");
+        basstra::BasstraControls controls;
+        controls.outputDecibels = 12.0;
+        auto chord = makePerformer();
+        chord->setControls(controls);
+        for (int n : {28, 35, 40, 45})
+            chord->noteOn(0, n, 127);
+        const auto out = render(*chord, 0.4);
+        float peak = 0.0f;
+        for (float v : out)
+            peak = std::max(peak, std::abs(v));
+        std::printf("+12 dB chord at velocity 127: peak %.2f V\n", static_cast<double>(peak));
+        check(peak <= ceilingVolts, "the limiter keeps +12 dB chords at -0.5 dBFS");
+        check(peak > 9.4f, "and lets them up to it, past the shared limiter's own -1.5 dBFS");
     }
 
-    // 7. Pick gauge (BasstraControls::pick) shapes plectrum stiffness and
-    // grip-slide release across wound and plain strings: a heavy pick (1.0)
-    // produces a brighter 2-5 kHz attack on the wound low E than a thin pick (0.0).
+    // 7. The pick's gauge (BasstraControls::pick) shapes its stiffness and
+    // the grip's slide: a heavy pick gives the wound E a brighter 2.3 to 3.7
+    // kHz attack than a thin one.
     {
-        const auto attackTop = [](double pickGauge) {
+        const auto attackTop = [](double gauge) {
             auto p = makePerformer();
             basstra::BasstraControls controls;
-            controls.pick = pickGauge;
+            controls.pick = gauge;
             p->setControls(controls);
-            p->noteOn(0, 40, 100); // Open low E (.046w)
+            p->noteOn(0, pickDownKey, 1);
+            p->noteOn(0, 28, 100);
             const auto y = render(*p, 0.05);
             const double f0 = BassString::construction(0).openHz;
             double high = 0.0;
-            for (int n = 28; n <= 45; ++n)
-                high += std::pow(10.0, 0.1 * level(y, 0.002, 0.025, n * f0));
+            for (double f = std::ceil(2300.0 / f0) * f0; f <= 3700.0; f += f0)
+                high += std::pow(10.0, 0.1 * level(y, 0.002, 0.025, f));
             return 10.0 * std::log10(high) - level(y, 0.002, 0.025, 2.0 * f0);
         };
-        const double thin = attackTop(0.0);
-        const double medium = attackTop(0.5);
-        const double heavy = attackTop(1.0);
-        std::printf("pick gauge on open E2 (2.3-3.7 kHz vs 2nd partial): thin %.1f, medium %.1f, heavy %.1f dB\n",
-                    thin, medium, heavy);
+        const double thin = attackTop(0.0), medium = attackTop(0.5), heavy = attackTop(1.0);
+        std::printf("pick gauge on the open E (2.3-3.7 kHz against its 2nd partial): thin %.1f, medium %.1f, "
+                    "heavy %.1f dB\n", thin, medium, heavy);
         check(heavy > medium + 1.0 && medium > thin + 1.0,
-              "a heavier pick gauge brightens the wound-string attack transient");
+              "a heavier pick brightens the wound string's attack");
     }
 
-    // 8. Pick position (BasstraControls::pickMetres) combines comb-filter node
-    // placement with boundary-stiffness slip speed: picking near the bridge
-    // (0.040 m) produces a markedly brighter upper-register attack than over
-    // the neck (0.180 m).
+    // 8. Where the fingers pluck (BasstraControls::pickMetres): near the
+    // bridge the comb and the stiffer boundary give a far brighter attack
+    // than over the neck.
     {
-        const auto pickBrightness = [](double metres) {
+        const auto brightness = [](double metres) {
             auto p = makePerformer();
             basstra::BasstraControls controls;
             controls.pickMetres = metres;
             p->setControls(controls);
-            p->noteOn(0, 50, 100, 2); // Open D3
+            p->noteOn(0, 38, 100, 2);
             const auto y = render(*p, 0.06);
             const double f0 = BassString::construction(2).openHz;
             double high = 0.0;
@@ -1685,30 +1765,27 @@ void testLookaheadAndEventInvariants()
                 high += std::pow(10.0, 0.1 * level(y, 0.002, 0.03, n * f0));
             return 10.0 * std::log10(high) - level(y, 0.002, 0.03, f0);
         };
-        const double bridgePick = pickBrightness(0.040);
-        const double neckPick = pickBrightness(0.180);
-        std::printf("pick position on D3 (10th-20th partials re f0): bridge %.1f dB, neck %.1f dB\n",
-                    bridgePick, neckPick);
-        check(bridgePick > neckPick + 4.0,
-              "picking near the bridge saddle produces a crisper, brighter attack than over the neck");
+        const double bridge = brightness(0.040), neck = brightness(0.250);
+        std::printf("plucked on the open D (10th to 20th partials against f0): by the bridge %.1f dB, "
+                    "over the neck %.1f dB\n", bridge, neck);
+        check(bridge > neck + 4.0, "plucking by the bridge gives a brighter attack than over the neck");
     }
 
-    // 9. Legato pull-off hooks the string in the opposed horizontal plane,
-    // contrasting with a downward hammer-on.
+    // 9. A legato pull-off hooks the string along the board, where a
+    // hammer-on strikes it toward the board.
     {
         auto p = makePerformer();
-        p->noteOn(0, 26, 1); // Legato
-        p->noteOn(0, 62, 100, 3); // G string, 7th fret
+        p->noteOn(0, legatoKey, 1);
+        p->noteOn(0, 50, 100, 3); // the G's 7th fret
         render(*p, 0.08);
-        p->noteOn(0, 64, 100, 3); // Hammer-on to 9th fret
+        p->noteOn(0, 52, 100, 3); // hammer to the 9th
         render(*p, 0.02);
         const bool hammerOpposed = p->engine().planesOpposed(3);
         render(*p, 0.06);
-        p->noteOn(0, 62, 100, 3); // Pull-off back to 7th fret
+        p->noteOn(0, 50, 100, 3); // pull off back to the 7th
         render(*p, 0.02);
-        const bool pullOpposed = p->engine().planesOpposed(3);
-        check(!hammerOpposed && pullOpposed,
-              "a hammer-on strikes in the vertical plane while a pull-off hooks laterally");
+        check(!hammerOpposed && p->engine().planesOpposed(3),
+              "a hammer-on strikes toward the board while a pull-off hooks along it");
     }
 }
 
@@ -1734,127 +1811,124 @@ void testBackToBackLegato()
             }
         };
         auto p = makePerformer();
-        p->noteOn(0, 26, 1); // Hammer-on
-        p->noteOn(0, 62, 100, 3); // G string, 7th fret
+        p->noteOn(0, legatoKey, 1);
+        p->noteOn(0, 50, 100, 3); // the G's 7th fret
         render(*p, 0.08);
-        move(*p, 62, 64); // hammer to the 9th
+        move(*p, 50, 52); // hammer to the 9th
         render(*p, 0.02);
         const bool hammerOpposed = p->engine().planesOpposed(3);
         render(*p, 0.06);
-        move(*p, 64, 62); // pull back to the 7th
+        move(*p, 52, 50); // pull back to the 7th
         render(*p, 0.02);
-        check(p->stringNote(3) == 62 && !hammerOpposed && p->engine().planesOpposed(3),
+        check(p->stringNote(3) == 50 && !hammerOpposed && p->engine().planesOpposed(3),
               "a back-to-back pull-off hooks the string from the fret it leaves");
 
         auto q = makePerformer();
-        q->noteOn(0, 27, 1); // Slide
-        q->noteOn(0, 62, 100, 3);
+        q->noteOn(0, slideKey, 1);
+        q->noteOn(0, 50, 100, 3);
         render(*q, 0.08);
         const double start = q->engine().fundamentalHz(3);
-        move(*q, 62, 67);
+        move(*q, 50, 55);
         double lowest = start;
         for (int i = 0; i < 100; ++i)
         {
             render(*q, 0.004);
             lowest = std::min(lowest, q->engine().fundamentalHz(3));
         }
-        check(q->stringNote(3) == 67 && lowest > 0.999 * start,
+        check(q->stringNote(3) == 55 && lowest > 0.999 * start,
               "a back-to-back slide goes up from its own fret, never back to the nut");
     }
 }
 
-// C0 to F0, held, solo the strings: notes go to a soloed string first, to the
-// others only when no soloed string can take them.
+// 18 to 21, held, solo the E to the G: notes go to a soloed string first, to
+// the others only when no soloed string can take them.
 void testSoloStrings()
 {
-    const auto stringOf = [](const BasstraPerformer& p, int note) {
-        for (int k = 0; k < 6; ++k)
-            if (p.stringNote(k) == note)
-                return k;
-        return -1;
-    };
     {
         auto p = makePerformer();
-        p->noteOn(0, 12, 1); // solo the low E
-        p->noteOn(0, 59, 100);
+        p->noteOn(0, soloKey(0), 1);
+        p->noteOn(0, 43, 100);
         render(*p, 0.05);
-        check(p->soloStrings() == 1 && stringOf(*p, 59) == 0 && p->stringFret(0) == 19,
+        check(p->soloStrings() == 1 && stringOf(*p, 43) == 0 && p->stringFret(0) == 15,
               "a soloed string takes a note another string would play open");
     }
     {
         auto p = makePerformer();
-        p->noteOn(0, 17, 1); // solo the high E
-        p->noteOn(0, 40, 100);
+        p->noteOn(0, soloKey(3), 1);
+        p->noteOn(0, 28, 100);
         render(*p, 0.05);
-        check(stringOf(*p, 40) == 0, "a note below the soloed string's range plays on another");
+        check(stringOf(*p, 28) == 0, "a note below the soloed string's range plays on another");
     }
     {
         auto p = makePerformer();
-        p->noteOn(0, 15, 1); // solo the G
-        p->noteOn(0, 62, 100);
+        p->noteOn(0, soloKey(3), 1);
+        p->noteOn(0, 48, 100);
         render(*p, 0.05);
-        p->noteOn(0, 67, 100); // overlapping keys: the line stays on the G
+        p->noteOn(0, 52, 100); // overlapping keys: the line stays on the G
         render(*p, 0.05);
-        check(stringOf(*p, 67) == 3 && stringOf(*p, 62) < 0,
+        check(stringOf(*p, 52) == 3 && stringOf(*p, 48) < 0,
               "an overlapping note re-frets the soloed string its line is on");
     }
     {
         auto p = makePerformer();
-        p->noteOn(0, 15, 1); // the G and the B
-        p->noteOn(0, 16, 1);
-        p->noteOn(0, 64, 100);
-        p->noteOn(0, 67, 100);
-        p->noteOn(0, 71, 100);
+        p->noteOn(0, soloKey(2), 1); // the D and the G
+        p->noteOn(0, soloKey(3), 1);
+        p->noteOn(0, 45, 100);
+        p->noteOn(0, 48, 100);
+        p->noteOn(0, 52, 100);
         render(*p, 0.1);
-        const int a = stringOf(*p, 64), b = stringOf(*p, 67), c = stringOf(*p, 71);
-        const int onSolo = (a == 3 || a == 4) + (b == 3 || b == 4) + (c == 3 || c == 4);
+        const int a = stringOf(*p, 45), b = stringOf(*p, 48), c = stringOf(*p, 52);
+        const int onSolo = (a >= 2) + (b >= 2) + (c >= 2);
         check(a >= 0 && b >= 0 && c >= 0 && onSolo == 2,
               "a chord fills the soloed strings and the rest plays on the others");
     }
     {
-        // Not latching: a solo lasts while its key is held.
+        // Not latching: a solo lasts while its key is held; 17 and 22 are
+        // no solo keys.
         auto p = makePerformer();
-        p->noteOn(0, 12, 1);
-        p->noteOn(0, 13, 1);
+        p->noteOn(0, soloKey(0), 1);
+        p->noteOn(0, soloKey(1), 1);
         render(*p, 0.01);
         const bool both = p->soloStrings() == 3;
-        p->noteOff(0, 12);
+        p->noteOff(0, soloKey(0));
         render(*p, 0.01);
         const bool oneLeft = p->soloStrings() == 2;
-        p->noteOff(0, 13);
+        p->noteOff(0, soloKey(1));
         render(*p, 0.01);
         const bool released = p->soloStrings() == 0;
-        p->noteOn(0, 12, 1);
-        p->noteOn(0, 12, 1); // pressed again while held: still soloed
+        p->noteOn(0, soloKey(0), 1);
+        p->noteOn(0, soloKey(0), 1); // pressed again while held: still soloed
         render(*p, 0.01);
         const bool notToggled = p->soloStrings() == 1;
-        p->noteOff(0, 12);
-        p->noteOn(0, 14, 1);
-        p->noteOn(0, 18, 1); // F#0 is no key any more: the solo held on
+        p->noteOff(0, soloKey(0));
+        p->noteOn(0, soloKey(2), 1);
+        p->noteOn(0, 17, 1);
+        p->noteOn(0, 22, 1);
         render(*p, 0.01);
-        const bool f18Ignored = p->soloStrings() == 4;
-        p->noteOff(0, 18);
-        p->noteOff(0, 14);
+        const bool othersIgnored = p->soloStrings() == 4;
+        p->noteOff(0, 22);
+        p->noteOff(0, 17);
+        p->noteOff(0, soloKey(2));
         render(*p, 0.01);
-        check(both && oneLeft && released && notToggled && f18Ignored && p->soloStrings() == 0,
-              "a solo key solos its string only while held, and F#0 does nothing");
-        p->noteOn(0, 59, 100); // after the solo keys let go, the note plays where it would
+        check(both && oneLeft && released && notToggled && othersIgnored && p->soloStrings() == 0,
+              "a solo key solos its string only while held, and 17 and 22 do nothing");
+        p->noteOn(0, 43, 100); // after the solo keys let go, the note plays where it would
         render(*p, 0.05);
-        check(stringOf(*p, 59) != 0, "a released solo no longer steers notes");
+        check(stringOf(*p, 43) == 3, "a released solo no longer steers notes");
     }
     {
         // Hammer-on: the line on the soloed string goes on, though a newer
         // line rings on another string.
         auto p = makePerformer();
-        p->noteOn(0, 16, 1); // solo the B
-        p->noteOn(0, 26, 1); // Hammer-on
-        p->noteOn(0, 62, 100); // B string, 3rd fret
+        p->noteOn(0, soloKey(2), 1);
+        p->noteOn(0, legatoKey, 1);
+        p->noteOn(0, 45, 100); // the D's 7th fret
         render(*p, 0.05);
-        p->noteOn(0, 60, 100, 3); // the G's 5th fret, asked for
+        p->noteOn(0, 48, 100, 3); // the G's 5th fret, asked for
         render(*p, 0.05);
-        p->noteOn(0, 63, 100); // hammer on the B, not the newer G
+        p->noteOn(0, 47, 100); // hammer on the D, not the newer G
         render(*p, 0.02);
-        check(stringOf(*p, 63) == 4, "legato continues the soloed string's line first");
+        check(stringOf(*p, 47) == 2, "legato continues the soloed string's line first");
     }
     {
         // Read ahead: the lookahead's fretting hand sees a solo key sent
@@ -1863,75 +1937,11 @@ void testSoloStrings()
         auto c = p->controls();
         c.lookahead = true;
         p->setControls(c);
-        p->noteOn(0, 12, 1);
-        p->noteOn(0, 59, 100);
+        p->noteOn(0, soloKey(0), 1);
+        p->noteOn(0, 43, 100);
         render(*p, 0.15);
-        check(stringOf(*p, 59) == 0, "the lookahead plays a soloed note where the solo puts it");
+        check(stringOf(*p, 43) == 0, "the lookahead plays a soloed note where the solo puts it");
     }
-}
-
-void testFingerWheel()
-{
-    auto p = makePerformer();
-    auto config = p->controls();
-    config.fingerBendWheel = true;
-    p->setControls(config);
-    p->noteOn(0, 60, 90, 2);
-    render(*p, .080);
-    p->noteOn(0, 67, 90, 4);
-    render(*p, .080);
-    const auto cents = [&](int s) {
-        return 1200.0 * std::log2(p->engine().bridge().bendRatio(s));
-    };
-    p->pitchBend(0, 1.0);
-    render(*p, .004);
-    const double start = cents(4);
-    render(*p, .030);
-    const double moving = cents(4);
-    render(*p, .200);
-    check(start >= 0.0 && start < 20.0 && moving > 80.0 && moving < 180.0
-          && std::abs(cents(4) - 200.0) < .1 && cents(2) == 0.0,
-          "finger wheel progressively pulls the last fretted string to pitch");
-    p->pitchBend(0, 0.0);
-    render(*p, .008);
-    check(cents(4) > 100.0 && cents(4) < 199.0, "finger unloads gradually on a wheel release");
-    render(*p, .160);
-    check(std::abs(cents(4)) < .1, "finger release settles on the fret");
-    p->noteOn(0, 40, 90, 0);
-    render(*p, .050);
-    p->pitchBend(0, 1.0);
-    render(*p, .180);
-    check(cents(4) == 0.0 && cents(0) == 0.0, "an open note cannot transfer the pull to an older fretted note");
-    p->pitchBend(0, -.22);
-    render(*p, .150);
-    check(p->engine().bridge().tensionRatio(0) < 1.0, "negative finger-mode wheel still dips the arm");
-    p->pitchBend(0, .7);
-    render(*p, .150);
-    config.fingerBendWheel = false;
-    p->setControls(config);
-    render(*p, .180);
-    check(p->engine().bridge().tensionRatio(0) > 1.0, "changing bend mode routes the held wheel to the bridge");
-    std::printf("finger bend wheel: 4ms %.2f cents, 34ms %.2f cents\n", start, moving);
-}
-
-// The Telecaster has no arm: with the bend mode left on the arm, its wheel
-// pulls the last fretted string, and below centre moves nothing.
-void testTeleWheel()
-{
-    auto p = makePerformer();
-    auto config = p->controls();
-    config.circuit.guitar = basstra::BassCircuit::Guitar::tele;
-    p->setControls(config);
-    p->noteOn(0, 67, 90, 4);
-    render(*p, .080);
-    p->pitchBend(0, 1.0);
-    render(*p, .250);
-    check(std::abs(1200.0 * std::log2(p->engine().bridge().bendRatio(4)) - 200.0) < .1,
-          "the Tele's wheel pulls the last fretted string");
-    p->pitchBend(0, -1.0);
-    render(*p, .250);
-    check(p->engine().bridge().angle() == 0.0 && p->engine().bridge().tensionRatio(0) == 1.0,
-          "below centre the Tele's wheel moves no arm");
 }
 
 void testPlayerNoise()
@@ -1957,8 +1967,8 @@ void testPlayerNoise()
         auto a = setup(0.0), b = setup(amount);
         if (harmonic)
         {
-            a->noteOn(0, 28, 90);
-            b->noteOn(0, 28, 90);
+            a->noteOn(0, harmonicKey, 90);
+            b->noteOn(0, harmonicKey, 90);
         }
         a->noteOn(0, openNote[string] + fret, velocity, string);
         b->noteOn(0, openNote[string] + fret, velocity, string);
@@ -1968,8 +1978,7 @@ void testPlayerNoise()
         {
             render(*a, duration[i]);
             render(*b, duration[i]);
-            cents[i] = 1200.0 * std::log2(b->engine().fundamentalHz(string)
-                                          / a->engine().fundamentalHz(string));
+            cents[i] = 1200.0 * std::log2(b->engine().fundamentalHz(string) / a->engine().fundamentalHz(string));
         }
         return cents;
     };
@@ -1990,7 +1999,7 @@ void testPlayerNoise()
         controls.lookahead = true;
         player->setControls(controls);
         std::vector<float> signal;
-        for (int note : {43, 47, 45, 48})
+        for (int note : {31, 35, 33, 36})
         {
             player->noteOn(0, note, 95, 0);
             auto hit = render(*player, 0.12, block);
@@ -2003,36 +2012,35 @@ void testPlayerNoise()
     };
     const auto a = phrase(0.0, 97);
     const auto b = phrase(0.45, 97);
-    check(b == phrase(0.45, 251), "pick and finger gestures are deterministic across host block sizes");
-    double difference = 0.0, energy = 0.0;
+    check(b == phrase(0.45, 251), "plucking and fretting gestures are deterministic across host block sizes");
+    double difference = 0.0, sum = 0.0;
     for (size_t i = 0; i < a.size(); ++i)
     {
         difference += (a[i] - b[i]) * (a[i] - b[i]);
-        energy += a[i] * a[i];
+        sum += a[i] * a[i];
     }
-    const double relative = 10.0 * std::log10(difference / energy);
-    std::printf("Player Noise played low-string phrase at 45%%: difference %.1f dB relative to original\n", relative);
+    const double relative = decibels(difference / sum);
+    std::printf("Player Noise on a phrase on the E at 45%%: difference %.1f dB relative to it\n", relative);
     check(std::isfinite(relative) && relative > -38.0,
           "player noise audibly changes a played phrase at a moderate setting");
 }
 
 // What a reset forgets and what it keeps. It starts the sound and the held
 // keys again: a solo key whose note-off then never comes must not leave its
-// string soloed. What a keyswitch latched stays latched, the fingers as much
-// as the articulation and the stroke.
+// string soloed. What a keyswitch latched stays latched, the pick as much as
+// the articulation.
 void testResetForgetsHeldKeys()
 {
     auto p = makePerformer();
-    p->noteOn(0, 12, 100); // hold the low E's solo
-    p->noteOn(0, 25, 100); // latch Dead
-    p->noteOn(0, 32, 100); // latch Up
-    p->noteOn(0, 35, 100); // latch the fingers
+    p->noteOn(0, soloKey(0), 100);
+    p->noteOn(0, deadKey, 100);
+    p->noteOn(0, pickDownKey, 100);
     p->reset();
     check(p->soloStrings() == 0, "a reset lets go of a held solo key");
-    check(p->articulation() == BasstraPerformer::Articulation::deadNote
-              && p->stroke() == BasstraPerformer::Stroke::up && p->isFingerPlucking(),
-          "a reset keeps every latched keyswitch, the fingers included");
-    p->noteOn(0, 14, 100);
+    check(p->articulation() == Articulation::deadNote && p->stroke() == BasstraPerformer::Stroke::down
+              && !p->isFingerPlucking(),
+          "a reset keeps every latched keyswitch, the pick included");
+    p->noteOn(0, soloKey(2), 100);
     p->allNotesOff();
     check(p->soloStrings() == 0, "all notes off lets go of a held solo key");
 }
@@ -2062,16 +2070,16 @@ double centsFrom(const std::vector<float>& x, double fs, double wanted)
     return at;
 }
 
-// Reason Studios' reviewers play any key of a piano. Every one from A0 to C8
-// that is not a keyswitch sounds at its own pitch, those past the guitar's
-// compass on its outer strings with the speaking length scaled to the key.
-void testEveryPianoKey()
+// Every key from 23 to 63 sounds at its own pitch, those under the E's on
+// the E slackened to them; every key above the compass, and every reserved
+// keyswitch, sounds nothing. A note under 40 is read at its second partial,
+// which 0.3 s places closer than its fundamental and the string's stiffness
+// barely moves.
+void testEveryKey()
 {
     for (const double fs : {44100.0, 48000.0, 96000.0})
-        for (int note = 21; note <= 108; ++note)
+        for (int note = BasstraPerformer::lowestKey; note <= BasstraPerformer::highestKey; ++note)
         {
-            if (note >= 24 && note <= 38)
-                continue; // the keyswitches
             auto p = std::make_unique<BasstraPerformer>();
             p->prepare(fs);
             p->noteOn(0, note, 100);
@@ -2080,18 +2088,27 @@ void testEveryPianoKey()
             float peak = 0.0f;
             for (const float v : x)
                 peak = std::max(peak, std::abs(v));
-            const double wanted = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-            // A0's 27.5 Hz is too slow for 0.3 s to place it closer: read its
-            // fourth partial, which the string's stiffness barely moves.
-            const int partial = note < 40 ? 4 : 1;
-            const double cents = centsFrom(x, fs, partial * wanted);
+            const int partial = note < 40 ? 2 : 1;
+            const double cents = centsFrom(x, fs, partial * hzOf(note));
             if (peak < 0.02f || std::abs(cents) > 25.0)
             {
                 std::printf("key %d at %.0f Hz: peak %.4f, %+.0f cents\n", note, fs,
                             static_cast<double>(peak), cents);
-                check(false, "every piano key sounds at its own pitch");
+                check(false, "every key of the compass sounds at its own pitch");
             }
         }
+    bool silent = true;
+    std::vector<int> keys(std::begin(reservedKeys), std::end(reservedKeys));
+    for (int note = BasstraPerformer::highestKey + 1; note < 128; ++note)
+        keys.push_back(note);
+    for (const int note : keys)
+    {
+        auto p = makePerformer();
+        p->noteOn(0, note, 100);
+        const auto x = render(*p, 0.2);
+        silent = silent && std::all_of(x.begin(), x.end(), [](float v) { return v == 0.0f; });
+    }
+    check(silent, "keys above the compass and the reserved keyswitches sound nothing");
 }
 
 // A host's master tune moves every string alike and leaves 0 untouched.
@@ -2112,9 +2129,9 @@ void testMasterTune()
         p->render(x.data(), static_cast<int>(x.size()));
         return x;
     };
-    for (const int note : {40, 57, 76})
+    for (const int note : {28, 38, 55})
     {
-        const double wanted = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+        const double wanted = (note < 40 ? 2.0 : 1.0) * hzOf(note);
         const auto plain = play(note, 0.0, false);
         const double base = centsFrom(plain, rate, wanted);
         for (const double tune : {-50.0, 50.0})
@@ -2147,30 +2164,30 @@ void testRubStopsOnInterrupt()
     };
     {
         auto p = setup();
-        p->noteOn(0, 45, 100, 0);
+        p->noteOn(0, 33, 100, 0);
         render(*p, 0.03);
-        p->noteOff(0, 45);
+        p->noteOff(0, 33);
         render(*p, 0.002);
-        p->noteOn(0, 47, 100, 0);
-        drainAndCheck(*p, "re-picking mid-release does not leave rub active");
+        p->noteOn(0, 35, 100, 0);
+        drainAndCheck(*p, "plucking again mid-release does not leave rub active");
     }
     {
         auto p = setup();
-        p->noteOn(0, 45, 100, 0);
+        p->noteOn(0, 33, 100, 0);
         render(*p, 0.03);
-        p->noteOff(0, 45);
+        p->noteOff(0, 33);
         render(*p, 0.002);
-        p->noteOn(0, 28, 1); // Harmonic
-        p->noteOn(0, 47, 100, 0);
+        p->noteOn(0, harmonicKey, 1);
+        p->noteOn(0, 35, 100, 0);
         drainAndCheck(*p, "playing a harmonic mid-release stops rub");
     }
     {
         auto p = setup();
-        p->noteOn(0, 45, 100, 0);
+        p->noteOn(0, 33, 100, 0);
         render(*p, 0.03);
-        p->noteOff(0, 45);
+        p->noteOff(0, 33);
         render(*p, 0.002);
-        p->noteOn(0, 34, 1); // Damp
+        p->noteOn(0, dampKey, 1);
         drainAndCheck(*p, "damping mid-release stops rub");
     }
     {
@@ -2178,10 +2195,10 @@ void testRubStopsOnInterrupt()
         auto c = p->controls();
         c.releaseNoise = 0.0;
         p->setControls(c);
-        p->noteOn(0, 45, 100, 0);
+        p->noteOn(0, 33, 100, 0);
         render(*p, 0.04);
-        p->noteOn(0, 27, 1); // Slide
-        p->noteOn(0, 50, 100);
+        p->noteOn(0, slideKey, 1);
+        p->noteOn(0, 38, 100);
         render(*p, 0.02);
         p->allNotesOff();
         drainAndCheck(*p, "allNotesOff mid-slide with releaseNoise=0 stops rub");
@@ -2192,47 +2209,41 @@ void testOpenPullOffAndBentLegato()
 {
     {
         auto p = makePerformer();
-        auto c = p->controls();
-        c.fingerBendWheel = true;
-        p->setControls(c);
-        p->noteOn(0, 26, 1); // Hammer-on / Pull-off
-        p->noteOn(0, 45, 100, 0);
+        p->noteOn(0, legatoKey, 1);
+        p->noteOn(0, 33, 100, 0); // the E's 5th fret
         render(*p, 0.05);
-        p->noteOn(0, 40, 100); // Pull off to open E2
+        p->noteOn(0, 28, 100); // pull off to the open E
         render(*p, 0.05);
         p->channelPressure(1.0);
         p->pitchBend(0, 1.0);
         render(*p, 0.12);
         check(p->stringFret(0) == 0 && p->engine().bridge().bendRatio(0) == 1.0,
-              "pull-off to an open string clears fretted state and ignores vibrato/wheel bend");
+              "a pull-off to an open string clears the fretted state and ignores vibrato and the wheel");
     }
     {
         auto p = makePerformer();
-        auto c = p->controls();
-        c.fingerBendWheel = true;
-        p->setControls(c);
-        p->noteOn(0, 45, 100, 0);
+        p->noteOn(0, 33, 100, 0);
         render(*p, 0.05);
         p->pitchBend(0, 1.0);
         render(*p, 0.12);
-        p->noteOff(0, 45);
+        p->noteOff(0, 33);
         render(*p, 0.01);
-        p->noteOn(0, 26, 1);
+        p->noteOn(0, legatoKey, 1);
         p->pitchBend(0, 0.0);
-        p->noteOn(0, 47, 100);
+        p->noteOn(0, 35, 100);
         render(*p, 0.06);
         check(p->engine().bridge().bendRatio(0) == 1.0,
-              "legato onto a previously bent released string resets stale bend");
+              "legato onto a released string that was bent resets the stale bend");
     }
     {
         auto p = makePerformer();
         auto c = p->controls();
         c.releaseNoise = 0.0;
         p->setControls(c);
-        p->noteOn(0, 45, 100, 0);
+        p->noteOn(0, 33, 100, 0);
         render(*p, 0.04);
-        p->noteOn(0, 27, 1); // Slide down to open E2
-        p->noteOn(0, 40, 100);
+        p->noteOn(0, slideKey, 1); // slide down to the open E
+        p->noteOn(0, 28, 100);
         render(*p, 0.30);
         p->channelPressure(1.0);
         render(*p, 0.08);
@@ -2243,90 +2254,82 @@ void testOpenPullOffAndBentLegato()
 
 void testConnectedLookaheadFretNoise()
 {
-    const auto runPhrase = [](double relNoise, double playNoise, int block) {
+    const auto phrase = [](double releaseNoise, double playerNoise, int block) {
         auto p = makePerformer();
         auto c = p->controls();
         c.lookahead = true;
-        c.releaseNoise = relNoise;
-        c.playerNoise = playNoise;
+        c.releaseNoise = releaseNoise;
+        c.playerNoise = playerNoise;
         p->setControls(c);
         std::vector<float> out;
-        auto append = [&](const std::vector<float>& chunk) {
-            out.insert(out.end(), chunk.begin(), chunk.end());
-        };
-        p->noteOn(0, 12, 1); // solo E2 string
-        p->noteOn(0, 45, 95);
+        const auto append = [&](const std::vector<float>& chunk) { out.insert(out.end(), chunk.begin(), chunk.end()); };
+        p->noteOn(0, soloKey(0), 1);
+        p->noteOn(0, 33, 95);
         append(render(*p, 0.10, block));
-        p->noteOff(0, 45);
-        append(render(*p, 0.025, block)); // 25 ms gap < 35 ms pressSeconds
-        p->noteOn(0, 48, 95);
+        p->noteOff(0, 33);
+        append(render(*p, 0.025, block)); // a 25 ms gap, under the 35 ms press
+        p->noteOn(0, 36, 95);
         append(render(*p, 0.10, block));
         return out;
     };
-    const auto a = runPhrase(0.0, 0.0, 128);
-    const auto b = runPhrase(1.0, 1.0, 128);
-    const auto b2 = runPhrase(1.0, 1.0, 257);
+    const auto a = phrase(0.0, 0.0, 128);
+    const auto b = phrase(1.0, 1.0, 128);
+    const auto b2 = phrase(1.0, 1.0, 257);
     double diff = 0.0;
+    bool finite = true;
     for (size_t i = 0; i < a.size(); ++i)
     {
-        check(std::isfinite(b[i]), "connected lookahead phrase stays finite");
+        finite = finite && std::isfinite(b[i]);
         const double d = b[i] - a[i];
         diff += d * d;
     }
+    check(finite, "a connected lookahead phrase stays finite");
     check(diff > 1e-6 && b == b2,
-          "tight lookahead transition budgets shift/press noise deterministically across blocks");
+          "tight lookahead transitions budget shift and press noise deterministically across blocks");
 }
 
 void testPickEdgeCases()
 {
-    for (const bool up : {false, true})
-        for (const bool useFingers : {false, true})
-            for (const int note : {85, 108})
+    for (const int strokeKey : {pickDownKey, pickAlternateKey, fingerKey})
+        for (const int note : {62, 63})
+        {
+            auto p = makePerformer();
+            auto c = p->controls();
+            c.pickMetres = 0.270;
+            p->setControls(c);
+            p->noteOn(0, strokeKey, 1);
+            p->noteOn(0, note, 100);
+            const auto x = render(*p, 0.45);
+            float peak = 0.0f;
+            bool ok = true;
+            for (const float v : x)
             {
-                auto p = makePerformer();
-                auto c = p->controls();
-                c.pickMetres = 0.250;
-                p->setControls(c);
-                p->noteOn(0, up ? 32 : 31, 1);
-                if (useFingers)
-                    p->noteOn(0, 35, 1);
-                p->noteOn(0, note, 100);
-                const auto x = render(*p, 0.45);
-                float peak = 0.0f;
-                bool ok = true;
-                for (const float v : x)
-                {
-                    if (!std::isfinite(v))
-                        ok = false;
-                    peak = std::max(peak, std::abs(v));
-                }
-                const double wanted = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-                const double cents = centsFrom(x, rate, wanted);
-                check(ok && peak > 0.01f && std::abs(cents) < 25.0,
-                      "high frets and extended upper keys stay in tune across stroke and finger modes");
+                ok = ok && std::isfinite(v);
+                peak = std::max(peak, std::abs(v));
             }
+            const double cents = centsFrom(x, rate, hzOf(note));
+            check(ok && peak > 0.01f && std::abs(cents) < 25.0,
+                  "the highest frets plucked past their speaking length's reach stay in tune, pick or fingers");
+        }
 
-    const auto playOpen = [](double gauge, bool useFingers) {
+    const auto playOpen = [](double gauge, bool fingers) {
         auto p = makePerformer();
         auto c = p->controls();
         c.pick = gauge;
         p->setControls(c);
-        if (useFingers)
-            p->noteOn(0, 35, 1);
-        p->noteOn(0, 40, 110, 0);
+        p->noteOn(0, fingers ? fingerKey : pickDownKey, 1);
+        p->noteOn(0, 28, 110, 0);
         return render(*p, 0.08);
     };
-    const auto thin = playOpen(0.0, false);
-    const auto heavy = playOpen(1.0, false);
-    const auto fing = playOpen(1.0, true);
-    double thinHeavyDiff = 0.0, pickFingerDiff = 0.0;
+    const auto thin = playOpen(0.0, false), heavy = playOpen(1.0, false), fingers = playOpen(1.0, true);
+    double thinHeavy = 0.0, pickFingers = 0.0;
     for (size_t i = 0; i < thin.size(); ++i)
     {
-        thinHeavyDiff += (thin[i] - heavy[i]) * (thin[i] - heavy[i]);
-        pickFingerDiff += (heavy[i] - fing[i]) * (heavy[i] - fing[i]);
+        thinHeavy += (thin[i] - heavy[i]) * (thin[i] - heavy[i]);
+        pickFingers += (heavy[i] - fingers[i]) * (heavy[i] - fingers[i]);
     }
-    check(thinHeavyDiff > 1e-4 && pickFingerDiff > 1e-4,
-          "pick gauge and fingers mode shape the attack distinctly");
+    check(thinHeavy > 1e-4 && pickFingers > 1e-4, "the pick's gauge and the fingers shape the attack distinctly");
+    check(playOpen(0.0, true) == fingers, "the pick's gauge leaves the fingers alone");
 }
 
 void testAllControlsAndKeyswitchesHaveSoundImpact()
@@ -2341,200 +2344,126 @@ void testAllControlsAndKeyswitchesHaveSoundImpact()
         }
         return std::sqrt(s / static_cast<double>(n));
     };
-    const auto renderControls = [](const basstra::BasstraControls& c, bool chord = false,
-                                   bool bend = false) {
+    const auto renderControls = [](const basstra::BasstraControls& c, bool chord = false, bool pick = false) {
         auto p = makePerformer();
         p->setControls(c);
-        p->noteOn(0, 45, 100);
+        if (pick)
+            p->noteOn(0, pickDownKey, 1);
+        p->noteOn(0, 33, 100);
         if (chord)
         {
-            p->noteOn(0, 52, 100);
-            p->noteOn(0, 57, 100);
-            p->noteOn(0, 64, 100);
+            p->noteOn(0, 40, 100);
+            p->noteOn(0, 45, 100);
         }
         auto x = render(*p, 0.06);
-        if (bend)
-            p->pitchBend(0, 0.8);
-        p->noteOff(0, 45);
+        p->noteOff(0, 33);
         const auto tail = render(*p, 0.08);
         x.insert(x.end(), tail.begin(), tail.end());
         return x;
     };
 
     const basstra::BasstraControls base;
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.circuit.position = basstra::BassCircuit::Position::bridge; return c; }()))
-              > 1e-3,
-          "pickup switch position has audible impact");
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.circuit.volume = 0.3; return c; }()))
-              > 1e-3,
-          "circuit volume has audible impact");
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.circuit.toneNeck = 0.0; return c; }()))
-              > 1e-3,
-          "neck tone knob has audible impact");
-    {
-        auto midBase = base;
-        midBase.circuit.position = basstra::BassCircuit::Position::middle;
-        auto midToned = midBase;
-        midToned.circuit.toneMiddle = 0.0;
-        check(rmsDiff(renderControls(midBase), renderControls(midToned)) > 1e-3,
-              "middle tone knob has audible impact");
-    }
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.pickMetres = 0.22; return c; }()))
-              > 1e-3,
-          "pick position has audible impact");
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.pick = 0.0; return c; }()))
+    const auto with = [&](auto change) {
+        auto c = base;
+        change(c);
+        return c;
+    };
+    check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.circuit.volume = 0.3; }))) > 1e-3,
+          "volume has audible impact");
+    check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.circuit.tone = 0.0; }))) > 1e-3,
+          "tone has audible impact");
+    check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.pickMetres = 0.08; }))) > 1e-3,
+          "where the fingers pluck has audible impact");
+    check(rmsDiff(renderControls(base, false, true),
+                  renderControls(with([](auto& c) { c.pick = 0.0; }), false, true))
               > 1e-4,
-          "pick gauge has audible impact");
-    check(rmsDiff(renderControls(base, true),
-                  renderControls([&] { auto c = base; c.strumSeconds = 0.025; return c; }(), true))
+          "the pick's gauge has audible impact on the pick");
+    check(rmsDiff(renderControls(base, true), renderControls(with([](auto& c) { c.strumSeconds = 0.025; }), true))
               > 1e-3,
           "strum speed has audible impact");
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.releaseNoise = 1.0; return c; }()))
-              > 1e-4,
+    check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.releaseNoise = 1.0; }))) > 1e-4,
           "release noise has audible impact");
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.playerNoise = 1.0; return c; }()))
-              > 1e-4,
+    check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.playerNoise = 1.0; }))) > 1e-4,
           "player noise has audible impact");
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.compressor = 1.0; return c; }()))
-              > 1e-3,
-          "compressor has audible impact");
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.outputDecibels = -6.0; return c; }()))
-              > 1e-3,
+    check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.outputDecibels = -6.0; }))) > 1e-3,
           "output gain has audible impact");
-    check(rmsDiff(renderControls(base, false, true),
-                  renderControls([&] { auto c = base; c.fingerBendWheel = true; return c; }(),
-                                 false, true))
-              > 1e-3,
-          "fingerBendWheel has audible impact");
-    check(rmsDiff(renderControls(base),
-                  renderControls([&] { auto c = base; c.lookahead = true; return c; }()))
-              > 1e-3,
-          "lookahead switch shifts event timing cleanly");
+    check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.lookahead = true; }))) > 1e-3,
+          "the lookahead switch shifts event timing");
 
-    // Performance controllers and Master Tune
+    // Performance controllers and Master Tune.
+    const auto played = [](int note, void (*act)(BasstraPerformer&), double seconds) {
+        auto p = makePerformer();
+        act(*p);
+        p->noteOn(0, note, 100);
+        return render(*p, seconds);
+    };
+    const auto plain = [](BasstraPerformer&) {};
     {
         auto p0 = makePerformer(), p1 = makePerformer();
-        p0->noteOn(0, 45, 100);
-        p1->noteOn(0, 45, 100);
-        p1->pitchBend(0, -1.0);
-        check(rmsDiff(render(*p0, 0.15), render(*p1, 0.15)) > 1e-3, "pitch bend arm has audible impact");
+        p0->noteOn(0, 35, 100);
+        p1->noteOn(0, 35, 100);
+        render(*p0, 0.02);
+        render(*p1, 0.02);
+        p1->pitchBend(0, 1.0);
+        check(rmsDiff(render(*p0, 0.15), render(*p1, 0.15)) > 1e-3, "the wheel's pull has audible impact");
     }
+    check(rmsDiff(played(33, plain, 0.12), played(33, [](BasstraPerformer& p) { p.setMasterTune(40.0); }, 0.12))
+              > 1e-3,
+          "master tune has audible impact");
+    check(rmsDiff(played(33, plain, 0.15), played(33, [](BasstraPerformer& p) { p.modWheel(0.9); }, 0.15)) > 1e-3,
+          "the mod wheel's palm has audible impact");
+    check(rmsDiff(played(35, plain, 0.25), played(35, [](BasstraPerformer& p) { p.channelPressure(1.0); }, 0.25))
+              > 1e-3,
+          "channel pressure's vibrato has audible impact");
     {
         auto p0 = makePerformer(), p1 = makePerformer();
-        p0->noteOn(0, 45, 100);
-        p1->setMasterTune(40.0);
-        p1->noteOn(0, 45, 100);
-        check(rmsDiff(render(*p0, 0.12), render(*p1, 0.12)) > 1e-3, "master tune has audible impact");
-    }
-    {
-        auto p0 = makePerformer(), p1 = makePerformer();
-        p0->noteOn(0, 45, 100);
-        p1->noteOn(0, 45, 100);
-        p1->modWheel(0.9);
-        check(rmsDiff(render(*p0, 0.15), render(*p1, 0.15)) > 1e-3, "mod wheel palm mute has audible impact");
-    }
-    {
-        auto p0 = makePerformer(), p1 = makePerformer();
-        p0->noteOn(0, 47, 100);
-        p1->noteOn(0, 47, 100);
-        p1->channelPressure(1.0);
-        check(rmsDiff(render(*p0, 0.25), render(*p1, 0.25)) > 1e-3, "channel pressure vibrato has audible impact");
-    }
-    {
-        auto p0 = makePerformer(), p1 = makePerformer();
-        p0->noteOn(0, 45, 100);
+        p0->noteOn(0, 33, 100);
         p1->sustain(true);
-        p1->noteOn(0, 45, 100);
+        p1->noteOn(0, 33, 100);
         render(*p0, 0.04);
         render(*p1, 0.04);
-        p0->noteOff(0, 45);
-        p1->noteOff(0, 45);
-        check(rmsDiff(render(*p0, 0.15), render(*p1, 0.15)) > 1e-3, "sustain pedal has audible impact");
+        p0->noteOff(0, 33);
+        p1->noteOff(0, 33);
+        check(rmsDiff(render(*p0, 0.15), render(*p1, 0.15)) > 1e-3, "the sustain pedal has audible impact");
     }
 
-    // All 21 keyswitch notes (12..17 solos, 24..38 articulations/strokes/damp/fingers)
-    const auto ksRef = [] {
+    // Every keyswitch: a note, then the key and the next note.
+    const auto keyed = [](std::initializer_list<int> before, int k) {
         auto p = makePerformer();
-        p->noteOn(0, 24, 1); // Sustain
-        p->noteOn(0, 31, 1); // Downstroke
-        p->noteOn(0, 48, 100);
+        for (int b : before)
+            p->noteOn(0, b, 1);
+        p->noteOn(0, 36, 100);
         auto a = render(*p, 0.05);
-        p->noteOn(0, 52, 100);
-        auto b = render(*p, 0.30);
+        if (k >= 0)
+            p->noteOn(0, k, 1);
+        p->noteOn(0, 40, 100);
+        const auto b = render(*p, 0.30);
         a.insert(a.end(), b.begin(), b.end());
         return a;
-    }();
+    };
+    const auto reference = keyed({}, -1);
+    check(keyed({deadKey, sustainKey, pickDownKey, fingerKey}, -1) == reference,
+          "0 and 10 restore ordinary finger-plucked notes");
+    for (int k = deadKey; k <= halfBendKey; ++k)
+        check(rmsDiff(reference, keyed({}, k)) > 1e-4, "every articulation keyswitch has audible impact");
+    for (int k : {pickDownKey, pickAlternateKey})
+        check(rmsDiff(reference, keyed({k}, -1)) > 1e-4, "the pick's keyswitches have audible impact");
+    check(rmsDiff(reference, keyed({}, dampKey)) > 1e-3, "the damp keyswitch stops the ringing");
+    for (int k : reservedKeys)
+        check(keyed({k}, k) == reference, "the reserved keyswitches leave the sound alone");
+    for (int s = 0; s < strings; ++s)
     {
         auto p = makePerformer();
-        p->noteOn(0, 25, 1); // Mute first
-        p->noteOn(0, 24, 1); // Sustain restores ordinary notes
-        p->noteOn(0, 32, 1); // Upstroke first
-        p->noteOn(0, 31, 1); // Downstroke restores downstrokes
-        p->noteOn(0, 48, 100);
-        auto a = render(*p, 0.05);
-        p->noteOn(0, 52, 100);
-        auto b = render(*p, 0.30);
-        a.insert(a.end(), b.begin(), b.end());
-        check(a == ksRef, "Sustain and Downstroke keyswitches restore normal downstrokes");
-    }
-    for (int key = 25; key <= 38; ++key)
-    {
-        if (key == 31)
-            continue;
-        auto p = makePerformer();
-        if (key == 32 || key == 33 || key == 35)
-        {
-            p->noteOn(0, key, 1);
-            p->noteOn(0, 48, 100);
-            auto a = render(*p, 0.05);
-            p->noteOn(0, 52, 100);
-            auto b = render(*p, 0.30);
-            a.insert(a.end(), b.begin(), b.end());
-            check(rmsDiff(ksRef, a) > 1e-4, "stroke/finger keyswitch impacts audio");
-        }
-        else if (key == 34)
-        {
-            p->noteOn(0, 48, 100);
-            auto a = render(*p, 0.05);
-            p->noteOn(0, 34, 1);
-            auto b = render(*p, 0.30);
-            a.insert(a.end(), b.begin(), b.end());
-            check(rmsDiff(ksRef, a) > 1e-3, "damp keyswitch stops ringing sound");
-        }
-        else
-        {
-            p->noteOn(0, 31, 1);
-            p->noteOn(0, 48, 100);
-            auto a = render(*p, 0.05);
-            p->noteOn(0, key, 1);
-            p->noteOn(0, 52, 100);
-            auto b = render(*p, 0.30);
-            a.insert(a.end(), b.begin(), b.end());
-            check(rmsDiff(ksRef, a) > 1e-4, "articulation/gesture keyswitch impacts audio");
-        }
-    }
-    for (int s = 0; s < 6; ++s)
-    {
-        auto p = makePerformer();
-        p->noteOn(0, 12 + s, 1);
+        p->noteOn(0, soloKey(s), 1);
         p->noteOn(0, openNote[s] + 5, 100);
         render(*p, 0.02);
         check((p->soloStrings() & (1u << s)) != 0 && p->stringNote(s) == openNote[s] + 5,
-              "every solo key C0..F0 routes notes onto its soloed string");
+              "every solo key, 18 to 21, routes notes onto its string");
     }
 }
 
-double peakCentsFrom(const std::vector<float>& x, double fs, double startSeconds,
-                     double lengthSeconds, double expectedHz)
+double peakCentsFrom(const std::vector<float>& x, double fs, double startSeconds, double lengthSeconds,
+                     double expectedHz)
 {
     const size_t start = static_cast<size_t>(startSeconds * fs);
     const size_t length = static_cast<size_t>(lengthSeconds * fs);
@@ -2546,8 +2475,7 @@ double peakCentsFrom(const std::vector<float>& x, double fs, double startSeconds
         std::complex<double> phasor = 1.0;
         for (size_t i = 0; i < length; ++i)
         {
-            const double window = 0.5
-                - 0.5 * std::cos(2.0 * pi * static_cast<double>(i) / static_cast<double>(length - 1));
+            const double window = 0.5 - 0.5 * std::cos(2.0 * pi * static_cast<double>(i) / static_cast<double>(length - 1));
             sum += static_cast<double>(x[start + i]) * window * phasor;
             phasor *= step;
         }
@@ -2576,13 +2504,17 @@ double peakCentsFrom(const std::vector<float>& x, double fs, double startSeconds
     {
         if (m1 > m2)
         {
-            b = x2; x2 = x1; m2 = m1;
+            b = x2;
+            x2 = x1;
+            m2 = m1;
             x1 = b - golden * (b - a);
             m1 = mag(expectedHz * std::pow(2.0, x1 / 1200.0));
         }
         else
         {
-            a = x1; x1 = x2; m1 = m2;
+            a = x1;
+            x1 = x2;
+            m1 = m2;
             x2 = a + golden * (b - a);
             m2 = mag(expectedHz * std::pow(2.0, x2 / 1200.0));
         }
@@ -2590,272 +2522,263 @@ double peakCentsFrom(const std::vector<float>& x, double fs, double startSeconds
     return 0.5 * (a + b);
 }
 
+// Every key in tune at the ordinary stroke once its attack has passed, as
+// harmonics, under the full palm and while the palm moves.
 void testAllTonesTuned()
 {
     auto p = makePerformer();
     double worstKey = 0.0;
-    for (int note = 21; note <= 108; ++note)
+    int worstNote = 0;
+    for (int note = BasstraPerformer::lowestKey; note <= BasstraPerformer::highestKey; ++note)
     {
-        if (note >= 24 && note <= 38)
-            continue;
         p->reset();
         p->noteOn(0, note, 77);
-        const bool high = note > 85;
-        const auto y = render(*p, high ? 0.35 : 0.85);
-        const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        const double err = std::abs(peakCentsFrom(y, rate, high ? 0.12 : 0.35, high ? 0.20 : 0.45, target));
-        worstKey = std::max(worstKey, err);
+        const auto y = render(*p, 0.85);
+        const double err = std::abs(peakCentsFrom(y, rate, 0.35, 0.45, hzOf(note)));
+        if (err > worstKey)
+        {
+            worstKey = err;
+            worstNote = note;
+        }
     }
-    std::printf("all Strat piano keys (21..108) at ordinary velocity: %.2f cents worst\n", worstKey);
-    check(worstKey < 2.5, "every Strat piano key is accurately tuned");
+    std::printf("every key 23..63 at the ordinary stroke: %.2f cents worst (key %d)\n", worstKey, worstNote);
+    check(worstKey < 2.5, "every key is in tune");
 
-    auto tele = makePerformer();
-    auto tc = tele->controls();
-    tc.circuit.guitar = basstra::BassCircuit::Guitar::tele;
-    tele->setControls(tc);
-    double worstTele = 0.0;
-    for (int note : {21, 39, 40, 45, 50, 55, 59, 64, 76, 85, 96, 108})
-    {
-        tele->reset();
-        tele->noteOn(0, note, 77);
-        const bool high = note > 85;
-        const auto y = render(*tele, high ? 0.35 : 0.85);
-        const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        const double err = std::abs(peakCentsFrom(y, rate, high ? 0.12 : 0.35, high ? 0.20 : 0.45, target));
-        worstTele = std::max(worstTele, err);
-    }
-    std::printf("Telecaster piano sweep: %.2f cents worst\n", worstTele);
-    check(worstTele < 2.5, "Telecaster notes are accurately tuned");
-
-    double worstHarm = 0.0;
-    for (int note = 40; note <= 98; ++note)
+    // A bass string's own partials stand off k times its fundamental where
+    // they meet the neck's modes (BassNeck, Fleischer's measured
+    // conductances): the open A's 2nd 5.7 cents flat under the 114 Hz mode,
+    // the D's octave at its 1st fret 7 cents sharp over the 141 Hz mode. So
+    // each untabbed harmonic is checked against the same partial plucked
+    // ordinarily on its string and fret, and its choice of partial against
+    // equal temperament: 2, 3, 4 or 6 times, never more than the 1.96 cents
+    // a 3rd or 6th stands off it. The guitar's 4 cents less that leaves 2
+    // for the harmonic itself.
+    double worstChoice = 0.0, worstHarmonic = 0.0;
+    for (int note = 40; note <= BasstraPerformer::highestKey; ++note)
     {
         p->reset();
-        p->noteOn(0, 28, 100);
+        p->noteOn(0, harmonicKey, 100);
         p->noteOn(0, note, 77);
         const auto y = render(*p, 0.7);
-        const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-        const double err = std::abs(peakCentsFrom(y, rate, 0.22, 0.40, target));
-        worstHarm = std::max(worstHarm, err);
+        int s = -1;
+        for (int k = 0; k < strings; ++k)
+            if (p->stringNote(k) == note)
+                s = k;
+        check(s >= 0, "every untabbed harmonic takes a string");
+        if (s < 0)
+            continue;
+        const int under = openNote[s] + p->stringFret(s);
+        const int partial = static_cast<int>(std::lround(hzOf(note) / hzOf(under)));
+        worstChoice = std::max(worstChoice, std::abs(1200.0 * std::log2(partial) - 100.0 * (note - under)));
+        const double harmonic = peakCentsFrom(y, rate, 0.22, 0.40, hzOf(note));
+        p->reset();
+        p->noteOn(0, sustainKey, 100);
+        p->noteOn(0, under, 77, s);
+        const double plucked = peakCentsFrom(render(*p, 0.7), rate, 0.22, 0.40, hzOf(note));
+        worstHarmonic = std::max(worstHarmonic, std::abs(harmonic - plucked));
     }
-    std::printf("untabbed harmonics (40..98): %.2f cents worst\n", worstHarm);
-    check(worstHarm < 4.0, "every untabbed harmonic sounds within 4 cents of equal temperament");
+    std::printf("untabbed harmonics (40..63): partials %.2f cents off equal temperament at worst, "
+                "%.2f cents off the same partial plucked\n", worstChoice, worstHarmonic);
+    check(worstChoice < 1.97, "every untabbed harmonic takes a partial in equal temperament's tune");
+    check(worstHarmonic < 2.0, "every untabbed harmonic sounds its string's own partial");
 
     double worstPalm = 0.0;
-    for (int s = 0; s < 6; ++s)
-        for (int fret : {0, 5, 12, 17, 21})
+    for (int s = 0; s < strings; ++s)
+        for (int fret : {0, 5, 12, 17, 20})
         {
             p->reset();
-            p->noteOn(0, 24, 100); // reset preserves latched keyswitch (Harmonic above); restore Sustain
+            p->noteOn(0, sustainKey, 100); // a reset keeps the latched Harmonic above
             p->modWheel(1.0);
             const int note = openNote[s] + fret;
             p->noteOn(0, note, 77, s);
-            const auto y = render(*p, 0.10);
-            const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-            const double err = std::abs(peakCentsFrom(y, rate, 0.008, 0.080, target));
-            worstPalm = std::max(worstPalm, err);
+            // At least 80 ms and eight periods.
+            const double length = std::max(0.080, 8.0 / hzOf(note));
+            const auto y = render(*p, 0.010 + length);
+            worstPalm = std::max(worstPalm, std::abs(peakCentsFrom(y, rate, 0.008, length, hzOf(note))));
         }
-    std::printf("full palm mute across strings 0..5 frets 0..21: %.2f cents worst\n", worstPalm);
-    check(worstPalm < 4.0, "full palm mute stays in tune across all strings and frets");
+    std::printf("full palm on every string, frets 0 to 20: %.2f cents worst\n", worstPalm);
+    check(worstPalm < 4.0, "the full palm stays in tune on every string and fret");
 
     // Sweeping the mod wheel on ringing notes keeps pitch steady without clicks.
-    for (int note : {55, 64})
+    for (int note : {43, 50})
     {
         p->reset();
-        p->noteOn(0, 24, 100);
         p->noteOn(0, note, 77);
         std::vector<float> out(48000);
         double maxDiff = 0.0;
         for (int b = 0; b < 48000 / 64; ++b)
         {
             const double t = b * 64.0 / rate;
-            double mw = 0.0;
+            double wheel = 0.0;
             if (t >= 0.15 && t < 0.35)
-                mw = (t - 0.15) / 0.20;
+                wheel = (t - 0.15) / 0.20;
             else if (t >= 0.35 && t < 0.50)
-                mw = 1.0;
+                wheel = 1.0;
             else if (t >= 0.50 && t < 0.70)
-                mw = 1.0 - (t - 0.50) / 0.20;
-            p->modWheel(mw);
+                wheel = 1.0 - (t - 0.50) / 0.20;
+            p->modWheel(wheel);
             p->render(out.data() + b * 64, 64);
         }
         for (size_t i = 4800; i + 1 < out.size(); ++i)
             maxDiff = std::max<double>(maxDiff, std::abs(out[i + 1] - out[i]));
-        const double target = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+        const double target = hzOf(note);
         check(std::abs(peakCentsFrom(out, rate, 0.05, 0.10, target)) < 4.0
                   && std::abs(peakCentsFrom(out, rate, 0.25, 0.10, target)) < 4.0
-                  && std::abs(peakCentsFrom(out, rate, 0.35, 0.08, target)) < 4.0
-                  && maxDiff < 0.2,
-              "live mod wheel palm-mute sweep keeps ringing notes in tune and click-free");
+                  && std::abs(peakCentsFrom(out, rate, 0.35, 0.08, target)) < 4.0 && maxDiff < 0.2,
+              "a live palm sweep keeps ringing notes in tune and click-free");
     }
 }
 
 void testPerformerStateFixes()
 {
-    // Releasing or damping an extended low key (< E2) returns string 0 to open E2.
+    // Releasing or damping a key under the E's returns the E to its open tuning.
     {
+        const auto offCents = [](const BasstraPerformer& p) {
+            return std::abs(1200.0 * std::log2(p.engine().fundamentalHz(0) / tunedHz(0)));
+        };
         auto p = makePerformer();
-        p->noteOn(0, 21, 77);
+        p->noteOn(0, 23, 77);
         render(*p, 0.1);
-        p->noteOff(0, 21);
+        p->noteOff(0, 23);
         render(*p, 0.1);
-        check(std::abs(p->engine().fundamentalHz(0) - tunedHz(0)) < 1.0,
-              "releasing an extended low key restores open string 0 tuning");
+        check(offCents(*p) < 20.0, "releasing a key under the E's restores its open tuning");
 
         p->reset();
-        p->noteOn(0, 21, 77);
+        p->noteOn(0, 23, 77);
         render(*p, 0.1);
-        p->noteOn(0, 34, 100); // Damp key
+        p->noteOn(0, dampKey, 100);
         render(*p, 0.01);
-        check(std::abs(p->engine().fundamentalHz(0) - tunedHz(0)) < 1.0,
-              "damping an extended low key restores open string 0 tuning");
+        check(offCents(*p) < 20.0, "damping a key under the E's restores its open tuning");
     }
 
-    // Legato during the strum grace window cancels pending letGo so the new held note stays alive.
+    // Legato during the strum grace window cancels the pending letGo so the
+    // new held note stays.
     {
         auto p = makePerformer();
-        p->noteOn(0, 40, 77);
-        p->noteOn(0, 47, 77);
-        p->noteOn(0, 52, 77);
+        for (int n : {28, 35, 40})
+            p->noteOn(0, n, 77);
         render(*p, 0.1);
-        p->noteOff(0, 40);
-        p->noteOff(0, 47);
-        p->noteOff(0, 52);
+        for (int n : {28, 35, 40})
+            p->noteOff(0, n);
         render(*p, 0.05);
-        p->noteOn(0, 26, 100); // Legato
-        p->noteOn(0, 54, 77);
+        p->noteOn(0, legatoKey, 100);
+        p->noteOn(0, 42, 77);
         render(*p, 0.2);
-        check(p->stringNote(2) == 54, "legato inside a chord grace window cancels pending letGo");
+        check(p->stringNote(2) == 42, "legato inside a chord's grace window cancels its pending letGo");
     }
 
-    // Pending leaveString from a prior release must not un-fret a queued chord string.
+    // A pending leaveString from a release must not un-fret a queued chord string.
     {
         auto p = makePerformer();
         auto c = p->controls();
         c.strumSeconds = 0.030;
         p->setControls(c);
-        p->noteOn(0, 43, 77); // fret 3 on string 0
+        p->noteOn(0, pickAlternateKey, 100);
+        p->noteOn(0, 31, 77); // the E's 3rd fret
         render(*p, 0.1);
-        p->noteOff(0, 43);
+        p->noteOff(0, 31);
         render(*p, 0.002);
-        p->noteOn(0, 32, 100); // Upstroke: string 0 is struck last (+150 ms)
-        for (int n : {43, 47, 52, 56, 59, 64})
+        // An upstroke: the E is struck last, 90 ms on.
+        for (int n : {31, 38, 43})
             p->noteOn(0, n, 77);
-        render(*p, 0.04); // past leaveString (~15 ms), before string 0 strike (150 ms)
-        check(p->engine().fundamentalHz(0) > 95.0,
-              "a pending leaveString does not un-fret a newly assigned slow-strum string");
+        render(*p, 0.04); // past the leaveString, before the E's strike
+        check(p->engine().fundamentalHz(0) > 0.98 * hzOf(31),
+              "a pending leaveString does not un-fret a newly assigned string the stroke has yet to reach");
     }
 }
 
 void testArticulationAndPickBalance()
 {
-    // 1. Chained and late legato (including half-step fret 12->13->12 on the high E)
-    // retains clear fundamental sustain relative to a picked reference note.
+    // 1. Late and chained legato, half a step on the G's 12th fret too, keeps
+    // a clear fundamental against the same note plucked.
     {
-        const auto pickEnergy = [](int s, int note) {
+        const auto plucked = [](int s, int note) {
             auto p = makePerformer();
             p->noteOn(0, note, 95, s);
-            const auto y = render(*p, 0.30);
-            return energy(y, 0.02, 0.25);
+            return energy(render(*p, 0.30), 0.02, 0.25);
         };
-        struct Case { int s, fromNote, toNote; };
-        for (const Case c : {Case{1, 50, 52}, Case{3, 60, 62}, Case{5, 76, 77}})
+        struct Case
         {
-            const double refE = pickEnergy(c.s, c.toNote);
+            int s, fromNote, toNote;
+        };
+        for (const Case c : {Case {1, 38, 40}, Case {3, 50, 52}, Case {3, 55, 56}})
+        {
+            const double reference = plucked(c.s, c.toNote);
             auto p = makePerformer();
             p->noteOn(0, c.fromNote, 30, c.s);
             render(*p, 1.50);
-            p->noteOn(0, 26, 110); // Legato
+            p->noteOn(0, legatoKey, 110);
             p->noteOn(0, c.toNote, 95, c.s);
             p->noteOff(0, c.fromNote);
-            const auto ho = render(*p, 0.30);
+            const auto hammer = render(*p, 0.30);
             p->noteOn(0, c.fromNote, 95, c.s);
             p->noteOff(0, c.toNote);
-            const auto po = render(*p, 0.30);
-            const double hoDb = 10.0 * std::log10(energy(ho, 0.02, 0.25) / refE);
-            const double poDb = 10.0 * std::log10(energy(po, 0.02, 0.25) / refE);
-            std::printf("legato string %d %d->%d: HO %+.1f dB, PO %+.1f dB vs picked\n", c.s,
-                        c.fromNote, c.toNote, hoDb, poDb);
-            check(hoDb > -11.0 && poDb > -11.0,
-                  "late hammer-on and half-step pull-off remain clearly audible vs picked reference");
+            const auto pull = render(*p, 0.30);
+            const double hammerDb = decibels(energy(hammer, 0.02, 0.25) / reference);
+            const double pullDb = decibels(energy(pull, 0.02, 0.25) / reference);
+            std::printf("legato on string %d %d->%d: hammer %+.1f dB, pull-off %+.1f dB against plucked\n", c.s,
+                        c.fromNote, c.toNote, hammerDb, pullDb);
+            check(hammerDb > -11.0 && pullDb > -11.0,
+                  "a late hammer-on and a half-step pull-off stay clearly audible against a plucked note");
         }
     }
 
-    // 2. Picked attacks (funk chords, dead scratches, palm-muted chugs) carry a stronger
-    // upper-band transient over a quiescent/fingered attack.
+    // 2. The pick carries its bite at 2 to 6 kHz over the fingers', plain,
+    // dead and palm-muted.
     {
-        const auto hiEnergy = [](int ks, double wheel, std::initializer_list<int> notes) {
+        const auto bite = [](int strokeKey, int articulation, double wheel, std::initializer_list<int> notes) {
             auto p = makePerformer();
-            auto c = p->controls();
-            c.circuit.position = basstra::BassCircuit::Position::bridgeMiddle;
-            c.pick = 0.65;
-            p->setControls(c);
             p->modWheel(wheel);
-            p->noteOn(0, ks, 110);
+            p->noteOn(0, strokeKey, 110);
+            p->noteOn(0, articulation, 110);
             for (int n : notes)
                 p->noteOn(0, n, 96);
             const auto y = render(*p, 0.045);
-            double bandSum = 0.0;
+            double band = 0.0;
             for (int f = 2000; f <= 6000; f += 250)
-                bandSum += std::pow(10.0, level(y, 0.0, 0.020, static_cast<double>(f)) / 10.0);
-            return 10.0 * std::log10(bandSum);
+                band += std::pow(10.0, level(y, 0.0, 0.020, static_cast<double>(f)) / 10.0);
+            return 10.0 * std::log10(band);
         };
-        const double funkPicked = hiEnergy(24, 0.0, {57, 62, 66, 69});
-        const double funkFingers = hiEnergy(35, 0.0, {57, 62, 66, 69});
-        const double deadPicked = hiEnergy(25, 0.0, {57, 62, 66, 69});
-        const double palmPicked = hiEnergy(24, 0.85, {45, 52});
-        const double palmFingers = hiEnergy(35, 0.85, {45, 52});
-        std::printf("pick attack 2-6 kHz: funk %+.1f vs fingers %+.1f, dead %.1f, palm %+.1f vs fingers %+.1f\n",
-                    funkPicked, funkFingers, deadPicked, palmPicked, palmFingers);
-        check(funkPicked > funkFingers + 2.0 && palmPicked > palmFingers + 3.0 && deadPicked > funkPicked - 10.0,
-              "picked funk chords, dead scratches and palm mutes carry clear plectrum bite");
+        const double picked = bite(pickDownKey, sustainKey, 0.0, {33, 40, 45});
+        const double fingers = bite(fingerKey, sustainKey, 0.0, {33, 40, 45});
+        const double dead = bite(pickDownKey, deadKey, 0.0, {33, 40, 45});
+        const double palmPicked = bite(pickDownKey, sustainKey, 0.85, {28, 35});
+        const double palmFingers = bite(fingerKey, sustainKey, 0.85, {28, 35});
+        std::printf("attack 2-6 kHz: pick %+.1f against fingers %+.1f, dead %.1f, palm-muted pick %+.1f "
+                    "against fingers %+.1f\n", picked, fingers, dead, palmPicked, palmFingers);
+        check(picked > fingers + 2.0 && palmPicked > palmFingers + 3.0 && dead > picked - 10.0,
+              "the pick's plain, dead and palm-muted strokes carry its bite");
     }
 
-    // 3. Natural harmonics and pinch harmonics stay audibly balanced across Neck & Bridge.
+    // 3. Natural harmonics stand clear against the same note plucked.
     {
-        const auto relHarm = [](basstra::BassCircuit::Position pos, int ks, int note, int s) {
-            auto make = [pos]() {
-                auto p = makePerformer();
-                auto c = p->controls();
-                c.circuit.position = pos;
-                c.pickMetres = 0.085;
-                c.pick = 0.70;
-                p->setControls(c);
-                return p;
-            };
-            auto pn = make(), ph = make();
-            pn->noteOn(0, 24, 110);
-            pn->noteOn(0, note, 105, s);
-            ph->noteOn(0, ks, 110);
-            ph->noteOn(0, note, 105, s);
-            const auto yn = render(*pn, 0.60);
-            const auto yh = render(*ph, 0.60);
-            return 10.0 * std::log10(energy(yh, 0.02, 0.55) / energy(yn, 0.02, 0.55));
+        const auto relative = [](int note, int s) {
+            auto plain = makePerformer(), touched = makePerformer();
+            plain->noteOn(0, note, 105, s);
+            touched->noteOn(0, harmonicKey, 110);
+            touched->noteOn(0, note, 105, s);
+            const auto yn = render(*plain, 0.60), yh = render(*touched, 0.60);
+            return decibels(energy(yh, 0.02, 0.55) / energy(yn, 0.02, 0.55));
         };
-        const double h12 = relHarm(basstra::BassCircuit::Position::neck, 28, 76, 5);
-        const double h7 = relHarm(basstra::BassCircuit::Position::neck, 28, 59, 0);
-        const double pNeckG13 = relHarm(basstra::BassCircuit::Position::neck, 29, 68, 3);
-        const double pBrG13 = relHarm(basstra::BassCircuit::Position::bridge, 29, 68, 3);
-        const double pBrE13 = relHarm(basstra::BassCircuit::Position::bridge, 29, 77, 5);
-        std::printf("harmonic/pinch balance: H12 %+.1f, H7 %+.1f, PinchNeck %+.1f, PinchBrG13 %+.1f, PinchBrF5 %+.1f dB\n",
-                    h12, h7, pNeckG13, pBrG13, pBrE13);
-        check(h12 > -9.0 && h7 > -10.0 && pNeckG13 > -10.0 && pBrG13 > -10.0 && pBrE13 > -10.0,
-              "natural and pinch harmonics stay audibly present across Neck and Bridge");
+        const double twelfth = relative(55, 3), seventh = relative(47, 0);
+        std::printf("harmonics against the plucked note: the G's 12th %+.1f dB, the E's 7th %+.1f dB\n",
+                    twelfth, seventh);
+        check(twelfth > -9.0 && seventh > -10.0, "natural harmonics stay audibly present");
     }
 }
 
+} // namespace
+
 int main()
 {
-    testFingerWheel();
-    testTeleWheel();
-    testChordShapes();
+    testShapes();
     testStrums();
     testPickTiming();
     testStrokeKeys();
+    testFingersAndPick();
     testNewNoteOwnsAQueuedString();
-    testFirstUpstrokePickPosition();
+    testUpstrokeLandsNearerTheBridge();
     testGestureBoundsAtEveryHostRate();
-    testFingerKey();
     testDampAll();
     testReleaseAndPedal();
     testStrumHoldsTheShape();
@@ -2866,17 +2789,16 @@ int main()
     testBackToBackLegato();
     testSoloStrings();
     testResetForgetsHeldKeys();
-    testEveryPianoKey();
+    testEveryKey();
     testMasterTune();
     testGestureKeys();
     testHarmonics();
-    testPinch();
     testPalm();
-    testPalmPickAttack();
     testWheelAndPressure();
     testDeadNotes();
-    testArmAndBends();
+    testBendsAndWheelPull();
     testTunedAtTheOrdinaryStroke();
+    testPoleBalance();
     testTilt();
     testScatter();
     testBlockPartition();

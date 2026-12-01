@@ -71,11 +71,11 @@ constexpr double lowEVoltsPerMetrePerSecond = 1.0;
 // 0.75 s after the onset, median over frets 0 to 12, stands at +3.5, 0, -2.8
 // and -1.0 dB on the E, A, D and G (0.05 to 0.3 s, as far as the E's
 // clipping lets it be read, gives the same within 0.1 dB). Against this
-// model's notes read the same way at one stroke (BasstraEngineTests), the
-// poles take up the rest. Nothing here says which part of the pickup or the
-// stroke makes the difference, so it stands with the poles, as one per
-// string.
-constexpr double poleBalanceDb[BassString::stringCount] = {0.0, 0.0, 0.0, 0.0};
+// model's notes read the same way at one stroke (BasstraPerformerTests'
+// testPoleBalance), the poles take up the rest. Nothing here says which part
+// of the pickup or the stroke makes the difference, so it stands with the
+// poles, as one per string.
+constexpr double poleBalanceDb[BassString::stringCount] = {2.20, 0.0, -2.80, 0.98};
 
 double poleBalance(int stringIndex) noexcept
 {
@@ -249,7 +249,7 @@ std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 // testTunedAtTheOrdinaryStroke, which measured these).
 double BasstraEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {0.0, 0.0, 0.0, 0.0};
+    constexpr double flatCents[stringCount] = {2.01, 0.84, 0.72, 1.40};
     return std::pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
@@ -571,6 +571,13 @@ bool BasstraEngine::planesOpposed(int stringIndex) const noexcept
 {
     return stringIndex >= 0 && stringIndex < stringCount
         && strings[static_cast<size_t>(stringIndex)].planesOpposed();
+}
+
+double BasstraEngine::pluckMetres(int stringIndex) const noexcept
+{
+    return stringIndex >= 0 && stringIndex < stringCount
+        ? strings[static_cast<size_t>(stringIndex)].pluckMetres()
+        : 0.0;
 }
 
 void BasstraEngine::applyPending() noexcept

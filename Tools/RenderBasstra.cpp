@@ -1,14 +1,14 @@
-// Renders a MIDI file through the Strat performer to a mono 32-bit float WAV,
+// Renders a MIDI file through the bass performer to a mono 32-bit float WAV,
 // for listening and for measuring the model against recordings. Every render
 // is local material: write it outside the checkout.
 //
-//   RenderBasstra [--rate HZ] [--tele] [--pickup 1-5] [--pick METRES] [--lookahead]
-//               [--tab] [--palm 0-1] [--tail SECONDS] <in.mid> <out.wav>
+//   RenderBasstra [--rate HZ] [--volume 0-1] [--tone 0-1] [--pick METRES]
+//                 [--lookahead] [--tab] [--palm 0-1] [--tail SECONDS]
+//                 <in.mid> <out.wav>
 //
-// --tele plays the Telecaster, whose 3-way switch takes --pickup 1 to 3
-// (bridge, both, neck).
+// --volume and --tone turn the P bass's two knobs (1 is full up).
 // --tab plays each note on the string its MIDI channel names, channel 1 the
-// low E to 6 the high E, as a transcription with string numbers asks.
+// low E to 4 the G, as a transcription with string numbers asks.
 
 #include "../Source/DSP/BasstraPerformer.h"
 #include "PresetDemoRenderer.h"
@@ -49,17 +49,19 @@ void writeWav(const char* path, const std::vector<float>& samples, int rate)
 int main(int argc, char** argv)
 {
     int rate = 48000;
-    int pickup = 5;
+    double volume = 1.0, tone = 1.0;
     double pick = -1.0, tail = 2.0, palm = -1.0;
-    bool lookahead = false, tab = false, tele = false;
+    bool lookahead = false, tab = false;
     std::vector<const char*> paths;
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
         if (a == "--rate" && i + 1 < argc)
             rate = std::atoi(argv[++i]);
-        else if (a == "--pickup" && i + 1 < argc)
-            pickup = std::atoi(argv[++i]);
+        else if (a == "--volume" && i + 1 < argc)
+            volume = std::atof(argv[++i]);
+        else if (a == "--tone" && i + 1 < argc)
+            tone = std::atof(argv[++i]);
         else if (a == "--pick" && i + 1 < argc)
             pick = std::atof(argv[++i]);
         else if (a == "--palm" && i + 1 < argc)
@@ -70,14 +72,12 @@ int main(int argc, char** argv)
             lookahead = true;
         else if (a == "--tab")
             tab = true;
-        else if (a == "--tele")
-            tele = true;
         else
             paths.push_back(argv[i]);
     }
-    if (paths.size() != 2 || pickup < 1 || pickup > (tele ? 3 : 5))
+    if (paths.size() != 2 || volume < 0.0 || volume > 1.0 || tone < 0.0 || tone > 1.0)
     {
-        std::fprintf(stderr, "usage: RenderBasstra [--rate HZ] [--tele] [--pickup 1-5] [--pick METRES] "
+        std::fprintf(stderr, "usage: RenderBasstra [--rate HZ] [--volume 0-1] [--tone 0-1] [--pick METRES] "
                              "[--lookahead] [--tab] [--palm 0-1] [--tail SECONDS] <in.mid> <out.wav>\n");
         return 2;
     }
@@ -86,15 +86,8 @@ int main(int argc, char** argv)
     basstra::BasstraPerformer performer;
     performer.prepare(rate);
     basstra::BasstraControls controls;
-    using Position = basstra::BassCircuit::Position;
-    if (tele)
-    {
-        constexpr Position teleSwitch[] = {Position::bridge, Position::bridgeNeck, Position::neck};
-        controls.circuit.guitar = basstra::BassCircuit::Guitar::tele;
-        controls.circuit.position = teleSwitch[pickup - 1];
-    }
-    else
-        controls.circuit.position = static_cast<Position>(pickup - 1);
+    controls.circuit.volume = volume;
+    controls.circuit.tone = tone;
     if (pick > 0.0)
         controls.pickMetres = pick;
     controls.lookahead = lookahead;
@@ -115,7 +108,7 @@ int main(int argc, char** argv)
             const auto& m = midi[next++];
             const int status = m.bytes[0] & 0xF0, channel = m.bytes[0] & 0x0F;
             if (status == 0x90)
-                performer.noteOn(channel, m.bytes[1], m.bytes[2], tab && channel < 6 ? channel : -1);
+                performer.noteOn(channel, m.bytes[1], m.bytes[2], tab && channel < basstra::BasstraEngine::stringCount ? channel : -1);
             else if (status == 0x80)
                 performer.noteOff(channel, m.bytes[1]);
             else if (status == 0xE0)

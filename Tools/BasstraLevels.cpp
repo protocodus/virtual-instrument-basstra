@@ -1,10 +1,9 @@
-// The six-string guitar's level on Reason's channel meter, for one setting of
-// its controls.
+// The bass's level on Reason's channel meter, for one setting of its
+// controls.
 //
-//   BasstraLevels [--tele] [--pickup 1-5] [--volume 0-1] [--tone-neck 0-1]
-//                      [--tone-middle 0-1] [--pick-position METRES] [--pick 0-1]
-//                      [--strum SECONDS] [--compressor 0-1] [--output DB]
-//                      [--typical VU --tolerance DB]
+//   BasstraLevels [--volume 0-1] [--tone 0-1] [--pick-position METRES]
+//                 [--pick 0-1] [--strum SECONDS] [--output DB]
+//                 [--typical VU --tolerance DB]
 //
 // The meter: the Main Mixer's channel meter is a VU meter, RMS with 300 ms
 // ballistics read against the Big Meter's VU Offset (Reason 13 manual, "The
@@ -16,24 +15,24 @@
 // The playing, as the portfolio's other plucked instruments are measured: one
 // MIDI channel, so the performer chooses the strings, at 48 kHz in 256-sample
 // blocks, each event alone in a 1.5 s slot and held for 0.8 s.
-//  - Typical playing: single notes every fourth semitone from the low E to
-//    an octave above the open high E, and eight chords (E, A, D, G, C and Am
-//    open, two barre chords up the neck), at velocities 70, 90 and 110. Its
-//    reading is the median over events of each event's highest reading.
-//  - The loudest chords: the same eight chords at velocity 127. Their
-//    reading is the highest of them.
+//  - Typical playing: single notes every third semitone from the low E to
+//    the G string's 12th fret, and eight double stops a bassist plays (roots
+//    with their fifths and octaves across the neck), at velocities 70, 90
+//    and 110. Its reading is the median over events of each event's highest
+//    reading.
+//  - The loudest playing: the same notes and double stops at velocity 127.
+//    Its reading is the highest of them.
 // Both are read 20 dB under the Output asked for, where the output limiter
 // does nothing, and the 20 dB added back: "before the limiter" is what the
 // limiter is handed, and it works on every sample of that over -0.5 dBFS.
-// The loudest chords are then played at the Output asked for, for the peak
+// The loudest playing is then played at the Output asked for, for the peak
 // and the reading that leave the device.
 //
 // With --typical it fails unless typical playing reads that many VU within
-// the tolerance and none of it reaches the limiter, and the loudest chords
-// stay under -1 VU, out of the red, with the limiter taking less than 3 dB
-// off their hardest attack. A direct guitar's pick attacks stand 9 to 11 dB
-// over its reading, so the level asked for decides how often the limiter
-// works: -12 VU is the highest at which ordinary playing never meets it.
+// the tolerance and none of it reaches the limiter, and the loudest playing
+// stays under -1 VU, out of the red, with the limiter taking less than 3 dB
+// off its hardest attack. How far the attacks stand over the reading decides
+// how often the limiter works at the level asked for; the tool prints both.
 
 #include "../Source/DSP/BasstraPerformer.h"
 
@@ -41,6 +40,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -63,28 +63,19 @@ struct Event
     int velocity;
 };
 
-const std::vector<std::vector<int>> chords {
-    {40, 47, 52, 56, 59, 64}, {45, 52, 57, 61, 64}, {50, 57, 62, 66}, {43, 47, 50, 55, 59, 67},
-    {48, 52, 55, 60, 64},     {45, 52, 57, 60, 64}, {45, 52, 57, 61, 64, 69}, {48, 55, 60, 64, 67, 72}};
+const std::vector<std::vector<int>> doubleStops {
+    {28, 35}, {28, 40}, {33, 40}, {33, 45}, {31, 38}, {36, 43}, {38, 50}, {35, 47}};
 
-std::vector<Event> typicalPlaying()
+std::vector<Event> playing(std::initializer_list<int> velocities)
 {
     std::vector<Event> events;
-    for (const int velocity : {70, 90, 110})
+    for (const int velocity : velocities)
     {
-        for (int note = 40; note <= 76; note += 4)
+        for (int note = 28; note <= 55; note += 3)
             events.push_back({{note}, velocity});
-        for (const auto& chord : chords)
-            events.push_back({chord, velocity});
+        for (const auto& stop : doubleStops)
+            events.push_back({stop, velocity});
     }
-    return events;
-}
-
-std::vector<Event> loudestChords()
-{
-    std::vector<Event> events;
-    for (const auto& chord : chords)
-        events.push_back({chord, 127});
     return events;
 }
 
@@ -160,32 +151,22 @@ double median(std::vector<double> values)
 int main(int argc, char** argv)
 {
     basstra::BasstraControls controls;
-    using Position = basstra::BassCircuit::Position;
-    bool tele = false, check = false;
-    int pickup = 5;
+    bool check = false;
     double target = 0.0, tolerance = 0.5;
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
         const auto value = [&] { return i + 1 < argc ? std::atof(argv[++i]) : 0.0; };
-        if (a == "--tele")
-            tele = true;
-        else if (a == "--pickup")
-            pickup = static_cast<int>(value());
-        else if (a == "--volume")
+        if (a == "--volume")
             controls.circuit.volume = value();
-        else if (a == "--tone-neck")
-            controls.circuit.toneNeck = value();
-        else if (a == "--tone-middle")
-            controls.circuit.toneMiddle = value();
+        else if (a == "--tone")
+            controls.circuit.tone = value();
         else if (a == "--pick-position")
             controls.pickMetres = value();
         else if (a == "--pick")
             controls.pick = value();
         else if (a == "--strum")
             controls.strumSeconds = value();
-        else if (a == "--compressor")
-            controls.compressor = value();
         else if (a == "--output")
             controls.outputDecibels = value();
         else if (a == "--typical")
@@ -201,30 +182,22 @@ int main(int argc, char** argv)
             return 2;
         }
     }
-    if (pickup < 1 || pickup > (tele ? 3 : 5) || controls.outputDecibels - belowLimiterDb < -24.0)
+    if (controls.outputDecibels - belowLimiterDb < -24.0)
     {
-        std::fprintf(stderr, "BasstraLevels: --pickup is 1 to %d and --output -4 to 12\n", tele ? 3 : 5);
+        std::fprintf(stderr, "BasstraLevels: --output is -4 to 12\n");
         return 2;
     }
-    if (tele)
-    {
-        constexpr Position teleSwitch[] = {Position::bridge, Position::bridgeNeck, Position::neck};
-        controls.circuit.guitar = basstra::BassCircuit::Guitar::tele;
-        controls.circuit.position = teleSwitch[pickup - 1];
-    }
-    else
-        controls.circuit.position = static_cast<Position>(pickup - 1);
 
     basstra::BasstraControls below = controls;
     below.outputDecibels -= belowLimiterDb;
-    const Reading ordinary = play(below, typicalPlaying());
+    const Reading ordinary = play(below, playing({70, 90, 110}));
     const double typical = median(ordinary.events) + belowLimiterDb;
-    const Reading free = play(below, loudestChords());
-    const Reading out = play(controls, loudestChords());
+    const Reading free = play(below, playing({127}));
+    const Reading out = play(controls, playing({127}));
     const double loudest = *std::max_element(out.events.begin(), out.events.end());
     const double ceilingDbfs = 20.0 * std::log10(basstra::BasstraPerformer::outputCeiling);
     const double reach = free.peakDbfs + belowLimiterDb - ceilingDbfs;
-    std::printf("typical %+.2f VU, peak %+.2f dBFS before the limiter; loudest chords %+.2f VU, peak %+.2f dBFS, "
+    std::printf("typical %+.2f VU, peak %+.2f dBFS before the limiter; loudest playing %+.2f VU, peak %+.2f dBFS, "
                 "%+.2f dBFS before the limiter (%s it by %.2f dB)\n",
                 typical, ordinary.peakDbfs + belowLimiterDb, loudest, out.peakDbfs, free.peakDbfs + belowLimiterDb,
                 reach > 0.0 ? "over" : "under", std::abs(reach));
@@ -237,8 +210,8 @@ int main(int argc, char** argv)
         ok = ok && condition;
     };
     require(std::abs(typical - target) <= tolerance, "typical playing reads the level asked for");
-    require(loudest <= redVu, "the loudest chords stay out of the red");
+    require(loudest <= redVu, "the loudest playing stays out of the red");
     require(ordinary.peakDbfs + belowLimiterDb <= ceilingDbfs, "typical playing stays under the limiter");
-    require(reach <= limiterReachDb, "the limiter takes less than 3 dB off the loudest chords");
+    require(reach <= limiterReachDb, "the limiter takes less than 3 dB off the loudest playing");
     return ok ? 0 : 1;
 }

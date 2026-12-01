@@ -9,6 +9,15 @@ Basstra's engine is forked from the six-string engine of Electry 2.11.4
 `f39d44e`). Comments that cite measurements, tools or documents name
 Electry's sources and Electry's repository at that commit.
 
+## Measurement data
+
+The bass is measured against IDMT-SMT-Bass (J. Abeßer et al., Fraunhofer
+IDMT, version 1.1, 2011; Zenodo, doi:10.5281/zenodo.7188892),
+provided under the Creative Commons Attribution-ShareAlike 4.0 International
+License. Its recordings are fetched for analysis and are not part of this
+repository; the analysis tools in `Tools/idmt/` read them. Guitar
+measurements cited beside the code are Electry's, read from IDMT-SMT-Guitar.
+
 ## Physical-modelling research attribution
 
 Basstra's string, player-interaction and pickup structures follow published

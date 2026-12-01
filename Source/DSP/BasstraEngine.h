@@ -89,6 +89,8 @@ public:
     bool isRubbing(int stringIndex) const noexcept;
     // BassString::planesOpposed.
     bool planesOpposed(int stringIndex) const noexcept;
+    // BassString::pluckMetres.
+    double pluckMetres(int stringIndex) const noexcept;
 
     // Writes `samples` of the voltage at the jack.
     void process(float* jackVolts, int samples) noexcept;

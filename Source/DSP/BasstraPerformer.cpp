@@ -188,10 +188,6 @@ constexpr double palmPressedResistance = 2.0;
 // above.
 constexpr double palmScatter = 0.15;
 
-// Bend messages this close together on channel 1 are one arm movement
-// (playPitchBend).
-constexpr double armStreamSeconds = 0.1;
-
 // A finger lying on the string without pressing it, fitted to the 72 dead
 // notes of the same Stratocaster (frets 3, 8 and 14 on every string; decay of
 // each octave band 250 Hz to 4 kHz over the first 80 ms). A point cannot
@@ -202,8 +198,20 @@ constexpr double armStreamSeconds = 0.1;
 // the spectra within a few dB, with the same 2 kg/s on every string; 20 to
 // 40 mm and 1.5 to 3 kg/s score within 0.4 dB of that. It is the palm's
 // heaviest press: flesh pressed on a string.
-constexpr double fingerResistance = 2.0;
-constexpr double fingerWidth = 0.025;
+//
+// A bassist's finger lies firmer. IDMT-SMT-Bass's dead notes (three basses,
+// every string at 13 places, first EQ setting, 156 notes; the same octave
+// decays over the first 150 ms, slope over 80 ms from each band's loudest
+// frame) fall 326, 366, 405 and 533 dB/s at 250 Hz, 500 Hz, 1 and 2 kHz
+// (medians; 4 kHz is at the recordings' noise). The Strat's finger, read the
+// same way on this bass's dead notes at frets 0 to 12, falls 144, 197, 266
+// and 413: 5.3 dB slow (mean absolute of the medians' ratio). 6 kg/s over 15
+// mm falls 263, 310, 360 and 567, 1.2 dB off, and 4 to 8 kg/s over 15 to 20
+// mm within 0.5 dB of that; wider, the treble falls too fast, and no
+// resistance tried takes the 250 Hz octave past 275 dB/s at 15 mm, the
+// string pinned under the finger rather than losing more.
+constexpr double fingerResistance = 6.0;
+constexpr double fingerWidth = 0.015;
 
 // The finger that lets a fretted note go lets the string up off the fret
 // before it leaves the string: for a moment the flesh, not the fret, ends
@@ -223,6 +231,14 @@ constexpr double fingerWidth = 0.025;
 // 4 ms of 1 to 8 kHz around it, over the note before) moves from 11.7, 9.2,
 // 1.2, -9.2, -0.9 and -1.6 dB to 6.4, 5.6, 0.8, 0.4, -0.1 and -0.2, the
 // recording's 18.5, 9.2, 0.1, -4.3, -2.2 and -0.5.
+//
+// The bass's releases stop alike. IDMT-SMT-Bass's 144 fretted finger-style
+// notes, each let go by its player (three basses, frets 1 to 12, first EQ
+// setting), fall 14.5, 16.6, 19.1, 22.0 and 25.6 dB in their steepest 20 ms
+// (10th, 25th, 50th, 75th and 90th percentiles of the 4 ms energy within 40
+// dB of the attack); this model's 48 at frets 1 to 12, held 1 s at the
+// ordinary stroke, 14.8, 15.9, 18.0, 19.4 and 23.0. Lifts of 10 to 25 ms
+// and 1 to 4 kg/s move them by under 1.3 dB, so the guitar's stand.
 constexpr double liftSeconds = 0.015;
 // No two releases are alike: each takes its lift and its flesh at random,
 // evenly in log, across the ranges that fit the recording's releases within
@@ -230,10 +246,21 @@ constexpr double liftSeconds = 0.015;
 // not measured; drawing within the fit is voiced.
 constexpr double shortestLiftSeconds = 0.010, longestLiftSeconds = 0.030;
 constexpr double softestLift = 1.0, firmestLift = 4.0;
+// A steady release lifts with the middle of that flesh, the Strat's finger.
+constexpr double steadyLift = 2.0;
 // As a finger releases a note it unsticks and brushes off the string over the
-// lift (scaled by BasstraControls::releaseNoise, 0 silent to 1 full).
+// lift (scaled by BasstraControls::releaseNoise, 0 silent to 1 full). The
+// Strat's finger brushes with 0.16 N. A bassist's finger lies three times as
+// firm (fingerResistance's fit, 6 kg/s against the Strat's 2) and is taken to
+// rub three times as hard: an estimate (README, Known gaps). With the Strat's
+// force the heavier string barely moved, the brush 75 dB under the note at
+// the default and Release noise all but silent across its range.
+// IDMT-SMT-Bass's releases cannot tell: from 2 to 8 kHz they show nothing
+// over their floor, 56 to 63 dB under the note (Tools/idmt/
+// bass_release_brush.py), and the brush, a 2.5 mm stroke over 15 ms, lies
+// below that band at either force.
 constexpr double releaseBrushMetres = 0.0025;
-constexpr double releaseBrushNewtons = 0.16;
+constexpr double releaseBrushNewtons = 0.48;
 
 // A harmonic touch has to absorb, not reflect: a rigid point at the node
 // splits the string into two halves whose motion turns back into the
@@ -249,8 +276,23 @@ constexpr double releaseBrushNewtons = 0.16;
 // 0.15 to 0.25 s within 7.5; one matched to the impedance and lifted after
 // 40 ms, which leaves the fourth and fifth partials' harmonics a fundamental
 // as loud as they are, within 12.3.
-constexpr double harmonicTouchShare = 0.25;
-constexpr double harmonicTouchSeconds = 0.2;
+//
+// On the bass that touch leaves too much of the fundamental under the
+// higher partials and too little under the octave. IDMT-SMT-Bass's natural
+// harmonics (three basses, 13 on each string, first EQ setting, 145 notes,
+// each read as the strongest of partials 2 to 8 of its open string) stand
+// 40.0, 47.1, 44.0 and 34.5 dB over the open fundamental at partials 2 to 5,
+// 0.3 to 0.9 s after the onset (medians); this model's at partials 2 to 5
+// on every string that reaches them, the Strat's touch, 52.3, 47.2, 28.5
+// and 12.2, 12.6 dB off (mean absolute of the medians). Three times the
+// impedance for 0.1 s reads 46.7, 47.2, 42.5 and 28.6, 3.6 dB off, and 2.5
+// to 3 times for 0.1 to 0.125 s within 1.2 dB of that. A bass string's
+// period is two to four times a guitar's, so a touch the length of the
+// Strat's spans fewer of them: the bassist's finger takes the fundamental
+// harder, for less long. The measure swings by several dB between
+// neighbouring settings; this is a region, not a point.
+constexpr double harmonicTouchShare = 3.0;
+constexpr double harmonicTouchSeconds = 0.1;
 // Plucking with the fingers. IDMT-SMT-Guitar's Stratocaster plays its licks
 // three ways (dataset 2), and 173 notes of 15 licks match note for note
 // between the picked and the finger-plucked takes. Against the same note
@@ -266,8 +308,23 @@ constexpr double harmonicTouchSeconds = 0.2;
 // chorus, on the ringing arpeggios of the Alabama demo, and the finger now
 // leaves the string as fast as the pick, 20 mm further from the bridge than
 // it, the near edge of the places that fit (Docs/decisions.md).
+//
+// A bassist's finger is far darker than that. IDMT-SMT-Bass plays every
+// string at frets 0 to 12 with the fingers and with a pick on each of its
+// three basses (first EQ setting, 156 pairs): each note's octave bands, 20 to
+// 200 ms after the onset against its own 125-500 Hz, stand 6.2, 14.6, 15.7
+// and 15.0 dB brighter picked at 500 Hz, 1, 2 and 4 kHz (medians; bass by
+// bass 5 to 11, 7 to 17, 8 to 19 and 9 to 20). The Strat's finger, which
+// left the string as fast as the pick, made the bass 3.5, 2.6, -0.8 and 6.5
+// brighter picked, 8.0 dB off over 250 Hz to 4 kHz (mean absolute).
+// Leaving it over the soft pad of a fingertip, fingerTipSeconds in place of
+// the pick's 0.18 ms tip, the same measure reads 5.6, 13.9, 14.7 and 19.2:
+// 1.3 dB off, 0.85 to 1.3 ms within 2.3 dB, and with the finger 20 to 60 mm
+// further from the bridge than the pick within 0.3 dB of that, so the
+// guitar's 20 mm stays. The fit reads the finger against this model's pick,
+// fitted on the Strat.
 constexpr double fingerOffsetMetres = 0.020;
-constexpr double fingerReleaseShare = 1.0;
+constexpr double fingerTipSeconds = 1.0e-3;
 // The plucking hand reaches from the bridge to over the end of the neck,
 // whose 20th fret stands 272 mm from the saddle.
 constexpr double maximumPluckMetres = 0.270;
@@ -525,11 +582,13 @@ void BasstraPerformer::reset() noexcept
         guitar->setDamper(s, 1, 0.0, 0.0);
         strings[static_cast<size_t>(s)] = StringState {};
     }
+    pluckHandResting.fill(false);
     channelBend.fill(0.0);
     lastPickedString = -1;
     mainWheelPosition = 0.0;
     wheel = wheelTarget = palmOffset = 0.0;
     vibratoDepth = vibratoTarget = vibratoPhase = 0.0;
+    applyPalm();
     vibratoCycleHz = vibratoHz;
     vibratoCycleDepth = 1.0;
     vibratoHold = 0;
@@ -609,8 +668,7 @@ double BasstraPerformer::releaseSeconds(int s, double force) const noexcept
 {
     if (fingers)
     {
-        const double tip = 0.5 * pi * std::sqrt(mediumTipKilograms / mediumStiffness);
-        return fingerReleaseShare * (impedance(s) * gripDepth / force + tip);
+        return impedance(s) * gripDepth / force + fingerTipSeconds;
     }
     const double thickness = thinThickness + (heavyThickness - thinThickness) * current.pick;
     const double ratio = thickness / mediumThickness;
@@ -627,21 +685,33 @@ double BasstraPerformer::releaseSeconds(int s, double force) const noexcept
 // up to the heaviest measured palm mute at 1.0.
 void BasstraPerformer::applyPalm() noexcept
 {
+    for (int s = 0; s < BasstraEngine::stringCount; ++s)
+        placePluckingHand(s);
+}
+
+void BasstraPerformer::placePluckingHand(int s) noexcept
+{
+    const double rest = palmRestPerSecond * BassString::construction(s).kilogramsPerMetre;
     if (wheel <= 0.0)
     {
-        for (int s = 0; s < BasstraEngine::stringCount; ++s)
+        if (pluckHandResting[static_cast<size_t>(s)])
+            guitar->setDamper(s, 0, current.pickMetres, rest, fingerWidth);
+        else
             guitar->setDamper(s, 0, palmMetres, 0.0, palmWidth);
         return;
     }
     const double engage = std::min(wheel / 0.1, 1.0);
     const double pressure = clamp((wheel - 0.1) / 0.9 + palmOffset, 0.0, 1.0);
-    for (int s = 0; s < BasstraEngine::stringCount; ++s)
-    {
-        const double rest = palmRestPerSecond * BassString::construction(s).kilogramsPerMetre;
-        const double resistance
-            = rest * std::pow(palmPressedResistance / rest, pressure);
-        guitar->setDamper(s, 0, palmMetres, engage * resistance, palmWidth);
-    }
+    const double resistance = rest * std::pow(palmPressedResistance / rest, pressure);
+    guitar->setDamper(s, 0, palmMetres, engage * resistance, palmWidth);
+}
+
+void BasstraPerformer::liftPluckingHand(int s) noexcept
+{
+    if (!pluckHandResting[static_cast<size_t>(s)])
+        return;
+    pluckHandResting[static_cast<size_t>(s)] = false;
+    placePluckingHand(s);
 }
 
 bool BasstraPerformer::queue(const Midi& m) noexcept
@@ -844,7 +914,7 @@ void BasstraPerformer::release(int s) noexcept
     if (st.fret != 0.0)
     {
         const double flesh = steadyStroke
-            ? fingerResistance
+            ? steadyLift
             : logBetween(softestLift, firmestLift, uniformDraw(fretHand));
         guitar->liftFromFret(s, flesh);
         Event leave;
@@ -881,6 +951,27 @@ void BasstraPerformer::release(int s) noexcept
     st.place = place;
     st.prepared = prepared;
     st.preparedDue = preparedDue;
+    // An open string has no fret to let go, and the fretting hand's finger
+    // alone, lying where it would behind the 3rd fret (fingerMetres), sits on
+    // the low E's 7th-partial node, a seventh of the string: the E rang on
+    // there as a harmonic at 288 Hz, falling 52 dB a second. A bassist stops
+    // an open string with the plucking hand too, its fingertip coming back to
+    // rest where it plucks, as lightly as the lightest measured palm rest.
+    // IDMT-SMT-Bass's open strings let go (8, 8, 7 and 8 releases on E, A, D
+    // and G over its three basses and EQ settings) stand a median 26, 27, 26
+    // and 23 dB down in the 50 ms from 50 ms after their steepest fall, re the
+    // 100 ms before it (fretted releases 25, 26, 29 and 26;
+    // Tools/idmt/bass_release_tails.py). Here, from 10 ms after the key up,
+    // the E and A now stand 26 and 27 down (the finger alone 20 and 21), and
+    // the 288 Hz harmonic 53 dB lower 0.3 s on. The D and G, 32 and 28 down
+    // with the finger alone, go to 37 and 35: the finger's one flesh for every
+    // string stops the light strings faster than recorded (README, Known
+    // gaps).
+    if (rest == 0.0 && !damping)
+    {
+        pluckHandResting[static_cast<size_t>(s)] = true;
+        placePluckingHand(s);
+    }
     if (noise > 0.0 && brushLength > 0)
     {
         st.releasing = true;
@@ -889,8 +980,9 @@ void BasstraPerformer::release(int s) noexcept
         st.releaseLength = brushLength;
         st.rubNewtons = noise;
     }
-    // The hand that lets a note go lies across the free strings with it
-    // until it next picks. On IDMT-SMT-Guitar's Stratocaster fret runs
+    // The hand that lets a note go lies across the free strings with it, and
+    // on the bass stays there through the strokes that follow
+    // (restOnIdleStrings). On IDMT-SMT-Guitar's Stratocaster fret runs
     // (dataset 2: frets 0 to 20 on every string, 126 releases with the other
     // five strings free), the other strings' own lines, 291 that stood 10 dB
     // over the noise before a release, fall a median 17 dB at it, into the
@@ -899,8 +991,8 @@ void BasstraPerformer::release(int s) noexcept
     // strongest line (medians by string). Free, they were left here 29 to 41
     // dB under it, still ringing; under the hand, 58 dB and more, below the
     // recording's noise 77 to 85 dB down. The flesh is the finger's, where
-    // the finger lies. The strings ring free from the next stroke, as the
-    // recording's own lines do in each note.
+    // the finger lies. On the Strat the strings rang free from the next
+    // stroke, as that recording's own lines do in each note.
     for (int t = 0; t < BasstraEngine::stringCount; ++t)
     {
         StringState& free = strings[static_cast<size_t>(t)];
@@ -908,6 +1000,31 @@ void BasstraPerformer::release(int s) noexcept
             continue;
         guitar->setDamper(t, 1, fingerMetres(*guitar, t, rest, place), fingerResistance, fingerWidth);
         free.handResting = true;
+    }
+}
+
+// A bassist keeps the strings it is not playing quiet: the plucking thumb
+// rests on those below, the fretting hand's spare fingers lie across those
+// above (owner, 2026-12-01, chosen over free strings; an A/B listening test
+// comes before it ships). Free, they ring through the neck with the note:
+// B2 on the G's 4th fret read 4.9 cents flat 0.35 to 0.8 s in, trading
+// with the open E's third partial, and the open G read 5.5 cents flat in
+// its first 90 ms through the A. IDMT-SMT-Bass's B2 on the G and on the
+// D's 9th fret reads within 0.1 cents of its settled pitch over the same
+// span (medians of its three basses), and after the release nothing rings
+// over the recording's noise. Each idle string takes the flesh of a
+// released note's finger (release) where the fretting hand is, from the
+// first stroke on; a string holding a note, let go or about to be struck
+// keeps its own.
+void BasstraPerformer::restOnIdleStrings(int struck) noexcept
+{
+    for (int t = 0; t < BasstraEngine::stringCount; ++t)
+    {
+        StringState& idle = strings[static_cast<size_t>(t)];
+        if (t == struck || idle.note >= 0 || idle.released || idle.handResting || strikeQueued(t))
+            continue;
+        guitar->setDamper(t, 1, fingerMetres(*guitar, t, hand), fingerResistance, fingerWidth);
+        idle.handResting = true;
     }
 }
 
@@ -1146,7 +1263,7 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
     // A soloed string's line takes the note first, if it reaches it.
     int s = solo != 0 ? latestLine(solo) : -1;
     if (!reaches(s))
-        s = latestLine(0x3Fu);
+        s = latestLine((1u << BasstraEngine::stringCount) - 1u);
     if (!reaches(s))
         return false;
     const int fret = p.note - openNote[s];
@@ -1167,11 +1284,12 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
     cancelEvents(s, EventKind::press);
     stopRub(s);
     if (!damping)
-        liftRestingHand();
+        restOnIdleStrings(s);
     st.strumHeld = false;
     st.released = false;
     st.handResting = false;
     guitar->setDamper(s, 1, 0.0, 0.0);
+    liftPluckingHand(s);
     if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
     {
         st.bend = 1.0;
@@ -1393,7 +1511,13 @@ void BasstraPerformer::assign(const Pending* notes, int count,
     bool used[BasstraEngine::stringCount] {};
     const auto noteCost = [&](int s, int fret, const Pending& p) {
         const int note = p.note;
-        double c = held[static_cast<size_t>(s)] ? 20.0 : 0.0;
+        // A held string is another key's, unless it is this key's own: a key
+        // struck again while held plays its string again, as the hand
+        // restrikes its shape, rather than doubling the note on a free string
+        // (a G shape's open D, struck again, took the A's 5th fret).
+        const StringState& on = strings[static_cast<size_t>(s)];
+        const bool ownKey = on.note == note && on.channel == p.channel;
+        double c = held[static_cast<size_t>(s)] && !ownKey ? 20.0 : 0.0;
         if (((soloMask >> s) & 1u) == 0)
             c += offSolo;
         if (!inCompass(note))
@@ -1871,6 +1995,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     double pickAt = current.pickMetres + e.pickOffset;
     const bool naturalHarmonic = !damping && e.harmonicPartial >= 2;
     const bool deadOrDamp = damping || e.touchWidth > 0.0;
+    liftPluckingHand(s);
     if (damping)
     {
         // A stroke under the damping hand, which stays.
@@ -1881,7 +2006,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     }
     else
     {
-        liftRestingHand();
+        restOnIdleStrings(s);
         guitar->setFret(s, e.fret);
         if (e.fret > 0.0)
             startVibrato();
