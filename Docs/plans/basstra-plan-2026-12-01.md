@@ -78,9 +78,9 @@ ring; MPE channels 2-16 each own a string; Lookahead as Electry.
    distortion channels, also circuit-modelled (owner, 2026-12-01: "amp can
    also have clean and dist channel (clean, overdrive, distortion, also
    circuit-modelled)"). The amp, cab, mic and room core is shared with
-   Electry, which leads it (a portfolio master under the Rack repository's
-   `Tools/portfolio/Source/DSP/Amp/`, copied byte for byte into
-   `Source/DSP/Amp/`); Basstra adds its own three amps and cabs,
+   Electry, which leads it, in the owner's shared DSP repository
+   `protocodus/dsp-shared-lib` (created 2026-12-01); Basstra takes it from
+   there and keeps no copy of its own. Basstra adds its own three amps and cabs,
    proposed as the Ampeg B-15N with its 1x15, the Ampeg SVT with its 8x10
    and a solid-state Gallien-Krueger 800RB with a 4x10.
 7. **The Rack device.** The 11U panel, patches, the README demos and local
