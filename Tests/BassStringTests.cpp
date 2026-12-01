@@ -1,4 +1,4 @@
-// The Stratocaster string against the physics it claims. Pitches are checked
+// The bass string against the physics it claims. Pitches are checked
 // against equal temperament from A4 = 440 Hz, partials against the stiff
 // string's f_n = n f sqrt(1 + B n^2), decays against the construction table,
 // and the pick, pickup and damper positions against the nodes a point on an
@@ -11,11 +11,11 @@
 #include <complex>
 #include <cstdio>
 #include <memory>
-#include <utility>
 #include <vector>
 
 namespace
 {
+using basstra::BassNeck;
 using basstra::BassString;
 
 int failures = 0;
@@ -30,26 +30,28 @@ void check(bool condition, const char* what)
 }
 
 constexpr double pi = 3.14159265358979323846;
-constexpr double neckMetres = 0.162;   // L/4 from the bridge
+constexpr double neckMetres = BassString::scaleMetres / 4.0;
 constexpr double bridgeMetres = 0.041;
-constexpr double pickMetres = 0.13;
+constexpr double pickMetres = BassString::scaleMetres / 5.0;
 // The string's pitch rises with its energy (testTensionModulation), as the
-// square of the pluck force: 1.5 N starts the open low E 6 cents sharp.
+// square of the pluck force: 1.5 N starts the open E 0.8 cents sharp.
 // Tuning, decay and node checks are of the small-amplitude string, plucked
 // where that rise is under a hundredth of a cent.
 constexpr double lightNewtons = 0.05;
 
-std::unique_ptr<BassString> makeString(double rate, int index, double fret)
+// A string read under one tap, `tapMetres` from the bridge.
+std::unique_ptr<BassString> makeString(double rate, int index, double fret,
+                                       double tapMetres = bridgeMetres)
 {
     auto string = std::make_unique<BassString>();
     string->prepare(rate, index);
-    string->setTaps({neckMetres, 0.098, bridgeMetres});
+    string->setTaps({tapMetres});
     string->setTuning(fret, 1.0);
     return string;
 }
 
-// Velocity under each tap for `seconds`, from tap `tap`.
-std::vector<float> run(BassString& string, double rate, double seconds, int tap)
+// Velocity under the tap for `seconds`.
+std::vector<float> run(BassString& string, double rate, double seconds)
 {
     // Decimal durations such as 0.7 s at 44.1 kHz can multiply to one ULP
     // below an integer. Truncation then leaves a spectral window one sample
@@ -60,7 +62,7 @@ std::vector<float> run(BassString& string, double rate, double seconds, int tap)
     for (float& sample : out)
     {
         string.process(taps, alongTop);
-        sample = taps[static_cast<size_t>(tap)];
+        sample = taps[0];
     }
     return out;
 }
@@ -120,8 +122,8 @@ double cents(double measured, double expected)
     return 1200.0 * std::log2(measured / expected);
 }
 
-// MIDI notes of standard tuning, low E to high E.
-constexpr int openNotes[BassString::stringCount] = {40, 45, 50, 55, 59, 64};
+// MIDI notes of standard tuning, E to G.
+constexpr int openNotes[BassString::stringCount] = {28, 33, 38, 43};
 
 double equalTempered(int note) { return 440.0 * std::pow(2.0, (note - 69) / 12.0); }
 
@@ -129,11 +131,11 @@ void testTuningAndStiffness(double rate)
 {
     double worstFundamental = 0.0, worstPartial = 0.0;
     for (int s = 0; s < BassString::stringCount; ++s)
-        for (int fret : {0, 5, 12, 19, 21})
+        for (int fret : {0, 5, 12, 17, 20})
         {
-            auto string = makeString(rate, s, fret);
+            auto string = makeString(rate, s, fret, neckMetres);
             string->pluck(lightNewtons, pickMetres, 0.0002);
-            const auto y = run(*string, rate, 0.7, 0);
+            const auto y = run(*string, rate, 0.7);
             const double f0 = equalTempered(openNotes[s] + fret);
             const double measured = peakFrequency(y, rate, f0, 2.0);
             const double error = std::abs(cents(measured, f0));
@@ -163,13 +165,15 @@ void testTuningAndStiffness(double rate)
                 rate, worstFundamental, worstPartial);
     check(worstFundamental < 0.5, "every fret is in tune");
     // Four identical first-order allpass sections cannot follow the stiffest
-    // string across the band: the low E from fret 11 up keeps some low
-    // partials 5 to 7.4 cents sharp of the stiff string (fret 18, partial 3:
-    // 16.6 against 9.2 cents over harmonic), at a least-squares and at a
-    // minimax fit alike; the other five strings stay within 2.8 cents. That
-    // is under the 1 % (17 cents) listeners need to hear one low partial
+    // string across the band: the E at its 17th and 20th frets keeps
+    // partials 3 to 11 3.5 to 8.4 cents sharp of the stiff string (fret 17,
+    // partial 5) at the least-squares fit. The other strings stay within
+    // 5.1 cents, the most where the neck's bending at 110 to 147 Hz pulls a
+    // second partial (neckPull). Electry's guitar, whose stiffest string
+    // reached 7.4, fenced this at 8 cents; the bass's E needs 9. Both are
+    // under the 1 % (17 cents) listeners need to hear one low partial
     // mistuned (Moore, Peters and Glasberg, JASA 77, 1985).
-    check(worstPartial < 8.0, "partials follow the stiff string");
+    check(worstPartial < 9.0, "partials follow the stiff string");
 }
 
 // The wraps' lowpass as the table states it: the one pole that loses
@@ -217,37 +221,46 @@ TopRead readTop(const std::vector<float>& y, double rate, double f0, PartialHz p
     return best;
 }
 
-// The fret seen by a partial at f on a string of impedance z: the neck under
-// it yields toward the poles, Y the sum over its modes of
-// G (w/Q) s / (s^2 + (w/Q) s + w^2) at s = j 2 pi f, and the end reflects
-// -(1 - zY) / (1 + zY). Returned without the sign.
-std::complex<double> fretReflection(double z, double f)
+// The neck's admittance under `fret` at f, toward the poles: the sum over
+// its modes of g (w/Q) s / (s^2 + (w/Q) s + w^2) at s = j 2 pi f, g the
+// mode's conductance at that fret.
+std::complex<double> neckAdmittance(double f, double fret)
 {
     const std::complex<double> s(0.0, 2.0 * pi * f);
     std::complex<double> y = 0.0;
-    for (const BassString::NeckMode& mode : BassString::neckModes)
+    for (int k = 0; k < BassNeck::modeCount; ++k)
     {
+        const auto& mode = BassNeck::resonances[static_cast<size_t>(k)];
         const double w = 2.0 * pi * mode.hz;
         const double band = w / mode.q;
-        y += mode.conductance * band * s / (s * s + band * s + w * w);
+        y += BassNeck::conductance(k, fret) * band * s / (s * s + band * s + w * w);
     }
+    return y;
+}
+
+// The fret seen by a partial at f on a string of impedance z, the string
+// alone on the neck: the end reflects -(1 - zY) / (1 + zY). Returned
+// without the sign.
+std::complex<double> fretReflection(double z, double f, double fret)
+{
+    const std::complex<double> y = neckAdmittance(f, fret);
     return (1.0 - z * y) / (1.0 + z * y);
 }
 
 // The yielding fret's pull on partial f of a note at f0, as a fraction of its
 // frequency: the loop takes out the fret's phase delay at the fundamental, so
 // only the difference is left, once a round trip.
-double neckPull(double z, double f, double f0)
+double neckPull(double z, double f, double f0, double fret)
 {
-    const double residual = -std::arg(fretReflection(z, f)) / (2.0 * pi * f)
-        + std::arg(fretReflection(z, f0)) / (2.0 * pi * f0);
+    const double residual = -std::arg(fretReflection(z, f, fret)) / (2.0 * pi * f)
+        + std::arg(fretReflection(z, f0, fret)) / (2.0 * pi * f0);
     return 1.0 / (1.0 + residual * f0) - 1.0;
 }
 
 // What the yielding fret takes from partial f over the given seconds, dB.
-double neckLoss(double z, double f, double f0, double seconds)
+double neckLoss(double z, double f, double f0, double seconds, double fret)
 {
-    return -decibels(std::abs(fretReflection(z, f))) * f0 * seconds;
+    return -decibels(std::abs(fretReflection(z, f, fret))) * f0 * seconds;
 }
 
 // The table's decays at the fundamental, the eighth harmonic and the top,
@@ -262,7 +275,7 @@ void testDecay()
         const auto& spec = BassString::construction(s);
         auto string = makeString(rate, s, 0);
         string->pluck(lightNewtons, pickMetres, 0.0002);
-        const auto y = run(*string, rate, 2.4, 2);
+        const auto y = run(*string, rate, 2.4);
         const double b = spec.stiffness;
         auto partialHz = [&](int n) { return n * spec.openHz * std::sqrt((1.0 + b * n * n) / (1.0 + b)); };
         for (int n : {1, 8})
@@ -272,7 +285,7 @@ void testDecay()
             const double t60 = 60.0 * 1.5 / (decibels(early) - decibels(late));
             const double want = 60.0
                 / (60.0 / (n == 1 ? spec.t60Fundamental : spec.t60EighthHarmonic) + wrapLoss(spec, rate, partialHz(n))
-                   + neckLoss(string->impedance(), partialHz(n), spec.openHz, 1.0));
+                   + neckLoss(string->impedance(), partialHz(n), spec.openHz, 1.0, 0.0));
             const double error = std::abs(t60 / want - 1.0);
             worst = error > worst ? error : worst;
         }
@@ -303,6 +316,9 @@ void testDecay()
 // stiff string's partials sit further apart, their trip is shorter, and they
 // lose more each second, by up to the ideal stiff string's spacing over the
 // fundamental.
+//
+// The bass's table leaves the wraps' lowpass off (BassString.cpp), so this
+// holds it once a string carries one.
 void testWraps()
 {
     const double rate = 48000.0;
@@ -314,7 +330,7 @@ void testWraps()
             continue;
         auto string = makeString(rate, s, 0);
         string->pluck(lightNewtons, pickMetres, 0.0002);
-        const auto y = run(*string, rate, 0.8, 2);
+        const auto y = run(*string, rate, 0.8);
         const double b = spec.stiffness;
         auto partialHz = [&](int n) { return n * spec.openHz * std::sqrt((1.0 + b * n * n) / (1.0 + b)); };
         const int centre = static_cast<int>(std::lround(BassString::wrapHz / partialHz(1)));
@@ -344,9 +360,9 @@ void testRub()
     const auto rubAt = [&](double speed, bool& stops) {
         auto string = makeString(rate, 0, 0);
         string->rub(0.5, speed, 1.0);
-        const auto y = run(*string, rate, 0.4, 2);
+        const auto y = run(*string, rate, 0.4);
         string->rub(0.5, 0.0, 1.0);
-        run(*string, rate, 0.01, 2);
+        run(*string, rate, 0.01);
         stops = !string->isRubbing();
         return y;
     };
@@ -372,7 +388,7 @@ void testSecondPlane()
 {
     const double rate = 48000.0;
     double worstSplit = 0.0, worstDecay = 0.0;
-    for (int s : {0, 3, 5})
+    for (int s : {0, 2, 3})
         for (int fret : {0, 7, 12})
         {
             auto string = makeString(rate, s, fret);
@@ -383,8 +399,8 @@ void testSecondPlane()
             for (int i = 0; i < static_cast<int>(2.4 * rate); ++i)
             {
                 string->process(taps, alongTop);
-                poles.push_back(taps[2]);
-                top.push_back(alongTop[2]);
+                poles.push_back(taps[0]);
+                top.push_back(alongTop[0]);
             }
             const double speaking = BassString::scaleMetres * std::pow(2.0, -fret / 12.0);
             const double want = BassString::inPlaneShortening / speaking;
@@ -395,10 +411,9 @@ void testSecondPlane()
             {
                 const double fn = n * f0 * std::sqrt((1.0 + b * n * n) / (1.0 + b));
                 const double fp = peakFrequency(poles, rate, 0.2, 2.0, fn, 3.0);
-                // Searched about where it should be: 4 Hz up at the 12th
-                // fret's third partial on the high E. The fret yields only
+                // Searched about where it should be. The fret yields only
                 // under the swing toward the poles, which it pulls.
-                const double split = (1.0 + want) * (1.0 - neckPull(z, fn, f0)) - 1.0;
+                const double split = (1.0 + want) * (1.0 - neckPull(z, fn, f0, fret)) - 1.0;
                 const double ft = peakFrequency(top, rate, 0.2, 2.0, fp * (1.0 + split), 1.0);
                 const double error = std::abs((ft / fp - 1.0) / split - 1.0);
                 worstSplit = error > worstSplit ? error : worstSplit;
@@ -406,7 +421,10 @@ void testSecondPlane()
                     - decibels(magnitude(poles, rate, 1.8, 0.5, fp));
                 const double lostTop = decibels(magnitude(top, rate, 0.3, 0.5, ft))
                     - decibels(magnitude(top, rate, 1.8, 0.5, ft));
-                const double d = std::abs(lostTop / (lostPoles - neckLoss(z, fp, f0, 1.5)) - 1.0);
+                // Against the poles' whole loss: at the bass's dead spots the
+                // neck takes up to nine tenths of it, and the difference would
+                // read the neck's own half-percent (testNeck) as tens.
+                const double d = std::abs(lostTop - (lostPoles - neckLoss(z, fp, f0, 1.5, fret))) / lostPoles;
                 worstDecay = d > worstDecay ? d : worstDecay;
             }
         }
@@ -457,8 +475,8 @@ void testRepickTiltKeepsThePreviousForce()
             auto alike = makeString(rate, 1, 5), opposed = makeString(rate, 1, 5);
             alike->pluck(1.5, pickMetres, 0.0008, stroke);
             opposed->pluck(1.5, pickMetres, 0.0008, stroke);
-            run(*alike, rate, wait / rate, 0);
-            run(*opposed, rate, wait / rate, 0);
+            run(*alike, rate, wait / rate);
+            run(*opposed, rate, wait / rate);
             alike->pluck(0.0, pickMetres, 0.0002, 0.0, false);
             opposed->pluck(0.0, pickMetres, 0.0002, 0.0, true);
             std::array<float, BassString::tapCount> pa {}, ta {}, po {}, to {};
@@ -480,7 +498,7 @@ void testDamperGeometryHasNoHistory()
     // same whether or not a fractional point was configured before it.
     // This is reachable when a harmonic is released before its touch lifts.
     for (double rate : {48000.0, 96000.0})
-        for (int s : {0, 5})
+        for (int s : {0, 3})
         {
             auto touched = makeString(rate, s, 0), plain = makeString(rate, s, 0);
             touched->setDamper(1, 0.29, 0.5);
@@ -489,7 +507,7 @@ void testDamperGeometryHasNoHistory()
                 string->setDamper(1, 0.07, 2.0, 0.025);
                 string->pluck(lightNewtons, pickMetres, 0.0002);
             }
-            check(run(*touched, rate, 0.1, 0) == run(*plain, rate, 0.1, 0),
+            check(run(*touched, rate, 0.1) == run(*plain, rate, 0.1),
                   "a finite finger contact forgets a preceding fractional point");
         }
 }
@@ -517,7 +535,7 @@ void testFractionalContactResistance()
                 auto string = makeString(rate, 0, 0);
                 string->setDamper(1, x, resistance);
                 string->pluck(lightNewtons, pickMetres, 0.0002);
-                const auto y = run(*string, rate, 1.3, 2);
+                const auto y = run(*string, rate, 1.3);
                 return (decibels(magnitude(y, rate, 0.2, 0.2, spec.openHz))
                         - decibels(magnitude(y, rate, 1.0, 0.2, spec.openHz))) / 0.8;
             };
@@ -541,11 +559,11 @@ void testResetRubbing()
 {
     auto used = makeString(48000.0, 0, 0), fresh = makeString(48000.0, 0, 0);
     used->rub(0.1, 0.5, 1.0);
-    run(*used, 48000.0, 0.037, 0);
+    run(*used, 48000.0, 0.037);
     used->reset();
     used->rub(0.1, 0.5, 1.0);
     fresh->rub(0.1, 0.5, 1.0);
-    check(run(*used, 48000.0, 0.1, 0) == run(*fresh, 48000.0, 0.1, 0),
+    check(run(*used, 48000.0, 0.1) == run(*fresh, 48000.0, 0.1),
           "reset restarts the deterministic finger roughness");
 }
 
@@ -554,7 +572,7 @@ void testFingerForceDoesNotFollowThePick()
     // The fretting hand has its own contact direction. A pick with zero
     // force cannot turn that contact merely by changing the picking hand's
     // tilt, including while the finger rides the string's wraps.
-    for (int s : {0, 5})
+    for (int s : {0, 3})
         for (int phase : {0, 1, 2}) // beginning, running, and easing off
         {
             auto alike = makeString(48000.0, s, 5), opposed = makeString(48000.0, s, 5);
@@ -562,11 +580,11 @@ void testFingerForceDoesNotFollowThePick()
             {
                 string->rub(0.1, 0.5, 1.0);
                 if (phase > 0)
-                    run(*string, 48000.0, 0.01, 0);
+                    run(*string, 48000.0, 0.01);
                 if (phase == 2)
                 {
                     string->rub(0.1, 0.0, 1.0);
-                    run(*string, 48000.0, 5.0 / 48000.0, 0);
+                    run(*string, 48000.0, 5.0 / 48000.0);
                 }
             }
             alike->pluck(0.0, pickMetres, 0.0002, 0.0, false);
@@ -584,14 +602,45 @@ void testFingerForceDoesNotFollowThePick()
         }
 }
 
+void testNeckConductance()
+{
+    // Fleischer's conductance at the frets the strings play (Part II, Figs.
+    // 69 to 72, ms/kg, read to a digit): the E at the 7th fret 4 at 61.5 Hz,
+    // the A at the 5th 2 at 73.5 Hz and far more at its 147 Hz second
+    // partial, the D at the 4th 2 at 92.5 Hz, the G at the 3rd 9 at
+    // 116.5 Hz; at the 12th fret all four under 0.5. The neck's table is read
+    // off his landscape along the centre line (BassString.cpp), not off these
+    // points, so it meets them within a quarter.
+    struct Point { int string; double fret, hz, fleischer; };
+    double worst = 0.0;
+    for (const Point p : {Point {0, 7, 61.5, 4.0}, Point {1, 5, 73.5, 2.0}, Point {2, 4, 92.5, 2.0},
+                          Point {3, 3, 116.5, 9.0}})
+    {
+        const double g = 1000.0 * neckAdmittance(p.hz, p.fret).real();
+        std::printf("neck: string %d fret %.0f at %.1f Hz %.1f ms/kg, Fleischer %.0f\n", p.string,
+                    p.fret, p.hz, g, p.fleischer);
+        worst = std::max(worst, std::abs(g / p.fleischer - 1.0));
+    }
+    check(worst < 0.25, "the neck yields at the dead spots as Fleischer measured");
+    const double second = 1000.0 * neckAdmittance(147.0, 5.0).real();
+    const double first = 1000.0 * neckAdmittance(73.5, 5.0).real();
+    std::printf("neck: the A at the 5th fret %.1f ms/kg at 147 Hz\n", second);
+    check(second > 2.0 * first, "the A's second partial at the 5th fret meets the neck far more");
+    double twelfth = 0.0;
+    for (int s = 0; s < BassString::stringCount; ++s)
+        twelfth = std::max(twelfth, 1000.0 * neckAdmittance(equalTempered(openNotes[s] + 12), 12.0).real());
+    std::printf("neck: at the 12th fret %.2f ms/kg at most\n", twelfth);
+    check(twelfth < 0.5, "the neck holds still under the 12th fret's notes");
+}
+
 void testNeck()
 {
-    // Partials at the neck's resonance: what the poles' swing loses over
-    // the top's is what the string equation gives a fret that yields.
+    // Partials at the dead spots: what the poles' swing loses over the
+    // top's is what the string equation gives a fret that yields.
     const double rate = 48000.0;
     struct Case { int string, fret, n; };
     double worst = 0.0, least = 1e9;
-    for (const Case c : {Case {5, 5, 1}, Case {4, 9, 1}, Case {2, 7, 2}, Case {0, 9, 3}})
+    for (const Case c : {Case {0, 7, 1}, Case {1, 5, 1}, Case {1, 5, 2}, Case {2, 4, 1}, Case {3, 3, 1}})
     {
         auto string = makeString(rate, c.string, c.fret);
         string->pluck(lightNewtons, pickMetres, 0.0002);
@@ -601,8 +650,8 @@ void testNeck()
         for (int i = 0; i < static_cast<int>(2.4 * rate); ++i)
         {
             string->process(taps, alongTop);
-            poles.push_back(taps[2]);
-            top.push_back(alongTop[2]);
+            poles.push_back(taps[0]);
+            top.push_back(alongTop[0]);
         }
         const double f0 = equalTempered(openNotes[c.string] + c.fret);
         const double b = BassString::construction(c.string).stiffness * std::pow(2.0, c.fret / 6.0);
@@ -613,7 +662,7 @@ void testNeck()
                               - decibels(magnitude(poles, rate, 1.8, 0.5, fp)))
             - (decibels(magnitude(top, rate, 0.3, 0.5, ft))
                - decibels(magnitude(top, rate, 1.8, 0.5, ft)));
-        const double theory = neckLoss(string->impedance(), fp, f0, 1.5);
+        const double theory = neckLoss(string->impedance(), fp, f0, 1.5, c.fret);
         std::printf("neck: string %d fret %d partial %d at %.0f Hz loses %.2f dB/s more toward "
                     "the poles, string theory %.2f\n",
                     c.string, c.fret, c.n, fp, extra / 1.5, theory / 1.5);
@@ -634,7 +683,7 @@ void testPerSecondLoss()
 {
     const double rate = 48000.0;
     double worst = 0.0;
-    for (int s : {0, 2, 3, 5})
+    for (int s = 0; s < BassString::stringCount; ++s)
     {
         const auto& spec = BassString::construction(s);
         const double a = spec.wound ? BassString::woundPerSecondShare : BassString::plainPerSecondShare;
@@ -642,16 +691,16 @@ void testPerSecondLoss()
         for (int fret : {0, 12})
         {
             auto string = makeString(rate, s, fret);
-            // 90 mm keeps both notes clear of a pick node at this partial.
-            string->pluck(lightNewtons, 0.09, 0.0002);
-            const auto y = run(*string, rate, 2.4, 2);
+            // 120 mm keeps both notes clear of a pluck node at this partial.
+            string->pluck(lightNewtons, 0.12, 0.0002);
+            const auto y = run(*string, rate, 2.4);
             const double f0 = equalTempered(openNotes[s] + fret);
             const int n = fret == 0 ? 10 : 5;
             const double b = spec.stiffness * std::pow(2.0, fret / 6.0);
             const double fn = peakFrequency(y, rate, n * f0 * std::sqrt((1.0 + b * n * n) / (1.0 + b)), 3.0);
             f = fn;
             const double lost = decibels(magnitude(y, rate, 0.3, 0.5, fn)) - decibels(magnitude(y, rate, 1.8, 0.5, fn));
-            decay[fret == 0 ? 0 : 1] = lost / 1.5 - neckLoss(string->impedance(), fn, f0, 1.0);
+            decay[fret == 0 ? 0 : 1] = lost / 1.5 - neckLoss(string->impedance(), fn, f0, 1.0, fret);
         }
         const double want = (2.0 - a) * BassString::fretFingerLoss;
         const double ratio = decay[1] / decay[0];
@@ -665,24 +714,19 @@ void testPerSecondLoss()
 void testNodes()
 {
     const double rate = 48000.0;
-    for (int s : {0, 5})
+    for (int s : {0, 3})
     {
         const double f0 = BassString::construction(s).openHz;
         const double b = BassString::construction(s).stiffness;
         const auto partial = [&](int n) {
             return n * f0 * std::sqrt((1.0 + b * n * n) / (1.0 + b));
         };
-        auto string = makeString(rate, s, 0);
-        string->pluck(lightNewtons, BassString::scaleMetres / 5.0, 0.00005);
-        std::vector<float> neck, bridge;
-        std::array<float, BassString::tapCount> taps {};
-        std::array<float, BassString::tapCount> alongTop {};
-        for (int i = 0; i < static_cast<int>(0.6 * rate); ++i)
-        {
-            string->process(taps, alongTop);
-            neck.push_back(taps[0]);
-            bridge.push_back(taps[2]);
-        }
+        const auto heard = [&](double tapMetres) {
+            auto string = makeString(rate, s, 0, tapMetres);
+            string->pluck(lightNewtons, BassString::scaleMetres / 5.0, 0.00005);
+            return run(*string, rate, 0.6);
+        };
+        const std::vector<float> neck = heard(neckMetres), bridge = heard(bridgeMetres);
         const auto level = [&](const std::vector<float>& x, int n) {
             return decibels(magnitude(x, rate, 0.05, 0.5, partial(n)));
         };
@@ -703,7 +747,7 @@ void testTouchHarmonic()
     auto string = makeString(rate, 0, 0);
     string->pluck(1.5, pickMetres, 0.0002);
     string->setDamper(1, BassString::scaleMetres / 2.0, 50.0);
-    const auto y = run(*string, rate, 1.2, 2);
+    const auto y = run(*string, rate, 1.2);
     const double f0 = BassString::construction(0).openHz;
     const double b = BassString::construction(0).stiffness;
     const auto level = [&](int n) {
@@ -715,26 +759,45 @@ void testTouchHarmonic()
 }
 
 // Expected decay rate of the fundamental from a dashpot alone: the complex
-// root k near pi/L of Z sin(kL) + jR sin(k x) sin(k (L - x)) = 0, the ideal
-// string fixed at both ends with the dashpot's force jump at x. The amplitude
-// falls as exp(-Im(k) c t).
+// root k near pi/L of the ideal string fixed at the saddle, the dashpot's
+// force jump at x, and the nut on the neck (BassNeck at the nut), less the
+// same root without the dashpot. From the saddle, y = sin(k x) / k up to the
+// dashpot, whose force j k R / Z y kinks the slope there; at the nut the
+// neck moves at Y times the string's pull, j k y + Y Z y' = 0, Y at
+// s = j k c. The amplitude falls as exp(-Im(k) c t). The E's fundamental
+// sits on the neck's 39 Hz bending at the nut, which takes 2.8 dB/s of it
+// and gives a dashpot near the saddle 0.5 % more than rigid ends do.
 double dashpotDecayPerSecond(double impedance, double resistance, double x,
                              double length, double waveSpeed)
 {
     using Complex = std::complex<double>;
     const Complex j(0.0, 1.0);
-    Complex k = pi / length;
-    for (int i = 0; i < 40; ++i)
-    {
-        const Complex f = impedance * std::sin(k * length)
-            + j * resistance * std::sin(k * x) * std::sin(k * (length - x));
-        const Complex df = impedance * length * std::cos(k * length)
-            + j * resistance
-                * (x * std::cos(k * x) * std::sin(k * (length - x))
-                   + (length - x) * std::sin(k * x) * std::cos(k * (length - x)));
-        k -= f / df;
-    }
-    return k.imag() * waveSpeed;
+    const auto end = [&](Complex k, double r) {
+        const Complex y = std::sin(k * x) / k;
+        const Complex slope = std::cos(k * x) + j * k * r / impedance * y;
+        const double h = length - x;
+        const Complex yNut = y * std::cos(k * h) + slope / k * std::sin(k * h);
+        const Complex slopeNut = -y * k * std::sin(k * h) + slope * std::cos(k * h);
+        const Complex s = j * k * waveSpeed;
+        Complex admittance = 0.0;
+        for (int m = 0; m < BassNeck::modeCount; ++m)
+        {
+            const auto& mode = BassNeck::resonances[static_cast<size_t>(m)];
+            const double w = 2.0 * pi * mode.hz, band = w / mode.q;
+            admittance += BassNeck::conductance(m, 0.0) * band * s / (s * s + band * s + w * w);
+        }
+        return j * k * yNut + admittance * impedance * slopeNut;
+    };
+    const auto decay = [&](double r) {
+        Complex k = pi / length;
+        for (int i = 0; i < 60; ++i)
+        {
+            const Complex step = 1e-7 * k;
+            k -= end(k, r) * step / (end(k + step, r) - end(k, r));
+        }
+        return k.imag() * waveSpeed;
+    };
+    return decay(resistance) - decay(0.0);
 }
 
 void testPalm()
@@ -747,15 +810,18 @@ void testPalm()
         auto string = makeString(rate, 0, 0);
         string->setDamper(0, x, resistance, width);
         string->pluck(lightNewtons, pickMetres, 0.0002);
-        const auto y = run(*string, rate, 2.4, 2);
+        const auto y = run(*string, rate, 2.4);
         return (decibels(magnitude(y, rate, 0.3, 0.5, spec.openHz))
                 - decibels(magnitude(y, rate, 1.8, 0.5, spec.openHz)))
             / 1.5;
     };
     const double undamped = decayDbPerSecond(0.0, 0.0, 0.0);
-    // A dashpot near the bridge, on a sample point and between two.
+    // A dashpot near the bridge, on a sample point and between two. The E's
+    // impedance is 2.4 kg/s; under 0.3 kg/s 10 mm from the saddle the
+    // dashpot takes under 0.05 dB/s, which the windows cannot read to a
+    // percent.
     for (double samples : {7.0, 7.4})
-        for (double resistance : {0.1, 0.3, 1.0})
+        for (double resistance : {0.3, 1.0, 3.0})
         {
             const double x = samples * sample;
             const double extra = decayDbPerSecond(x, resistance, 0.0) - undamped;
@@ -786,28 +852,28 @@ void testTensionModulation()
     // A swinging string is stretched: with energy E its tension rises by
     // EA E / (2 L T) and its pitch by EA E / (4 L T^2), so a hard pluck
     // starts sharp and settles as it decays (Legge and Fletcher, JASA 76,
-    // 1984). Here EA is the steel's 207 GPa over the area pi d^2 / 4 of a
-    // 0.010 in high E and of the low E's 0.0185 in core (its wrap carries no
-    // tension), and E the energy of the triangle a pluck of force F at x
+    // 1984). Here EA is the steel's 207 GPa over the area pi d^2 / 4 of the
+    // core that bends the string, B = pi^3 E d^4 / (64 T L^2): EA = 2 L
+    // sqrt(E T B / pi), the E's 0.0220 in core and the G's 0.0180
+    // (BassBridge; the wraps carry no tension). Those diameters, rounded to
+    // a tenth of a thou, would put the E's theory 0.4 % low, more than its
+    // pitch falls by the window, as the E keeps its energy long. E is the
+    // energy of the triangle a pluck of force F at x
     // releases, F^2 x (L - x) / (2 T L), let go at once so all of it is in
-    // the string. The stabilizer holds the plate (BassBridge), so none of
-    // the stretch is given back.
+    // the string. The bridge is fixed (BassBridge), so none of the stretch
+    // is given back.
     const double rate = 48000.0, x = pickMetres, length = BassString::scaleMetres;
-    const std::pair<int, double> strings[] = {{0, 0.0185}, {5, 0.010}};
-    for (const auto& pair : strings)
+    for (int s : {0, 3})
     {
-        const int s = pair.first;
-        const double inches = pair.second;
         const auto& spec = BassString::construction(s);
         const double tension = spec.kilogramsPerMetre * std::pow(2.0 * length * spec.openHz, 2.0);
-        const double diameter = inches * 0.0254;
-        const double steel = 207e9 * pi * diameter * diameter / 4.0;
-        const auto sharpening = [&](double newtons, double startSeconds) {
+        const double steel = 2.0 * length * std::sqrt(207e9 * tension * spec.stiffness / pi);
+        const auto sharpening = [&](double newtons, double startSeconds, double seconds) {
             const auto pitch = [&](double force) {
                 auto string = makeString(rate, s, 0);
                 string->pluck(force, x, 0.0);
-                const auto y = run(*string, rate, startSeconds + 0.1, 2);
-                return peakFrequency(y, rate, startSeconds, 0.1, spec.openHz, 3.0);
+                const auto y = run(*string, rate, startSeconds + seconds);
+                return peakFrequency(y, rate, startSeconds, seconds, spec.openHz, 3.0);
             };
             return cents(pitch(newtons), pitch(lightNewtons));
         };
@@ -815,13 +881,16 @@ void testTensionModulation()
             const double energy = newtons * newtons * x * (length - x) / (2.0 * tension * length);
             return cents(1.0 + steel * energy / (4.0 * length * tension * tension), 1.0);
         };
-        const double hard = sharpening(2.0, 0.02), soft = sharpening(1.0, 0.02);
-        const double late = sharpening(2.0, 1.5);
+        // Late, the pitch moves slowly and the window can be long: a tenth
+        // of a second holds only four periods of the E, which its partials'
+        // images pull more than the stretch does by then.
+        const double hard = sharpening(2.0, 0.02, 0.1), soft = sharpening(1.0, 0.02, 0.1);
+        const double late = sharpening(2.0, 1.5, 0.5);
         std::printf("string %d at 2 N: %.2f cents sharp over 20-120 ms (theory %.2f at release), "
-                    "%.2f at 1 N, %.2f after 1.5 s\n",
+                    "%.2f at 1 N, %.2f over 1.5-2 s\n",
                     s, hard, theory(2.0), soft, late);
-        // By the window's middle the string has lost 5 to 12 % of its energy,
-        // the high E's upper partials fastest, so it is a little under.
+        // By the window's middle the string has lost some of its energy,
+        // its upper partials fastest, so it is a little under.
         check(hard < theory(2.0) && hard > 0.85 * theory(2.0),
               "a hard pluck starts as sharp as its stretch says");
         check(std::abs(hard / soft - 4.0) < 0.2, "the sharpening goes as the energy");
@@ -840,7 +909,7 @@ double peakAbs(const std::vector<float>& x)
 void testBendAndGlide()
 {
     const double rate = 48000.0;
-    for (int s : {0, 3, 5})
+    for (int s : {0, 2, 3})
     {
         // A whole-tone bend: tension up by 2^(4/12).
         auto string = makeString(rate, s, 7);
@@ -855,7 +924,7 @@ void testBendAndGlide()
             string->process(taps, alongTop);
         }
         string->setTuning(7, ratio);
-        const auto bent = run(*string, rate, 0.7, 2);
+        const auto bent = run(*string, rate, 0.7);
         const double want = equalTempered(openNotes[s] + 9);
         check(std::abs(cents(peakFrequency(bent, rate, want, 3.0), want)) < 0.5,
               "a whole-tone bend lands a whole tone up");
@@ -871,11 +940,11 @@ void testBendAndGlide()
                 string->setTuning(2.0 + 7.0 * i / 12000.0, 1.0, true);
             string->process(taps, alongTop);
             if (i < 2400)
-                before = std::abs(taps[2]) > before ? std::abs(taps[2]) : before;
-            slid.push_back(taps[2]);
+                before = std::abs(taps[0]) > before ? std::abs(taps[0]) : before;
+            slid.push_back(taps[0]);
         }
         string->setTuning(9.0, 1.0, true);
-        const auto after = run(*string, rate, 0.7, 2);
+        const auto after = run(*string, rate, 0.7);
         check(std::abs(cents(peakFrequency(after, rate, want, 3.0), want)) < 0.5,
               "a slide to the 9th fret is in tune there");
         check(peakAbs(slid) < 1.5 * before, "a slide adds no energy");
@@ -904,7 +973,7 @@ void testFretJumpsStayBounded()
             {
                 const double r = next();
                 if (r < 0.02)
-                    fret = std::floor(next() * 22.0);
+                    fret = std::floor(next() * 21.0);
                 if (r > 0.97)
                     tension = 0.5 + next() * 0.9;
                 string->setTuning(fret, tension, r < 0.01);
@@ -923,7 +992,7 @@ void testFretJumpsStayBounded()
         }
     }
     check(finite, "frets, bends and plucks keep the string finite");
-    // A 1.5 N release sends at most about 3 m/s on the thinnest string, and
+    // A 1.5 N release sends at most a few m/s on the lightest string, and
     // overlapping plucks add; 40 m/s rules out runaway.
     check(peak < 40.0, "frets, bends and plucks keep the string bounded");
 }
@@ -937,14 +1006,14 @@ void testPickContact()
     // 1 / tau' = 1 / tau + 1 / tau_b. The neck tap hears that once the wave
     // has crossed to it. A slip force far above the push keeps it held.
     const double rate = 48000.0, speed = 1.0;
-    auto string = makeString(rate, 0, 0.0);
+    auto string = makeString(rate, 0, 0.0, neckMetres);
     const double tau = 2.0 * string->impedance() / BassString::contactStiffness;
     const double leaky = 1.0 / (1.0 / tau + 2.0 * pi * 5.0);
     const double waveSpeed = 2.0 * BassString::scaleMetres * BassString::construction(0).openHz;
     const double travel = (neckMetres - pickMetres) / waveSpeed;
     const double returns = 2.0 * pickMetres / waveSpeed + travel;
     string->pluck(100.0, pickMetres, 0.0002, speed);
-    const std::vector<float> held = run(*string, rate, returns, 0);
+    const std::vector<float> held = run(*string, rate, returns);
     double worst = 0.0;
     for (int i = static_cast<int>((travel + 0.0002) * rate); i < static_cast<int>(held.size()); ++i)
     {
@@ -965,16 +1034,16 @@ void testPickContact()
             sum += static_cast<double>(x[i]) * x[i];
         return std::sqrt(sum / (x.size() - static_cast<size_t>(0.02 * rate)));
     };
-    for (int s : {0, 5})
+    for (int s : {0, 3})
     {
-        auto plain = makeString(rate, s, 0.0);
+        auto plain = makeString(rate, s, 0.0, neckMetres);
         plain->pluck(2.5, pickMetres, 0.0002);
-        const double reference = rms(run(*plain, rate, 0.06, 0));
+        const double reference = rms(run(*plain, rate, 0.06));
         for (double stroke : {0.5, 1.5 * 2.5 / (2.0 * plain->impedance())})
         {
-            auto pushed = makeString(rate, s, 0.0);
+            auto pushed = makeString(rate, s, 0.0, neckMetres);
             pushed->pluck(2.5, pickMetres, 0.0002, stroke);
-            const std::vector<float> out = run(*pushed, rate, 0.06, 0);
+            const std::vector<float> out = run(*pushed, rate, 0.06);
             // A tenth of the stroke's speed clears the interpolators' ripple.
             const auto first = std::find_if(out.begin(), out.end(), [stroke](float v) {
                 return std::abs(v) > 0.1 * stroke;
@@ -993,40 +1062,44 @@ void testRestingDeflection()
     // released the string swings about a line restingDeflection back from
     // where its rails start. Taut-string statics give that line: F x (L - p)
     // / (T L) between the bridge and the force at p, F p (L - x) / (T L)
-    // beyond it, T = mu (2 L f)^2 on the open string's scale. Over the high
-    // E's first period the swing under each tap sits there within 10 %: the
-    // force's 5 Hz DC blocker lets the bent rest creep back over 30 ms, 6 %
-    // by then.
+    // beyond it, T = mu (2 L f)^2 on the open string's scale. The force's
+    // 5 Hz DC blocker lets that rest creep back as exp(-2 pi 5 t), 16 % by
+    // the middle of the G's first period, so the swing under each tap
+    // centres there on the line times that creep's mean over the period,
+    // within 3 %.
     const double rate = 96000.0, force = 1.0;
-    const auto& spec = BassString::construction(5);
+    const auto& spec = BassString::construction(3);
     const double tension = spec.kilogramsPerMetre
         * std::pow(2.0 * BassString::scaleMetres * spec.openHz, 2.0);
     for (double fret : {0.0, 7.0})
-        for (int tap : {0, 2})
+        for (double x : {neckMetres, bridgeMetres})
         {
-            auto string = makeString(rate, 5, fret);
+            auto string = makeString(rate, 3, fret, x);
             string->pluck(force, pickMetres, 0.0001);
             const double speaking = BassString::scaleMetres * std::pow(2.0, -fret / 12.0);
-            const double x = tap == 0 ? neckMetres : bridgeMetres;
             const double statics = x < pickMetres
                 ? force * x * (speaking - pickMetres) / (tension * speaking)
                 : force * pickMetres * (speaking - x) / (tension * speaking);
             check(std::abs(string->restingDeflection(force, x) / statics - 1.0) < 1e-6,
                   "the held force bends the string as taut-string statics say");
             const double period = 1.0 / string->fundamentalHz();
-            const std::vector<float> v = run(*string, rate, 0.0005 + period, tap);
-            double y = 0.0, sum = 0.0;
+            const std::vector<float> v = run(*string, rate, 0.0005 + period);
+            double y = 0.0, sum = 0.0, creep = 0.0;
             const size_t from = static_cast<size_t>(0.0005 * rate);
             for (size_t i = 0; i < v.size(); ++i)
             {
                 y += v[i] / rate;
                 if (i >= from)
+                {
                     sum += y;
+                    creep += std::exp(-2.0 * pi * 5.0 * static_cast<double>(i + 1) / rate);
+                }
             }
             const double centre = sum / static_cast<double>(v.size() - from);
-            std::printf("fret %.0f tap %d: rest %.3f mm, swing centre %.3f mm\n", fret, tap,
-                        1000.0 * statics, 1000.0 * centre);
-            check(std::abs(-centre / statics - 1.0) < 0.1,
+            const double want = statics * creep / static_cast<double>(v.size() - from);
+            std::printf("fret %.0f tap at %.0f mm: rest %.3f mm, swing centre %.3f mm, want %.3f\n",
+                        fret, 1000.0 * x, 1000.0 * statics, 1000.0 * centre, 1000.0 * want);
+            check(std::abs(-centre / want - 1.0) < 0.03,
                   "released, the string swings about the line it was held from");
         }
 }
@@ -1036,7 +1109,7 @@ void testDeterminism()
     const auto render = [] {
         auto string = makeString(48000.0, 2, 3);
         string->pluck(1.2, pickMetres, 0.0003);
-        return run(*string, 48000.0, 0.5, 1);
+        return run(*string, 48000.0, 0.5);
     };
     check(render() == render(), "the same input gives the same bits");
 }
@@ -1049,15 +1122,15 @@ void testZeroHertzBleedAndRepeatedPlucks()
     const double rate = 48000.0;
     auto string = makeString(rate, 0, 2);
     string->pluck(2.5, pickMetres, 0.0004, 1.8, false, 0.42);
-    run(*string, rate, 0.2, 0);
+    run(*string, rate, 0.2);
     string->setDamper(0, 0.13, 2.0, 0.03);
     string->setDamper(1, 0.29, 2.0, 0.03);
-    run(*string, rate, 1.8, 0);
-    const std::vector<float> tail = run(*string, rate, 0.1, 0);
+    run(*string, rate, 1.8);
+    const std::vector<float> tail = run(*string, rate, 0.1);
     float peak = 0.0f;
     for (float v : tail)
         peak = std::max(peak, std::abs(v));
-    check(peak < 1e-8f, "a muted low E sheds its 0 Hz standing slope within 1.8 s");
+    check(peak < 1e-8f, "a muted E sheds its 0 Hz standing slope within 1.8 s");
 
     // Repeated strokes with heldShare > 0 re-centre their force reference on
     // each pluck, so a stroke after 500 of them matches one after a single
@@ -1073,12 +1146,12 @@ void testZeroHertzBleedAndRepeatedPlucks()
         auto played = makeString(rate, 3, 5);
         for (int k = 0; k < strokes; ++k)
             played->pluck(2.0, pickMetres, 0.0003, 1.5, false, 0.42);
-        run(*played, rate, 0.5, 0);
+        run(*played, rate, 0.5);
         played->setDamper(0, 0.10, 5.0, 0.05);
-        run(*played, rate, 0.5, 0);
+        run(*played, rate, 0.5);
         played->setDamper(0, 0.10, 0.0, 0.0);
         played->pluck(2.0, pickMetres, 0.0003, 1.5, false, 0.42);
-        return run(*played, rate, 0.05, 0);
+        return run(*played, rate, 0.05);
     };
     const std::vector<float> first = settledPluck(1);
     const std::vector<float> afterMany = settledPluck(500);
@@ -1102,7 +1175,7 @@ void testNearSaddleMidpointDashpot()
         auto string = makeString(rate, 0, 0);
         string->setDamper(0, x, resistance, 0.0);
         string->pluck(lightNewtons, pickMetres, 0.0002);
-        const auto y = run(*string, rate, 2.4, 2);
+        const auto y = run(*string, rate, 2.4);
         return (decibels(magnitude(y, rate, 0.3, 0.5, spec.openHz))
                 - decibels(magnitude(y, rate, 1.8, 0.5, spec.openHz)))
             / 1.5;
@@ -1131,16 +1204,16 @@ void testBareStringPolarity()
     // modulation depends on energy, so reversing the applied force reverses
     // the entire waveform even at a hard attack. A unilateral crown contact
     // would require an explicitly positioned obstacle and its clearance.
-    // The 21st fret is the instrument's last: no following crown exists there.
-    for (double fret : {0.0, 5.0, 21.0})
+    // The 20th fret is the instrument's last: no following crown exists there.
+    for (double fret : {0.0, 5.0, 20.0})
         for (double force : {1.0, 4.0})
         {
             auto positive = makeString(48000.0, 2, fret);
             auto negative = makeString(48000.0, 2, fret);
             positive->pluck(force, pickMetres, 0.0001);
             negative->pluck(-force, pickMetres, 0.0001);
-            const auto a = run(*positive, 48000.0, 0.1, 2);
-            const auto b = run(*negative, 48000.0, 0.1, 2);
+            const auto a = run(*positive, 48000.0, 0.1);
+            const auto b = run(*negative, 48000.0, 0.1);
             bool mirrored = true;
             for (size_t i = 0; i < a.size(); ++i)
                 mirrored = mirrored && a[i] == -b[i];
@@ -1153,14 +1226,14 @@ void testResetBitExactness()
     const double rate = 48000.0;
     auto used = makeString(rate, 0, 5);
     used->pluck(1.5, pickMetres, 0.0003);
-    run(*used, rate, 1.0, 0);
+    run(*used, rate, 1.0);
     used->reset();
     used->pluck(1.5, pickMetres, 0.0003);
-    const auto afterReset = run(*used, rate, 0.4, 0);
+    const auto afterReset = run(*used, rate, 0.4);
 
     auto fresh = makeString(rate, 0, 5);
     fresh->pluck(1.5, pickMetres, 0.0003);
-    const auto expected = run(*fresh, rate, 0.4, 0);
+    const auto expected = run(*fresh, rate, 0.4);
     check(afterReset == expected, "BassString::reset() leaves bit-exact fresh state across ring wraps");
 }
 
@@ -1168,15 +1241,19 @@ void testPalmTuning()
 {
     double worst = 0.0;
     for (const double rate : {44100.0, 48000.0, 96000.0})
-        for (int s : {0, 3, 5})
-            for (int fret : {0, 12, 21})
+        for (int s : {0, 2, 3})
+            for (int fret : {0, 12, 20})
             {
-                auto string = makeString(rate, s, fret);
+                auto string = makeString(rate, s, fret, neckMetres);
                 string->setDamper(0, 0.020, 2.0, 0.015);
                 string->pluck(lightNewtons, pickMetres, 0.0002);
-                const auto y = run(*string, rate, 0.12, 0);
+                const auto y = run(*string, rate, 0.24);
                 const double f0 = equalTempered(openNotes[s] + fret);
-                const double measured = peakFrequency(y, rate, 0.008, 0.080, f0, 0.10 * f0);
+                // At least eight periods: over 80 ms, three of the open E's,
+                // the window's image of the negative frequency reads the E
+                // 3.5 cents flat unmuted.
+                const double window = std::max(0.080, 8.0 / f0);
+                const double measured = peakFrequency(y, rate, 0.008, window, f0, 0.10 * f0);
                 const double error = std::abs(cents(measured, f0));
                 worst = error > worst ? error : worst;
             }
@@ -1225,6 +1302,7 @@ int main()
     testFractionalContactResistance();
     testResetRubbing();
     testFingerForceDoesNotFollowThePick();
+    testNeckConductance();
     testNeck();
     testPerSecondLoss();
     testNodes();

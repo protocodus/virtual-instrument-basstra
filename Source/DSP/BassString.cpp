@@ -12,59 +12,49 @@ constexpr double pi = 3.14159265358979323846;
 // Young's modulus of the strings' steel.
 constexpr double steelModulus = 207e9;
 
-// Fender's standard 10-46 set (.010 .013 .017 .026w .036w .046w, nickel-
-// plated steel, the gauges of D'Addario EXL110). Masses are D'Addario's
-// published unit weights (PL010 .00002215, PL013 .00003744, PL017 .00006402,
-// NW026 .00012671, NW036 .00023964, NW046 .00038216 lb/in), which give the
-// published EXL110 tensions of 17.5, 19.5, 18.4, 16.6, 15.4 and 16.2 lb at
-// 25.5 in, and a density of 7807 kg/m^3 for the plain strings.
+// D'Addario's EXL165 long-scale set (.045 .065 .085 .105, nickel-plated
+// steel round wound), the gauges of Fender's own 7250M. Masses come from the
+// tensions D'Addario publishes for it at 34 in (G2 42.5, D2 48.4, A1 45.3
+// and E1 38.1 lb): mu = T / (2 L f)^2.
 //
-// Stiffness: the plain strings follow B = pi^3 E d^4 / (64 T L^2) with
-// E = 207 GPa; the '62 reference measures 1.2e-4 on its open G and 1.6e-5 on
-// its open high E against these 1.13e-4 and 1.38e-5. The wound strings bend
-// on their cores, measured on the '62's soft and medium layers: the open low
-// E 1.5e-4 (a 0.0185 in steel core), the A 7.1e-5 from its D-flat 3 at fret
-// 4 (1.12e-4 and 1.14e-4) and the D 6.2e-5 from its E3 at fret 2 (7.7e-5 and
-// 8.0e-5); no other string can play those notes with that stiffness. A
-// Strat recorded direct (IDMT-SMT-Guitar) gives 9.4e-5 and 5.9e-5 from all
-// thirteen frets of its own set.
+// Stiffness: B of the open string, read on IDMT-SMT-Bass's bass 3 (Abesser
+// et al., Fraunhofer IDMT; fingerstyle notes at frets 0 to 12 on every
+// string, through its three pickup settings, 156 notes): each note's partials
+// up to 5 kHz on one long FFT, f_k = k f sqrt(1 + B k^2) fitted by least
+// squares weighted by level, and B taken back to the open string by the
+// speaking length squared; medians 7.8e-5, 5.45e-5, 4.08e-5 and 3.08e-5.
+// The dataset's other two basses give 1.19e-4 and 8.5e-5 on the E and
+// 3.0e-5 and 2.2e-5 on the G. B = pi^3 E d^4 / (64 T L^2) puts the steel that
+// bends at 0.022, 0.0211, 0.0199 and 0.018 in, the cores BassBridge stretches.
 //
-// Decay: the reference's open E2, G3 and E4 (three velocity layers each,
-// medians); A, D and B are interpolated between them until phase 2 fits every
-// string and fret. The loop filter holds the open string's loss per round
-// trip at those two partials and at one high frequency (BassString::
-// designLoss), and a fretted note keeps the share of it that goes per round
-// trip (woundPerSecondShare).
+// Decay: the fundamental's is the string's own, without the neck, which adds
+// its share at each fret (BassNeck). Fleischer measured a Precision copy's
+// open strings (the Action Bass, "Dead Spots of Electric Basses II",
+// Beitraege zur Vibro- und Psychoakustik 1/00, Fig. 45: T30 of the whole
+// signal 26, 30, 31 and 18 s on the E, A, D and G), here as twice that. The
+// eighth harmonic's is bass 3's: every partial of its notes at frets 0 to 12
+// through its three pickup settings, its decay from 100 ms to the player's
+// mute or the noise, pooled by third-octave band with the per-second law
+// below, D (a + (1 - a) r), and D read in the band of the open string's
+// eighth partial (353 to 706 Hz): 9.1, 8.3, 8.7 and 9.5 dB/s. Above 1.4 kHz
+// bass 3 reads 1 to 4 dB/s, its hum's harmonics standing over the strings'
+// partials; the dataset's other two basses, read the same way, lose 35, 31,
+// 22, 27 and 15 dB/s around 2.24 kHz on their A, D and G, and their median,
+// 27 dB/s, holds every string's top here. The wraps' own
+// lowpass (wrapLoss) is left off until the sets' tops are read string by
+// string (README, Known gaps).
 //
-// Wraps: a wound string loses its partials above 1 kHz far faster than its
-// core alone would, and faster the higher they are. Read on the open strings
-// of three recorded guitars (IDMT-SMT-Guitar's Strat recorded direct, the
-// '62 reference and a clean electric library, each partial from 30 ms until
-// it nears its noise floor), the low E loses 31, 17 and 30 dB/s at 1 kHz,
-// 152, 35 and 78 at 2 kHz and 282, 64 and 85 at 2.8 kHz; the A 18-26, 58-65
-// and 95-117; the D 24, 34-91 and 67-74. The plain strings stay at 10 to 20
-// up to 2.8 kHz. Our wound strings lost 11 to 24 there. A one-pole lowpass
-// on top of the pole-zero, unity at DC, brings each wound string to the
-// three guitars' median at 2.8 kHz (wrapLoss is what it adds there, after
-// the 14, 17 and 20 dB/s of the pole-zero); below it the lowpass grows as f
-// squared, which lands at 18-29, 19-33 and 13-22 dB/s at 1-1.4 kHz, and it
-// adds 4, 10 and 9 dB/s at the eighth harmonic, between the '62's and the
-// IDMT Strat's. Its share per second is the string's. (A tracker that kept
-// only the partials it could follow for 1.5 s had read the wound strings'
-// top at 10 to 40 dB/s: the fast ones were gone before it began.)
+// Wraps: a round wound bass string has a hexagonal core, one inner wrap and
+// the outer wrap a finger slides over. Taking both wraps alike, the outer
+// one is a quarter of the gauge less the core above: 0.53, 0.41, 0.29 and
+// 0.17 mm, an estimate (README, Known gaps). A finger sliding at 0.5 m/s
+// rides over them at 0.9 to 2.9 kHz.
 constexpr BassString::Construction strings[BassString::stringCount] = {
-    {82.4068892, 6.82460e-3, 1.50e-4, 25.0, 11.5, 4000.0, 4.0, 71.0, true, 0.35e-3},  // E2 .046w
-    {110.000000, 4.27948e-3, 7.1e-5, 24.5, 10.0, 4000.0, 3.0, 88.0, true, 0.23e-3},   // A2 .036w
-    {146.832384, 2.26278e-3, 6.2e-5, 24.0, 8.5, 4000.0, 2.14, 50.0, true, 0.15e-3},   // D3 .026w
-    {195.997718, 1.14327e-3, 1.128e-4, 23.4, 7.0, 8000.0, 1.07, 0.0, false, 0.0},     // G3 .017
-    {246.941651, 6.68602e-4, 4.15e-5, 18.5, 5.5, 8000.0, 1.82, 0.0, false, 0.0},      // B3 .013
-    {329.627557, 3.95554e-4, 1.38e-5, 14.2, 4.0, 8000.0, 2.22, 0.0, false, 0.0},      // E4 .010
+    {41.2034447, 3.3465e-2, 7.80e-5, 52.0, 6.6, 2240.0, 2.2, 0.0, true, 0.53e-3},  // E1 .105
+    {55.0000000, 2.2329e-2, 5.45e-5, 60.0, 7.2, 2240.0, 2.2, 0.0, true, 0.41e-3},  // A1 .085
+    {73.4161920, 1.3390e-2, 4.08e-5, 62.0, 6.9, 2240.0, 2.2, 0.0, true, 0.29e-3},  // D2 .065
+    {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.0, true, 0.17e-3},  // G2 .045
 };
-// Wrap wire: a round steel core wound with one round wrap, the gauge being
-// the core and two wraps, solved for the published unit weight above: the
-// low E's 0.0185 in core (the stiffness above) leaves a 0.35 mm wrap, the A
-// 0.23 mm and the D 0.15 mm. A finger sliding at 0.5 m/s rides over them at
-// 1.4, 2.2 and 3.3 kHz.
 
 // A finger rubbing along a string (BassString::rub): the share of its
 // pressing force that rises and falls over each wrap, reached at speeds well
@@ -131,7 +121,11 @@ const double BassString::inPlaneShortening = 0.00066;
 // least absolute log error). The wound strings put a = 0.64 per second
 // (0.46 to 0.72, 90 % over bands resampled), their wraps rubbing on the
 // core along the whole length; the plain strings 0.36 (0.30 to 0.46). Every
-// octave from 250 Hz to 11 kHz alone gives 0.35 to 0.62. The open strings
+// octave from 250 Hz to 11 kHz alone gives 0.35 to 0.62. The same law on
+// IDMT-SMT-Bass's bass 3 (the strings' table above) gives 0.68, 0.75, 0.85
+// and 0.70 on the E, A, D and G, its other two basses anything from 0 to
+// 0.65 string by string; the guitar's wound strings' share stands as a
+// sibling's until the basses agree (README, Known gaps). The open strings
 // keep their table; a fretted note loses that share of each trip in
 // proportion to the trip's time.
 const double BassString::woundPerSecondShare = 0.64;
@@ -153,64 +147,81 @@ const double BassString::plainPerSecondShare = 0.36;
 // median factor; the open strings keep theirs.
 const double BassString::fretFingerLoss = 1.17;
 
-// The neck is not rigid under the fret. Fleischer and Zwicker measured a
-// Stratocaster's ("Dead Spots", Beitraege zur Vibro- und Psychoakustik 1/96,
-// Fig. 44): driven at the fret, square to the fretboard, it yields far more
-// than the bridge, and around 450 Hz in a chain of two peaks that leaves the
-// B string high up and the high E near fret 5 dead (their Fig. 22: the high
-// E at fret 6 and the B at 10, 466 and 440 Hz). The Strat recorded direct
-// (IDMT-SMT-Guitar, neck pickup) loses its partials at 400 to 500 Hz faster
-// than this string's loss gives, on every string (210 partials of its 78
-// notes, the first three of each, decay of the stronger of two fitted
-// components): one resonance of the neck at every fret, with a smooth
-// correction to each string's loss beside it, fits 423 Hz, Q 9.6 and 5.8e-3
-// s/kg at its peak. Fitted without a fifth of the notes, it halves the error
-// left on the others' partials at 380 to 520 Hz (mean 4.0 to 2.0 dB/s too
-// slow, the correction alone against both; median error 4.0 to 3.6 dB/s).
-// The '62 reference agrees where it can be read: the 466 Hz partial of its
-// B-flat 3 decays at 10 to 13 dB/s, the 394 Hz of its G 3 at 5.5 to 6.6.
-// Resampled by note the frequency holds (406 to 453 Hz) but Q and the peak
-// trade against each other (Q 10 to 40, 5.4e-3 to 3.4e-2 s/kg); this is the
-// broadest of them. Which frets are deadest differs from guitar to guitar
-// and no fit of a shape along the neck predicted the notes left out, so the
-// resonance is the same under every fret. Only the swing toward the poles,
-// the direction the neck was measured in, sees it.
+// The neck is not rigid under the fret. Fleischer drove a Precision copy's
+// neck at each fret square to the fingerboard and read its conductance from
+// 25 to 275 Hz (the Action Bass, 86 cm scale, 20 frets, the neck screwed on:
+// "Dead Spots of Electric Basses I", Beitraege zur Vibro- und Psychoakustik
+// 2/99, Fig. 43, the nut and frets 1 to 12; Part II, 1/00, Fig. 30, to fret
+// 19, along the fingerboard's centre line between the A and D strings). The
+// landscape reads as four resonances whose height follows the fret. The
+// neck's first bending on the body, at 39 Hz (Q about 5), barely moves at
+// the nut and most at frets 6 to 9. Its second bending is a pair, a sharp
+// one at 114 Hz (Q about 20) and a broad one at 141 Hz (Q about 10), each 10
+// to 14 ms/kg from the nut to the 5th fret, gone at the node near the 10th to
+// 12th, and back at 2.5 to 4 ms/kg from the 13th fret up. Under them lies a
+// broad floor, centred at 100 Hz at Q 0.5. Each row below is a mode's peak
+// conductance at the nut and frets 1 to 19, read off those curves (Fig. 43
+// to the 12th fret, Fig. 30 above it); the 20th fret takes the 19th's. The
+// neck's modes above 275 Hz are not measured and not here (README, Known
+// gaps).
+//
+// Part II checks it at the frets the strings play (Figs. 69 to 72, the
+// conductance at each string's fingering points and partials, ms/kg): the E
+// at the 7th fret 4 at 61.5 Hz, the A at the 5th over 2 at 73.5 Hz and far
+// more at its 147 Hz second partial, the D at the 4th 2 at 92.5 Hz, the G at
+// the 3rd 9 at 116.5 Hz; at the 12th fret all four stand under 0.5. The rows
+// below give 3.5, 2.2, 8.9, 2.4 and 7.4 there, and 0.3 to 0.4 at the 12th
+// (BassStringTests). Its decay times (Part II, Fig. 45: T30 by fret on all
+// four strings) put dead spots on the A at frets 5 and 6, where the second
+// partial falls on the 141 Hz mode, and live ones on the A at 7 and the D at
+// 12. Its dead D at the 11th the curves leave unexplained: its fundamental
+// stands under 0.5 ms/kg there, and its second partial, 277 Hz, lies near
+// the neck's third bending, which Fleischer saw in its shape at 295 to 300 Hz
+// (Part I) but whose conductance the curves stop short of. IDMT-SMT-Bass's
+// bass 3 (the strings' table above) agrees where it can be read: pooled over
+// frets 0 to 12, its A and G partials lose 15 and 9 dB/s in the third octave
+// at 140 Hz, against 2 to 5 in the bands beside it.
 //
 // The strings share it (BassNeck): each pushes on the neck at its own fret,
-// or at the nut if open, and what one moves it by reaches the others at
-// theirs. On the same recording an open string that neither hand touches
-// rings along with the played note: over 0.3 to 1.8 s of the 78 notes, 79
-// of the open strings' partials that the note's own and the mains' do not
-// cover stand within 62 dB of the note's fundamental (the treble-side
-// strings of a fretted note almost never do, a fretting finger lying across
-// them). With the resonance above under all six strings and nothing else
-// changed, the same partials of the model's free strings come out a median
-// 11 dB under the recording's (quartiles 18 and 3 dB under), and the notes'
-// own balance moves by no more than 0.3 dB early and 0.6 dB late, and their
-// partials' decay by 0.9 dB/s, on any string.
-//
-// The shortfall is low down. Of the 347 lines of the open strings' first
-// four partials that stand 10 dB over the noise around them, those at 60 to
-// 130, 130 to 200 and 200 to 280 Hz came out 22, 28 and 12 dB under the
-// recording's (band medians), those at 280 to 600 Hz within 3 dB. There,
-// under the resonance above, the neck sways in a second, broad mode, where
-// Fleischer and Zwicker's dead spots at 123 to 278 Hz lie (their Fig. 22).
-// Read on the notes' first six partials (401 decays, against this model with
-// a rigid neck), the one resonance leaves those under 160 Hz decaying
-// 2.8 dB/s too slowly on average; a second, fitted free beside it, lands at
-// 98 to 144 Hz, Q 1.3 to 5.7 and 3.0e-3 to 8.2e-3 s/kg (resampled by note,
-// 10 to 90 %). With the resonance above held, the decays fit within 1 % as
-// well anywhere from 110 Hz at Q 1.5 to 140 Hz at Q 4, so the sympathetic
-// lines, which that fit never saw, choose in that valley: at 130 Hz, Q 1.5
-// and 3.68e-3 s/kg the three bands stand +3.6, -13.1 and -1.3 dB from the
-// recording's (all 347 lines: median -7.7 to -1.1 dB), and those at 460 to
-// 600 Hz rise from +1.5 to +7.0 dB. Fitted without a fifth of the notes, the
-// two modes take the error left on the others' partials under 160 Hz from
-// 2.8 to 2.0 dB/s (median; on every partial, 3.06 to 2.93).
-const std::array<BassString::NeckMode, BassNeck::modeCount> BassString::neckModes {{
-    {423.0, 9.6, 5.8e-3},
-    {130.0, 1.5, 3.68e-3},
+// or the nut if open, and what one moves it by reaches the others at theirs
+// through the modes they share. Only the swing toward the poles, the
+// direction the neck was measured in, sees it. The centre line stands for
+// every string: the neck's twist, which would set the E and G sides apart,
+// is not measured.
+const std::array<BassNeck::Resonance, BassNeck::modeCount> BassNeck::resonances {{
+    {39.0, 5.0},
+    {114.0, 20.0},
+    {141.0, 10.0},
+    {100.0, 0.5},
 }};
+
+namespace
+{
+constexpr int measuredFrets = 20; // the nut and frets 1 to 19
+// s/kg, by mode (BassNeck::resonances) and fret.
+constexpr double neckConductance[BassNeck::modeCount][measuredFrets] = {
+    {0.002, 0.002, 0.005, 0.008, 0.011, 0.014, 0.016, 0.017, 0.017, 0.016,
+     0.013, 0.011, 0.0085, 0.008, 0.007, 0.0065, 0.006, 0.005, 0.0045, 0.004},
+    {0.012, 0.012, 0.010, 0.009, 0.006, 0.004, 0.002, 0.001, 0.0, 0.0,
+     0.0, 0.0, 0.0, 0.0025, 0.0035, 0.0038, 0.0033, 0.003, 0.003, 0.0032},
+    {0.013, 0.014, 0.013, 0.0126, 0.0124, 0.0118, 0.007, 0.004, 0.0043, 0.001,
+     0.0, 0.0, 0.0, 0.001, 0.0018, 0.0029, 0.003, 0.0028, 0.0027, 0.0025},
+    {0.0002, 0.0015, 0.0015, 0.0015, 0.002, 0.002, 0.0035, 0.0035, 0.0035, 0.0015,
+     0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003},
+};
+} // namespace
+
+double BassNeck::conductance(int mode, double fret) noexcept
+{
+    const double* row = neckConductance[mode < 0 ? 0 : (mode >= modeCount ? modeCount - 1 : mode)];
+    if (!(fret > 0.0))
+        return row[0];
+    if (fret >= measuredFrets - 1)
+        return row[measuredFrets - 1];
+    const int below = static_cast<int>(fret);
+    const double t = fret - below;
+    return row[below] + t * (row[below + 1] - row[below]);
+}
 
 const BassString::Construction& BassString::construction(int stringIndex) noexcept
 {
@@ -342,7 +353,8 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
 
     ownNeck.prepare(sampleRate);
 
-    // 5 Hz, an octave under the lowest note the tremolo can dive to.
+    // 5 Hz, over two octaves under the lowest note, the E slackened to B0
+    // (30.9 Hz, BasstraPerformer's keys under the E).
     blockCoefficient = std::exp(-2.0 * pi * 5.0 / sampleRate);
     // The saddle's 0 Hz bleed (arrive): its low-pass corner, and the bleed per
     // sample of the period that damps the loop critically.
@@ -403,6 +415,7 @@ void BassString::setFingerEnd(double kilogramsPerSecond) noexcept
     const double z = characteristicImpedance;
     lifted = kilogramsPerSecond > 0.0;
     fingerEnd = lifted ? static_cast<float>((kilogramsPerSecond - z) / (kilogramsPerSecond + z)) : 0.0f;
+    placeOnOwnNeck();
 }
 
 void BassString::designLoss(double share) noexcept
@@ -595,7 +608,7 @@ double BassString::fretMetres(double fret) const noexcept
     if (fret > 0.0)
         return scaleMetres * std::pow(2.0, -fret / 12.0) + saddleSetback;
     // Below the nut the open string's own length scales with the key, at its
-    // own tension: the keys under the low E, which no guitar has.
+    // own tension: the keys under the E, notes no four-string bass has.
     return fret < 0.0 ? intonedOpen * std::pow(2.0, -fret / 12.0) : intonedOpen;
 }
 
@@ -618,16 +631,17 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     samplesPerMetre = sampleRate / waveSpeed;
     characteristicImpedance = spec->kilogramsPerMetre * waveSpeed;
     topShortfall = 2.0 * inPlaneShortening * samplesPerMetre;
+    placeOnOwnNeck();
 
     // A string swinging with energy E is stretched along its speaking length
     // L, on average by E / T of slope squared, so its tension rises by
     // EA E / (2 L T) and its pitch by EA E / (4 L T^2). EA is the steel's
     // that bends it: B = pi^3 E d^4 / (64 T L^2) gives EA = 2 L sqrt(E T B
-    // / pi) at the open string's standard tension, 36 kN for the low E's core
-    // and 10 kN for the high E. The pitch rises; the loop shortens.
+    // / pi) at the open string's standard tension, 51 kN for the E's core
+    // and 34 kN for the G's. The pitch rises; the loop shortens.
     //
-    // The stabilizer holds the plate (BassBridge), so none of the stretch
-    // is given back: the tension rises by k = EA / L per metre of it.
+    // The fixed bridge (BassBridge) gives none of the stretch back: the
+    // tension rises by k = EA / L per metre of it.
     // Friction at the saddle and the nut keeps the stretch on the speaking
     // length, as the time the glide takes is short.
     {
@@ -1273,17 +1287,21 @@ float BassString::readLeft(const Plane& plane, const Tap& tap) const noexcept
 double BassString::neckPhaseDelay(double omega) const noexcept
 {
     // The fret's reflection (1 - ZY) / (1 + ZY), inverted, with Y each mode's
-    // analog admittance at the frequency its bilinear transform maps omega to.
+    // analog admittance where this string meets the neck, at the frequency its
+    // bilinear transform maps omega to. The other strings' load on the modes
+    // is left out: it moves this by a small part of a cent.
     double zyRe = 0.0, zyIm = 0.0;
-    for (const NeckMode& mode : neckModes)
+    for (int k = 0; k < BassNeck::modeCount; ++k)
     {
+        const BassNeck::Resonance& mode = BassNeck::resonances[static_cast<size_t>(k)];
         const double w = 2.0 * pi * mode.hz;
         const double c = w / std::tan(w / (2.0 * sampleRate));
         const double bandwidth = w / mode.q;
         const double at = c * std::tan(0.5 * omega);
         // Y = G b j at / (w^2 - at^2 + j b at)
         const double re = w * w - at * at, im = bandwidth * at;
-        const double scale = characteristicImpedance * mode.conductance * bandwidth * at / (re * re + im * im);
+        const double scale = characteristicImpedance * BassNeck::conductance(k, fret) * bandwidth * at
+            / (re * re + im * im);
         zyRe += scale * im;
         zyIm += scale * re;
     }
@@ -1461,49 +1479,149 @@ void BassString::damp() noexcept
 
 void BassNeck::prepare(double sampleRate) noexcept
 {
-    numeratorSum = 0.0f;
     for (size_t k = 0; k < modes.size(); ++k)
     {
-        const BassString::NeckMode& mode = BassString::neckModes[k];
+        const Resonance& mode = resonances[k];
         const double w = 2.0 * pi * mode.hz;
         const double c = w / std::tan(w / (2.0 * sampleRate));
         const double bandwidth = w / mode.q;
         const double a0 = c * c + bandwidth * c + w * w;
-        modes[k].numerator = static_cast<float>(mode.conductance * bandwidth * c / a0);
+        modes[k].numerator = static_cast<float>(bandwidth * c / a0);
         modes[k].a1 = static_cast<float>((2.0 * w * w - 2.0 * c * c) / a0);
         modes[k].a2 = static_cast<float>((c * c - bandwidth * c + w * w) / a0);
-        numeratorSum += modes[k].numerator;
     }
+    dirty = true;
     reset();
 }
 
 void BassNeck::reset() noexcept
 {
     for (Mode& mode : modes)
-        mode.velocity1 = mode.velocity2 = 0.0f;
-    force1 = force2 = velocity1 = 0.0f;
+        mode.velocity1 = mode.velocity2 = mode.force1 = mode.force2 = 0.0f;
+    peakVelocity = 0.0f;
 }
 
-float BassNeck::move(float push, float load) noexcept
+void BassNeck::place(int slot, double fret, double z) noexcept
 {
-    // The strings push on it with push - load v while it moves at v, the sum
-    // of its modes'; each mode's direct term makes v answer the push it is
-    // part of, so v is solved for here.
-    float rest = 0.0f;
-    for (const Mode& mode : modes)
-        rest -= mode.numerator * force2 + mode.a1 * mode.velocity1 + mode.a2 * mode.velocity2;
-    const float v = (numeratorSum * push + rest) / (1.0f + numeratorSum * load);
-    const float force = push - load * v;
-    for (Mode& mode : modes)
+    if (slot < 0 || slot >= stringSlots)
+        return;
+    const size_t s = static_cast<size_t>(slot);
+    const float load = static_cast<float>(z > 0.0 ? z : 0.0);
+    if (fretAt[s] == fret && impedance[s] == load && !dirty)
+        return;
+    fretAt[s] = fret;
+    impedance[s] = load;
+    for (int k = 0; k < modeCount; ++k)
+        coupling[static_cast<size_t>(k)][s] = static_cast<float>(std::sqrt(conductance(k, fret)));
+    dirty = true;
+}
+
+void BassNeck::solve() noexcept
+{
+    // M = C Z C^T, the strings' load on the modes, and A = I + B M, B the
+    // modes' direct terms: A u = B C p + r gives the modal velocities.
+    double m[modeCount][modeCount] {};
+    for (int k = 0; k < modeCount; ++k)
+        for (int j = 0; j < modeCount; ++j)
+        {
+            double sum = 0.0;
+            for (int s = 0; s < stringSlots; ++s)
+                sum += static_cast<double>(coupling[static_cast<size_t>(k)][static_cast<size_t>(s)])
+                    * impedance[static_cast<size_t>(s)]
+                    * coupling[static_cast<size_t>(j)][static_cast<size_t>(s)];
+            m[k][j] = sum;
+            load[static_cast<size_t>(k)][static_cast<size_t>(j)] = static_cast<float>(sum);
+        }
+    // [A | I] reduced to [I | A^-1]; A is I plus a small positive
+    // semidefinite term, so no pivoting is needed.
+    double a[modeCount][2 * modeCount] {};
+    for (int k = 0; k < modeCount; ++k)
     {
-        const float vk = mode.numerator * (force - force2) - mode.a1 * mode.velocity1 - mode.a2 * mode.velocity2;
-        mode.velocity2 = mode.velocity1;
-        mode.velocity1 = vk;
+        for (int j = 0; j < modeCount; ++j)
+            a[k][j] = (k == j ? 1.0 : 0.0) + modes[static_cast<size_t>(k)].numerator * m[k][j];
+        a[k][modeCount + k] = 1.0;
     }
-    force2 = force1;
-    force1 = force;
-    velocity1 = v;
-    return v;
+    for (int col = 0; col < modeCount; ++col)
+    {
+        const double pivot = a[col][col];
+        for (int j = 0; j < 2 * modeCount; ++j)
+            a[col][j] /= pivot;
+        for (int row = 0; row < modeCount; ++row)
+            if (row != col)
+            {
+                const double f = a[row][col];
+                for (int j = 0; j < 2 * modeCount; ++j)
+                    a[row][j] -= f * a[col][j];
+            }
+    }
+    for (int k = 0; k < modeCount; ++k)
+    {
+        for (int j = 0; j < modeCount; ++j)
+            history[static_cast<size_t>(k)][static_cast<size_t>(j)]
+                = static_cast<float>(a[k][modeCount + j]);
+        for (int s = 0; s < stringSlots; ++s)
+        {
+            double sum = 0.0;
+            for (int j = 0; j < modeCount; ++j)
+                sum += a[k][modeCount + j] * modes[static_cast<size_t>(j)].numerator
+                    * coupling[static_cast<size_t>(j)][static_cast<size_t>(s)];
+            gain[static_cast<size_t>(k)][static_cast<size_t>(s)] = static_cast<float>(sum);
+        }
+    }
+    dirty = false;
+}
+
+void BassNeck::move(const float (&push)[stringSlots], float (&velocity)[stringSlots]) noexcept
+{
+    // Each mode k: u = b F + r, r = -b F[n-2] - a1 u[n-1] - a2 u[n-2], with
+    // F = C p - M u the modal force of the strings' pushes less their load
+    // on the neck's motion. Solved for u through A (solve).
+    if (dirty)
+        solve();
+    float rest[modeCount];
+    for (int k = 0; k < modeCount; ++k)
+    {
+        const Mode& mode = modes[static_cast<size_t>(k)];
+        rest[k] = -mode.numerator * mode.force2 - mode.a1 * mode.velocity1 - mode.a2 * mode.velocity2;
+    }
+    float u[modeCount];
+    for (int k = 0; k < modeCount; ++k)
+    {
+        float sum = 0.0f;
+        for (int s = 0; s < stringSlots; ++s)
+            sum += gain[static_cast<size_t>(k)][static_cast<size_t>(s)] * push[s];
+        for (int j = 0; j < modeCount; ++j)
+            sum += history[static_cast<size_t>(k)][static_cast<size_t>(j)] * rest[j];
+        u[k] = sum;
+    }
+    for (int k = 0; k < modeCount; ++k)
+    {
+        Mode& mode = modes[static_cast<size_t>(k)];
+        float force = 0.0f;
+        for (int s = 0; s < stringSlots; ++s)
+            force += coupling[static_cast<size_t>(k)][static_cast<size_t>(s)] * push[s];
+        for (int j = 0; j < modeCount; ++j)
+            force -= load[static_cast<size_t>(k)][static_cast<size_t>(j)] * u[j];
+        mode.force2 = mode.force1;
+        mode.force1 = force;
+        mode.velocity2 = mode.velocity1;
+        mode.velocity1 = u[k];
+    }
+    float peak = 0.0f;
+    for (int s = 0; s < stringSlots; ++s)
+    {
+        float v = 0.0f;
+        for (int k = 0; k < modeCount; ++k)
+            v += coupling[static_cast<size_t>(k)][static_cast<size_t>(s)] * u[k];
+        velocity[s] = v;
+        peak = scalarAbs(v) > peak ? scalarAbs(v) : peak;
+    }
+    peakVelocity = peak;
+}
+
+void BassString::placeOnOwnNeck() noexcept
+{
+    ownNeck.place(0, fret, lifted ? 0.0 : characteristicImpedance);
 }
 
 void BassString::process(std::array<float, tapCount>& towardPoles,
@@ -1511,7 +1629,12 @@ void BassString::process(std::array<float, tapCount>& towardPoles,
 {
     const float z = static_cast<float>(characteristicImpedance);
     const float y = arrive();
-    leave(onFret() ? ownNeck.move(2.0f * z * y, z) : 0.0f, towardPoles, alongTop);
+    float push[BassNeck::stringSlots] {};
+    float velocity[BassNeck::stringSlots] {};
+    if (onFret())
+        push[0] = 2.0f * z * y;
+    ownNeck.move(push, velocity);
+    leave(onFret() ? velocity[0] : 0.0f, towardPoles, alongTop);
 }
 
 float BassString::arrive() noexcept

@@ -8,28 +8,25 @@ namespace basstra
 namespace
 {
 constexpr double pi = 3.14159265358979323846;
-constexpr int openNote[BasstraEngine::stringCount] = {40, 45, 50, 55, 59, 64};
+constexpr int openNote[BasstraEngine::stringCount] = {28, 33, 38, 43};
 
 bool inCompass(int note) noexcept
 {
     return note >= BasstraPerformer::lowestNote && note <= BasstraPerformer::highestNote;
 }
 
-// A key past the compass has one string: the low E made longer or the high E
-// shorter.
+// A key under the compass has one string: the E made longer.
 bool stringTakes(int s, int note) noexcept
 {
     if (note < BasstraPerformer::lowestNote)
         return s == 0;
-    if (note > BasstraPerformer::highestNote)
-        return s == BasstraEngine::stringCount - 1;
     return note >= openNote[s] && note - openNote[s] <= BasstraPerformer::frets;
 }
 constexpr double scale = BassString::scaleMetres;
 
-// The hand's force on the pick, from the lightest stroke that still slips off
-// the pick at 1/20 of full. The ordinary stroke, velocity 77, is measured by
-// its pitch glide: a string
+// The hand's force on the string, from the lightest stroke that still slips
+// off the finger or the pick at 1/20 of full. On Electry's guitar the
+// ordinary stroke, velocity 77, is measured by its pitch glide: a string
 // swinging harder is stretched further and starts sharper, by what its
 // steel, length and tension say (BassString::setTuning), so a recording's
 // glide gives its stroke's force. A Strat recorded direct (IDMT-SMT-Guitar
@@ -64,9 +61,16 @@ constexpr double scale = BassString::scaleMetres;
 // (Docs/decisions.md, 2026-11-09), inside the upstrokes' interval and at the
 // pooled one's lower edge. The ordinary stroke keeps its measured force, so
 // full force is 3.40 N, against 3.0 for the linear law.
+//
+// The bass keeps that law as a sibling's and sets its own ordinary stroke:
+// the swing Electry's 1.878 N leaves under a guitarist's finger (2.5 mm, 20 mm
+// past the 109 mm pick on strings of 77 N mean tension) at the bass's default
+// plucking place on its strings of 194 N, 3.6 N. The poles stand about as far
+// from both strings, so the same swing reaches the coil alike. An estimate
+// until a bass's own glide measures it (README, Known gaps).
 constexpr double lightestShare = 0.05;
 constexpr double velocityExponent = 1.275;
-constexpr double ordinaryForce = 1.878;
+constexpr double ordinaryForce = 3.6;
 constexpr int ordinaryVelocity = 77;
 
 // The string leaves the pick in two stages: it slides across the tip's grip
@@ -139,16 +143,6 @@ constexpr double pushRatio = 2.0;
 // mm from the bridge and the others at 116 to 122.
 constexpr double pickScatterMetres = 0.006;
 
-// The picking hand crosses the strings on a slant, the forearm reaching over
-// the body from its upper bout: on the same recording the pick struck the
-// low E and A 25 mm nearer the bridge than the plain strings. Each string's
-// place, fitted by rendering every note at picks 80 to 135 mm from the
-// bridge and keeping the one whose first 12 partials over 5 to 105 ms come
-// nearest the recording's: 89, 93, 112, 116, 121 and 121 mm, about their
-// mean of 109 mm (BasstraControls::pickMetres). At one place for every
-// string, 130 mm, the partials stood 6.6 dB from the recording's (mean
-// absolute, all 78 notes); at these, 4.5.
-constexpr double pickLine[6] = {-0.020, -0.016, 0.003, 0.007, 0.012, 0.012};
 constexpr double forceScatter = 0.10;
 
 // The palm, fitted to the palm mutes of IDMT-SMT-Guitar's Stratocaster
@@ -257,20 +251,6 @@ constexpr double releaseBrushNewtons = 0.16;
 // as loud as they are, within 12.3.
 constexpr double harmonicTouchShare = 0.25;
 constexpr double harmonicTouchSeconds = 0.2;
-// The pinch's thumb catches the string with the matched touch, lifted after
-// this, 30 to 40 dB clear of the modes without a node under it.
-constexpr double touchSeconds = 0.040;
-
-// A pinch harmonic: the thumb beside the pick catches the string as the pick
-// leaves it and takes the waves passing it for a brief window, leaving
-// partials with a node under it. The hand settles on a bright musical partial
-// (preferring 3..7 with strong coupling into the active pickup so a node
-// cannot fall into a pickup null) and the pick strikes cleanly at that
-// partial's antinode beside the thumb.
-constexpr double pinchReachMetres = 0.025;
-constexpr double thumbOffsetMetres = 0.010;
-constexpr int pinchHighestPartial = 10;
-
 // Plucking with the fingers. IDMT-SMT-Guitar's Stratocaster plays its licks
 // three ways (dataset 2), and 173 notes of 15 licks match note for note
 // between the picked and the finger-plucked takes. Against the same note
@@ -288,6 +268,13 @@ constexpr int pinchHighestPartial = 10;
 // it, the near edge of the places that fit (Docs/decisions.md).
 constexpr double fingerOffsetMetres = 0.020;
 constexpr double fingerReleaseShare = 1.0;
+// The plucking hand reaches from the bridge to over the end of the neck,
+// whose 20th fret stands 272 mm from the saddle.
+constexpr double maximumPluckMetres = 0.270;
+// The release's yield is read against the plucking place it was fitted at,
+// for the guitar its measured pick (Electry's 109 mm): for the bass the
+// default plucking place, so the default pluck releases as fitted.
+constexpr double yieldReferenceMetres = 0.170;
 
 // A hammer-on or pull-off: the finger strikes or flicks the string inside
 // the active speaking length with a pitch-scaled release so chained legatos and
@@ -413,20 +400,6 @@ constexpr double latchedVibratoSemitones = 0.34;
 constexpr double memberBendSemitones = 48.0;
 constexpr double maximumFingerBend = 4.0;
 
-// Clean DI optical/FET studio compressor after the guitar's passive circuit
-// and before the output trim: a 10 ms attack lets each note's initial pick
-// snap through before clamping the peak, a 120 ms release rides the sustain
-// without ripple on the low E (82.4 Hz), and a soft knee above 0.85 V (-21.4
-// dBFS at the interface) eases into a 3.6:1 ratio with automatic makeup gain
-// (up to +6.6 dB) so single-note lines and chords sit at a balanced DI level
-// with clean headroom.
-constexpr double compressorAttackSeconds = 0.010;
-constexpr double compressorReleaseSeconds = 0.120;
-constexpr double compressorSmoothSeconds = 0.005;
-constexpr double compressorThresholdVolts = 0.85;
-constexpr double compressorKneeWidth = 1.2;
-constexpr double compressorExponent = -0.72;
-constexpr double compressorMakeup = 1.15;
 // The host reads 10 V at the jack as full scale. The portfolio's look-ahead
 // peak limiter (OutputStage.h) holds the output at or under outputCeiling
 // there, with no distortion: the owner asked for headroom without clipping
@@ -502,74 +475,6 @@ double logBetween(double low, double high, double u) noexcept
 double reach(double u) noexcept { return u * u * u * (10.0 - 15.0 * u + 6.0 * u * u); }
 double reachSpeed(double u) noexcept { return 30.0 * u * u * (1.0 - u) * (1.0 - u); }
 
-// Where the thumb lands for a pinch harmonic on `length` of string picked near
-// `pick`, selecting a partial (3..pinchHighestPartial) whose harmonic wave
-// couples strongly into `coilMetres` and places an antinode near the pick.
-struct PinchPlacement
-{
-    double node = 0.0;
-    double antinodeOffset = thumbOffsetMetres;
-    int partial = 5;
-};
-
-PinchPlacement pinchPlacement(double length, double pick, double coilMetres) noexcept
-{
-    PinchPlacement best;
-    best.node = 0.25 * length;
-    double bestScore = -1e9;
-    const double clampedPick = clamp(pick, 0.012, std::max(0.012, 0.85 * length));
-    for (int k = 3; k <= pinchHighestPartial; ++k)
-    {
-        // Pickup spatial sensitivity |sin(k * pi * coil / length)| avoids dead pickup nulls!
-        const double coupling = std::abs(std::sin(k * pi * clamp(coilMetres / length, 0.01, 0.99)));
-        // Sweet spot for pinch scream partials is k = 3..6
-        const double sweet = (k >= 3 && k <= 6) ? 1.35 : (k == 7 ? 1.0 : 0.72);
-        const double halfWave = 0.5 * length / k;
-        for (int j = 1; j < k; ++j)
-        {
-            const double x = j * length / k;
-            const double dist = std::abs(x - clampedPick);
-            if (dist > 0.14)
-                continue;
-            const double reachBonus = dist <= pinchReachMetres ? 0.5 : 0.0;
-            const double score = sweet * coupling - 12.0 * dist + reachBonus;
-            if (score > bestScore)
-            {
-                bestScore = score;
-                best.node = x;
-                best.partial = k;
-                best.antinodeOffset = clamp(halfWave, 0.008, 0.032);
-            }
-        }
-    }
-    return best;
-}
-
-double activePickupMetres(const BassCircuit::Controls& c, int stringIndex) noexcept
-{
-    const auto cm = [&](int coil) {
-        return BasstraEngine::coilMetres(c.guitar, coil, stringIndex);
-    };
-    if (c.guitar == BassCircuit::Guitar::tele)
-    {
-        if (c.position == BassCircuit::Position::bridge)
-            return cm(2);
-        if (c.position == BassCircuit::Position::neck)
-            return cm(0);
-        return 0.5 * (cm(0) + cm(2));
-    }
-    switch (c.position)
-    {
-    case BassCircuit::Position::bridge: return cm(2);
-    case BassCircuit::Position::bridgeMiddle: return 0.5 * (cm(1) + cm(2));
-    case BassCircuit::Position::middle: return cm(1);
-    case BassCircuit::Position::middleNeck: return 0.5 * (cm(0) + cm(1));
-    case BassCircuit::Position::neck: return cm(0);
-    case BassCircuit::Position::bridgeNeck: return cm(1);
-    }
-    return cm(0);
-}
-
 double harmonicPickAntinode(double length, int partial, double preferredPick) noexcept
 {
     if (partial < 2)
@@ -579,7 +484,7 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
     for (int m = 0; m < partial; ++m)
     {
         const double antinode = (m + 0.5) * length / partial;
-        if (antinode < 0.025 || antinode > 0.245 || antinode > 0.85 * length)
+        if (antinode < 0.025 || antinode > maximumPluckMetres || antinode > 0.85 * length)
             continue;
         const double d = std::abs(antinode - preferredPick);
         if (d < bestDist)
@@ -588,7 +493,7 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
             best = antinode;
         }
     }
-    return clamp(best, 0.025, std::min(0.245, std::max(0.025, 0.85 * length)));
+    return clamp(best, 0.025, std::min(maximumPluckMetres, std::max(0.025, 0.85 * length)));
 }
 
 } // namespace
@@ -603,9 +508,6 @@ void BasstraPerformer::prepare(double rate)
     const double controlSeconds = static_cast<double>(BasstraEngine::controlPeriod) / sampleRate;
     pullRise = -std::expm1(-controlSeconds / 0.014);
     pullRelease = -std::expm1(-controlSeconds / 0.010);
-    compressorAttack = std::exp(-1.0 / (compressorAttackSeconds * rate));
-    compressorRelease = std::exp(-1.0 / (compressorReleaseSeconds * rate));
-    compressorSmooth = 1.0 - std::exp(-1.0 / (compressorSmoothSeconds * rate));
     guitar->prepare(rate);
     limiter.Prepare(rate);
     reset();
@@ -616,10 +518,6 @@ void BasstraPerformer::reset() noexcept
 {
     guitar->reset();
     limiter.Reset();
-    guitar->setArm(0.0);
-    armFrom = armTo = armNow = 0.0;
-    armStart = armLength = 0;
-    lastArmMessage = -1;
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
         guitar->setBend(s, 1.0);
@@ -654,8 +552,6 @@ void BasstraPerformer::reset() noexcept
     pendingCount = eventCount = 0;
     delayedHead = delayedCount = 0;
     now = 0;
-    compressorEnvelope = 0.0;
-    compressorMix = compressorTarget;
     applyPalm();
 }
 
@@ -671,26 +567,14 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
             dispatch(m);
         }
     latency = controls.lookahead ? static_cast<int>(std::lround(lookaheadSeconds * sampleRate)) : 0;
-    const bool wasFingerWheel = fingerWheel();
     current = controls;
-    const bool changedBendMode = fingerWheel() != wasFingerWheel;
-    if (changedBendMode)
-    {
-        // A patch or automation may swap the routing while the wheel is held.
-        lastArmMessage = now - static_cast<std::int64_t>(0.018 * sampleRate);
-        playPitchBend(0, mainWheelPosition);
-    }
-    current.pickMetres = clamp(controls.pickMetres, 0.025, 0.250);
+    current.pickMetres = clamp(controls.pickMetres, 0.025, maximumPluckMetres);
     current.pick = clamp(controls.pick, 0.0, 1.0);
     current.strumSeconds = clamp(controls.strumSeconds, 0.0, 0.040);
     current.releaseNoise = clamp(controls.releaseNoise, 0.0, 1.0);
     current.playerNoise = clamp(controls.playerNoise, 0.0, 1.0);
-    current.compressor = clamp(controls.compressor, 0.0, 1.0);
     current.outputDecibels = clamp(controls.outputDecibels, -24.0, 12.0);
     guitar->setControls(current.circuit);
-    compressorTarget = current.compressor;
-    if (now == 0)
-        compressorMix = compressorTarget;
     outputGain = std::pow(10.0, current.outputDecibels / 20.0);
     applyPalm();
 }
@@ -848,21 +732,15 @@ void BasstraPerformer::playNoteOn(int channel, int note, int velocity, int strin
         applyPalm();
         return;
     }
-    if (note >= firstStrokeKey && note < firstStrokeKey + strokeCount)
-    {
-        strokes = static_cast<Stroke>(note - firstStrokeKey);
-        fingers = false;
-        return;
-    }
     if (note == fingerKey)
     {
         fingers = true;
         return;
     }
-    if (note >= firstGestureKey && note < firstGestureKey + gestureCount)
+    if (note == pickDownKey || note == pickAlternateKey)
     {
-        latched = static_cast<Articulation>(articulationCount + note - firstGestureKey);
-        applyPalm();
+        strokes = note == pickDownKey ? Stroke::down : Stroke::alternate;
+        fingers = false;
         return;
     }
     if (note == dampKey)
@@ -1131,33 +1009,7 @@ void BasstraPerformer::playPitchBend(int channel, double position) noexcept
     channel &= 15;
     position = clamp(position, -1.0, 1.0);
     if (channel == 0)
-    {
-        // A hand moves the arm continuously; MIDI sends where it is every
-        // few milliseconds, and taken as it came each message was a step: a
-        // dip sent every 31 ms became a staircase of pitch, 70% of its
-        // movement (cents per second, RMS) in the steps. Inside a stream the
-        // arm goes from where it is to each new place over the time since
-        // the last message, so it arrives as the next one comes. A message
-        // after a pause is a jump, as before. The pause is a reading of the
-        // MIDI stream (controllers send at 10 Hz and more while moving), not
-        // a measurement of the hand.
         mainWheelPosition = position;
-        if (fingerWheel())
-            position = std::min(0.0, position);
-        const std::int64_t interval = now - lastArmMessage;
-        const bool streaming = lastArmMessage >= 0 && interval > 0
-            && interval <= static_cast<std::int64_t>(armStreamSeconds * sampleRate);
-        lastArmMessage = now;
-        armFrom = armNow;
-        armTo = position;
-        armStart = now;
-        armLength = streaming ? interval : 0;
-        if (armLength == 0)
-        {
-            armNow = position;
-            guitar->setArm(position);
-        }
-    }
     else
         channelBend[static_cast<size_t>(channel)]
             = clamp(position * memberBendSemitones, 0.0, maximumFingerBend);
@@ -1436,7 +1288,7 @@ bool BasstraPerformer::playHarmonic(const Pending& p, double force) noexcept
     // The soloed strings first, then all of them. Untabbed playing prefers
     // 12-TET-compatible natural harmonics (2, 3, 4, 6) and artificial octave
     // harmonics over the 5th partial (-13.7 cents flat of equal temperament).
-    for (const unsigned mask : {static_cast<unsigned>(solo), 0x3Fu})
+    for (const unsigned mask : {static_cast<unsigned>(solo), (1u << BasstraEngine::stringCount) - 1u})
     {
         for (const int k : {2, 3, 4, 6})
             for (int s = 0; s < BasstraEngine::stringCount && string < 0; ++s)
@@ -1504,8 +1356,10 @@ bool BasstraPerformer::playHarmonic(const Pending& p, double force) noexcept
     return true;
 }
 
-void BasstraPerformer::assign(const Pending* notes, int count, const std::array<bool, 6>& held,
-                            std::uint8_t soloMask, std::array<int, 6>& stringFor) const noexcept
+void BasstraPerformer::assign(const Pending* notes, int count,
+                              const std::array<bool, BasstraEngine::stringCount>& held,
+                              std::uint8_t soloMask,
+                              std::array<int, BasstraEngine::stringCount>& stringFor) const noexcept
 {
     // A solo outweighs every preference of the hand's below (their sum over
     // six notes stays under 350), so a note leaves the soloed strings only
@@ -1532,7 +1386,7 @@ void BasstraPerformer::assign(const Pending* notes, int count, const std::array<
     // scored as a hand would find it: frets inside a four-fret span around
     // the hand, open strings in the low positions, no held string taken, low
     // notes on low strings.
-    std::array<int, 6> trial {};
+    std::array<int, BasstraEngine::stringCount> trial {};
     // At most one note per string.
     const int placed = count < BasstraEngine::stringCount ? count : BasstraEngine::stringCount;
     double best = 1e300;
@@ -1649,8 +1503,7 @@ void BasstraPerformer::startStroke() noexcept
     // The stroke keys are the pick's: the fingers pluck a chord from its
     // lowest string up whatever stroke was latched before them (owner,
     // 2026-11-25).
-    const bool strokeUp = !fingers
-        && (strokes == Stroke::up || (strokes == Stroke::alternate && alternate && nextStrokeUp));
+    const bool strokeUp = !fingers && strokes == Stroke::alternate && alternate && nextStrokeUp;
     nextStrokeUp = !strokeUp;
     lastStroke = now;
     const double sign = strokeUp ? -1.0 : 1.0;
@@ -1661,8 +1514,8 @@ void BasstraPerformer::startStroke() noexcept
         : latched == Articulation::halfBend            ? 1
         : latched == Articulation::slideIn             ? slideInFrets
                                                        : 0;
-    Pending notes[6];
-    int wanted[6] {};
+    Pending notes[BasstraEngine::stringCount];
+    int wanted[BasstraEngine::stringCount] {};
     int count = 0;
     for (int i = 0; i < pendingCount; ++i)
     {
@@ -1672,7 +1525,7 @@ void BasstraPerformer::startStroke() noexcept
             continue;
         if (latched == Articulation::harmonic && playHarmonic(p, sign * strokeForce(p.velocity)))
             continue;
-        if (count < 6)
+        if (count < BasstraEngine::stringCount)
         {
             wanted[count] = p.note;
             notes[count] = p;
@@ -1689,8 +1542,8 @@ void BasstraPerformer::startStroke() noexcept
         velocity += notes[i].velocity;
     const double travel = strumTravelSeconds(current.strumSeconds, velocity / count);
 
-    std::array<int, 6> stringFor {};
-    std::array<bool, 6> held {};
+    std::array<int, BasstraEngine::stringCount> stringFor {};
+    std::array<bool, BasstraEngine::stringCount> held {};
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
     assign(notes, count, held, solo, stringFor);
@@ -1741,7 +1594,6 @@ void BasstraPerformer::startStroke() noexcept
         e.touchMetres = dead ? fingerMetres(*guitar, s, fret, place) : 0.0;
         e.touchResistance = dead ? fingerResistance : 0.0;
         e.touchWidth = dead ? fingerWidth : 0.0;
-        e.pinch = latched == Articulation::pinch;
         e.pickOffset = strokePick;
         e.slideFrets = latched == Articulation::slideIn ? rise : 0.0;
         e.bendSemitones
@@ -1827,10 +1679,10 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
     Articulation style = latched;
     bool damped = damping;
     std::uint8_t soloMask = solo;
-    Pending notes[6];
+    Pending notes[BasstraEngine::stringCount];
     int count = 0;
-    std::array<bool, 6> held {};
-    std::array<std::int64_t, 6> freeAt {};
+    std::array<bool, BasstraEngine::stringCount> held {};
+    std::array<std::int64_t, BasstraEngine::stringCount> freeAt {};
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
     for (int i = 0; i < delayedCount; ++i)
@@ -1842,14 +1694,12 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
         {
             if (m.note >= firstArticulationKey && m.note < firstArticulationKey + articulationCount)
                 style = static_cast<Articulation>(m.note - firstArticulationKey);
-            else if (m.note >= firstGestureKey && m.note < firstGestureKey + gestureCount)
-                style = static_cast<Articulation>(articulationCount + m.note - firstGestureKey);
             else if (m.note == dampKey)
                 damped = true;
             else if (m.note >= firstSoloKey && m.note < soloKeyEnd)
                 soloMask |= static_cast<std::uint8_t>(1u << (m.note - firstSoloKey));
             else if (m.time == due && !m.prepared && m.note >= lowestNote && m.note <= highestNote
-                     && count < 6)
+                     && count < BasstraEngine::stringCount)
             {
                 m.prepared = true;
                 notes[count++] = {m.note, m.channel, m.velocity, m.string};
@@ -1872,8 +1722,7 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
             }
         }
     }
-    const bool fretting = style == Articulation::sustain
-        || style == Articulation::pinch || style == Articulation::vibrato;
+    const bool fretting = style == Articulation::sustain || style == Articulation::vibrato;
     if (count == 0 || !fretting || damped)
         return;
 
@@ -1886,7 +1735,7 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
             notes[j - 1] = t;
         }
 
-    std::array<int, 6> stringFor {};
+    std::array<int, BasstraEngine::stringCount> stringFor {};
     assign(notes, count, held, soloMask, stringFor);
     const auto fullPress = static_cast<std::int64_t>(pressSeconds * sampleRate);
     const auto minPress = static_cast<std::int64_t>(0.015 * sampleRate);
@@ -2016,14 +1865,12 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     cancelEvents(s, EventKind::shift);
     cancelEvents(s, EventKind::press);
     stopRub(s);
-    if (damping || e.pinch || e.touchWidth > 0.0 || e.touchResistance == 0.0)
+    if (damping || e.touchWidth > 0.0 || e.touchResistance == 0.0)
         cancelEvents(s, EventKind::liftTouch);
     const double speaking = guitar->fretMetres(s, e.fret);
-    double pickAt = current.pickMetres + pickLine[s] + e.pickOffset;
-    const bool pinched = !damping && e.pinch;
-    const bool naturalHarmonic = !damping && !pinched && e.harmonicPartial >= 2;
+    double pickAt = current.pickMetres + e.pickOffset;
+    const bool naturalHarmonic = !damping && e.harmonicPartial >= 2;
     const bool deadOrDamp = damping || e.touchWidth > 0.0;
-    double pinchAntinodeOffset = thumbOffsetMetres;
     if (damping)
     {
         // A stroke under the damping hand, which stays.
@@ -2038,35 +1885,14 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         guitar->setFret(s, e.fret);
         if (e.fret > 0.0)
             startVibrato();
-        if (pinched)
-        {
-            const double pinchRef = e.fret > frets
-                ? clamp(pickAt, 0.012, std::max(0.012, 0.45 * speaking))
-                : clamp(pickAt, 0.025, std::min(0.250, 0.85 * speaking));
-            const double coil = activePickupMetres(current.circuit, s);
-            const PinchPlacement pp = pinchPlacement(speaking, pinchRef, coil);
-            pinchAntinodeOffset = pp.antinodeOffset;
-            pickAt = (pp.node - pinchAntinodeOffset >= 0.012)
-                ? (pp.node - pinchAntinodeOffset)
-                : (pp.node + pinchAntinodeOffset);
-            guitar->setDamper(s, 1, pp.node, impedance(s));
-            Event lift;
-            lift.time = now + static_cast<std::int64_t>(touchSeconds * sampleRate);
-            lift.kind = EventKind::liftTouch;
-            lift.string = s;
-            schedule(lift);
-        }
-        else
-            guitar->setDamper(s, 1, e.touchMetres, e.touchResistance, e.touchWidth);
+        guitar->setDamper(s, 1, e.touchMetres, e.touchResistance, e.touchWidth);
     }
     st.struckAt = now;
     if (st.channel == 0)
-        lastPickedString = !damping && e.fret > 0.0 && e.touchResistance == 0.0 && !pinched ? s : -1;
+        lastPickedString = !damping && e.fret > 0.0 && e.touchResistance == 0.0 ? s : -1;
     guitar->setBend(s, st.bend);
     double effectiveForce = e.force;
-    if (pinched)
-        effectiveForce *= 1.85;
-    else if (naturalHarmonic)
+    if (naturalHarmonic)
         effectiveForce *= (e.harmonicPartial <= 2 ? 1.40 : 1.55);
     else if (deadOrDamp && !fingers)
         effectiveForce *= 1.45;
@@ -2077,38 +1903,27 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     // The event owns its stroke direction, including the first stroke and
     // a string reached after another stroke has already been scheduled.
     const bool upstroke = effectiveForce < 0.0;
-    if (pinched)
-        pickAt = clamp(pickAt, 0.010, std::max(0.010, speaking - 0.010));
-    else if (naturalHarmonic)
-    {
-        const double pref = fingers ? pickAt + fingerOffsetMetres : pickAt;
-        pickAt = harmonicPickAntinode(speaking, e.harmonicPartial, pref);
-    }
+    if (naturalHarmonic)
+        pickAt = harmonicPickAntinode(speaking, e.harmonicPartial,
+                                      fingers ? pickAt : pickAt - fingerOffsetMetres);
     else
     {
-        if (fingers)
-            pickAt += fingerOffsetMetres;
-        else if (upstroke)
-            pickAt -= 0.0025;
+        if (!fingers)
+            pickAt -= upstroke ? fingerOffsetMetres + 0.0025 : fingerOffsetMetres;
         // Past the board the speaking length can end before the pick: it keeps
         // to the bridge's side of the middle, as a player's would; on high
         // frets keep the strike safely inside the speaking length.
         if (e.fret > frets)
             pickAt = clamp(pickAt, 0.012, std::max(0.012, 0.45 * speaking));
         else
-            pickAt = clamp(pickAt, 0.025, std::min(0.250, 0.85 * speaking));
+            pickAt = clamp(pickAt, 0.025, std::min(maximumPluckMetres, 0.85 * speaking));
     }
     // Near the bridge saddle the string's transverse boundary stiffness is
     // higher so the pick slips off more crisply; over the neck it yields longer.
-    const double refPick = 0.109 + pickLine[s];
-    const double boundaryYield = pinched
-        ? std::pow(clamp(current.pickMetres / 0.109, 0.35, 2.2), 0.22)
-        : std::pow(clamp(pickAt / refPick, 0.35, 2.2), 0.22);
+    const double boundaryYield = std::pow(clamp(pickAt / yieldReferenceMetres, 0.35, 2.2), 0.22);
     double relSeconds
         = boundaryYield * (upstroke && !fingers ? 0.92 : 1.0) * releaseSeconds(s, force);
-    if (pinched)
-        relSeconds *= 0.50;
-    else if (naturalHarmonic)
+    if (naturalHarmonic)
         relSeconds *= 0.72;
     if (current.playerNoise > 0.0)
     {
@@ -2225,14 +2040,6 @@ void BasstraPerformer::controlUpdate() noexcept
         vibratoDepth += 0.35 * (vibratoTarget - vibratoDepth);
         if (std::abs(vibratoTarget - vibratoDepth) < 1e-4)
             vibratoDepth = vibratoTarget;
-    }
-    if (armLength > 0)
-    {
-        const double u = static_cast<double>(now - armStart) / static_cast<double>(armLength);
-        armNow = u >= 1.0 ? armTo : armFrom + (armTo - armFrom) * u;
-        if (u >= 1.0)
-            armLength = 0;
-        guitar->setArm(armNow);
     }
     // Each cycle starts on the note, so a new cycle's rate and depth join
     // the last without a step.
@@ -2372,9 +2179,9 @@ void BasstraPerformer::controlUpdate() noexcept
                 st.vibratoFrom = 0.0;
         }
         double playerPull = st.channel != 0 ? channelBend[static_cast<size_t>(st.channel)] : 0.0;
-        if (fingerWheel() || st.wheelPull > 0.0 || st.wheelMotion > 0.0)
+        if (st.channel == 0 || st.wheelPull > 0.0 || st.wheelMotion > 0.0)
         {
-            if (st.channel == 0 && fingerWheel() && lastPickedString == s)
+            if (st.channel == 0 && lastPickedString == s)
                 playerPull = 2.0 * std::max(mainWheelPosition, 0.0);
             const double rate = playerPull > st.wheelMotion ? pullRise : pullRelease;
             st.wheelMotion += rate * (playerPull - st.wheelMotion);
@@ -2432,40 +2239,9 @@ void BasstraPerformer::render(float* out, int samples) noexcept
             chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
         guitar->process(out + done, static_cast<int>(chunk));
         const double outGain = outputGain;
-        const double compTarget = compressorTarget;
         for (int i = 0; i < chunk; ++i)
         {
-            double v = out[done + i];
-            if (v != 0.0 || compressorEnvelope != 0.0 || compressorMix != compTarget)
-            {
-                if (compressorMix != compTarget)
-                {
-                    compressorMix += compressorSmooth * (compTarget - compressorMix);
-                    if (compTarget == 0.0 && compressorMix < 1e-5)
-                        compressorMix = 0.0;
-                    else if (compTarget == 1.0 && compressorMix > 1.0 - 1e-5)
-                        compressorMix = 1.0;
-                }
-                const double absV = scalarAbs(v);
-                const double coeff = absV > compressorEnvelope ? compressorAttack : compressorRelease;
-                compressorEnvelope = coeff * compressorEnvelope + (1.0 - coeff) * absV;
-                if (compressorEnvelope < 1e-30)
-                    compressorEnvelope = 0.0;
-                if (compressorMix > 0.0)
-                {
-                    double reduction = 1.0;
-                    const double over = compressorEnvelope / compressorThresholdVolts;
-                    if (over > 1.0)
-                    {
-                        const double t = clamp((over - 1.0) / compressorKneeWidth, 0.0, 1.0);
-                        const double knee = t * t * (3.0 - 2.0 * t);
-                        reduction = std::pow(over, compressorExponent * knee);
-                    }
-                    const double wetGain = reduction * (1.0 + compressorMakeup * compressorMix);
-                    v *= 1.0 + compressorMix * (wetGain - 1.0);
-                }
-                v *= outGain;
-            }
+            const double v = out[done + i] * outGain;
             // The limiter runs on every sample, silence included, so its
             // delay line stays one look-ahead long.
             std::array<float, 1> frame {static_cast<float>(v) * jackToLimiter};

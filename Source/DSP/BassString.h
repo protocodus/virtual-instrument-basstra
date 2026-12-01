@@ -7,28 +7,50 @@
 namespace basstra
 {
 
-// The neck under the frets, toward the poles, as a sum of resonances: each
-// mode's admittance Y(s) = G (w/Q) s / (s^2 + (w/Q) s + w^2) (BassString's
-// neckModes) through the bilinear transform warped to its w. Every string on
-// it pushes on it at its own fret, the nut for an open string, and the neck
-// moves under all of them alike (BassString.cpp).
+// The neck under the frets, toward the poles, as a sum of resonances whose
+// strength depends on where along the neck a string meets it: mode k's
+// admittance at fret f is g_k(f) H_k(s), H_k(s) = (w/Q) s / (s^2 + (w/Q) s +
+// w^2) through the bilinear transform warped to its w, and g_k(f) its peak
+// conductance there (BassString.cpp has the measurements). Each string pushes
+// on the neck at its own fret, the nut for an open string, with coupling
+// c = sqrt(g_k(f)) to each mode, and the modes move every string at its own
+// fret by the same couplings, so a string meets the others through the modes
+// it shares with them.
 class BassNeck
 {
 public:
-    static constexpr int modeCount = 2;
+    static constexpr int modeCount = 4;
+    static constexpr int stringSlots = 4;
+
+    struct Resonance
+    {
+        double hz;
+        double q;
+    };
+    static const std::array<Resonance, modeCount> resonances;
+    // Mode k's conductance at its peak where `fret` stops a string, s/kg:
+    // the nut at 0 and below, fractional frets between theirs.
+    static double conductance(int mode, double fret) noexcept;
 
     void prepare(double sampleRate) noexcept;
     void reset() noexcept;
-    // One sample: `push` is the sum over the strings on it of 2 Z y, each
-    // string's impedance times twice the velocity arriving at its fret, and
-    // `load` the sum of their impedances. Returns the velocity the neck moves
-    // at under them; each string's fret sends back that less what arrived.
-    float move(float push, float load) noexcept;
-    float velocity() const noexcept { return velocity1; }
+    // String `slot` meets the neck at `fret` through its impedance, kg/s; an
+    // impedance of 0 takes it off (a string lifted off its fret).
+    void place(int slot, double fret, double impedance) noexcept;
+    // One sample: push[s] is 2 Z y for each string, its impedance times
+    // twice the velocity arriving at its fret. Writes the velocity the neck
+    // moves at under each one; each string's fret sends back that less what
+    // arrived.
+    void move(const float (&push)[stringSlots], float (&velocity)[stringSlots]) noexcept;
+    // The largest of those velocities, last sample.
+    float peak() const noexcept { return peakVelocity; }
 
 private:
-    // Each mode (b, 0, -b) / (1, a1, a2), from the force they share to the
-    // velocity it adds.
+    // Solves the strings' load on the modes again (place).
+    void solve() noexcept;
+
+    // Each mode (b, 0, -b) / (1, a1, a2) from the modal force to the modal
+    // velocity, without its conductance, which the couplings carry.
     struct Mode
     {
         float numerator = 0.0f;
@@ -36,40 +58,51 @@ private:
         float a2 = 0.0f;
         float velocity1 = 0.0f;
         float velocity2 = 0.0f;
+        float force1 = 0.0f;
+        float force2 = 0.0f;
     };
     std::array<Mode, modeCount> modes {};
-    float numeratorSum = 0.0f;
-    float force1 = 0.0f;
-    float force2 = 0.0f;
-    float velocity1 = 0.0f;
+    // coupling[k][s] = sqrt(g_k at string s's fret); impedance[s] its load.
+    std::array<std::array<float, stringSlots>, modeCount> coupling {};
+    std::array<float, stringSlots> impedance {};
+    std::array<double, stringSlots> fretAt {};
+    // With M = C Z C^T, the modal velocities u solve (I + B M) u = B C p + r:
+    // gain = (I + B M)^-1 B C, history = (I + B M)^-1, load = M.
+    std::array<std::array<float, stringSlots>, modeCount> gain {};
+    std::array<std::array<float, modeCount>, modeCount> history {};
+    std::array<std::array<float, modeCount>, modeCount> load {};
+    bool dirty = true;
+    float peakVelocity = 0.0f;
 };
 
-// One Stratocaster string as a two-rail digital waveguide of velocity waves,
-// indexed from the bridge saddle. The pick, the pickups and the palm all sit
-// near the bridge, so the rails are exact delays there; the losses, the
-// stiffness dispersion and the tuning's fractional delay are lumped at the
+// One bass string as a two-rail digital waveguide of velocity waves,
+// indexed from the bridge saddle. The plucking hand, the pickup and the palm
+// all sit nearer the bridge, so the rails are exact delays there; the losses,
+// the stiffness dispersion and the tuning's fractional delay are lumped at the
 // fret end, which is the only place a fret change or a bend moves.
 //
 //   bridge (-1) -> right-going rail -> fret: loss, dispersion, -1 -> left-going rail
 //
 // Positions on both rails count samples of travel from the bridge at the
 // string's current wave speed, so a pickup's comb stays at the same harmonic
-// numbers through a bend, as it does on the guitar.
+// numbers through a bend, as it does on the bass.
 //
 // The string swings in two planes: toward the poles and along the top. Each
 // has its own pair of rails. The pick, the palm and a fret act on both, and
 // their ends differ only by the in-plane speaking length (inPlaneShortening),
 // so each partial is a pair a fraction of a hertz apart that the pickup hears
 // beating (BasstraEngine reads both). Toward the poles the neck also yields
-// under the fret, through the neck's two modes (BassString.cpp), and the
-// strings that share it reach one another through it (BassNeck).
+// under the fret, through its modes where the fret lies (BassNeck), and the
+// strings that share it reach one another through it.
 class BassString
 {
 public:
-    static constexpr int stringCount = 6;
-    static constexpr int tapCount = 3;
-    // 25.5 in.
-    static constexpr double scaleMetres = 0.6477;
+    static constexpr int stringCount = 4;
+    static_assert(stringCount <= BassNeck::stringSlots, "every string has a place on the neck");
+    // The pickup's place on each string.
+    static constexpr int tapCount = 1;
+    // 34 in, the long-scale bass's.
+    static constexpr double scaleMetres = 0.8636;
     // Tuning updates arrive this often, in the host's samples; the fret-end
     // delay ramps across one period so a bend never steps.
     static constexpr int controlPeriod = 32;
@@ -106,7 +139,7 @@ public:
 
     // fret: 0 open, fractional while sliding, below 0 a string longer than
     // the open one (BasstraPerformer's keys under the low E). tensionRatio: tension over
-    // the tuned string's at rest (the tremolo and finger bends). A fret change
+    // the tuned string's at rest (finger bends and the press). A fret change
     // without glide stops the string there at once; with glide the fret end
     // travels, as a slide does.
     void setTuning(double fret, double tensionRatio, bool glide = false) noexcept;
@@ -200,16 +233,6 @@ public:
     // What a fretted string's loss is multiplied by, the finger behind the
     // fret taking its share (BassString.cpp).
     static const double fretFingerLoss;
-    // The neck under the fret yields toward the poles in resonances: each
-    // one's frequency, Q and conductance at its peak, s/kg (BassString.cpp).
-    struct NeckMode
-    {
-        double hz;
-        double q;
-        double conductance;
-    };
-    static const std::array<NeckMode, BassNeck::modeCount> neckModes;
-
     // One sample on a neck of its own; writes the string's velocity (m/s)
     // under each tap, toward the poles and along the top.
     void process(std::array<float, tapCount>& towardPoles,
@@ -362,8 +385,9 @@ private:
     // The wraps: a one-pole lowpass (1 - p) / (1 - p z^-1), unity at DC.
     float wrapPole = 0.0f;
     std::complex<double> wrapResponse(double omega) const noexcept;
-    // The neck process() plays on.
+    // The neck process() plays on, this string alone at its fret.
     BassNeck ownNeck;
+    void placeOnOwnNeck() noexcept;
     // Off the fret, the finger's end: the share of an arriving wave it
     // sends back inverted, (R - Z) / (R + Z).
     bool lifted = false;

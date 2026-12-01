@@ -10,70 +10,65 @@
 namespace basstra
 {
 
-// The player's settings: the guitar's own switch and knobs, then the hands.
+// The player's settings: the bass's own knobs, then the hands.
 struct BasstraControls
 {
     BassCircuit::Controls circuit {};
-    double pickMetres = 0.109;    // pick position from the bridge, mean over the strings, 0.025 to 0.250
+    // Where the plucking fingers meet the string, metres from the bridge,
+    // from 0.025 to over the end of the neck; a pick meets it 20 mm nearer
+    // the bridge (fingerOffsetMetres, BasstraPerformer.cpp).
+    double pickMetres = 0.170;
     double pick = 0.5;            // plectrum, 0 thin to 1 heavy
     double strumSeconds = 0.008;  // pick travel from one string to the next at an ordinary stroke, 0 to 0.040
     double releaseNoise = 0.5;    // finger-lift release noise, 0 silent to 1 full
-    double compressor = 0.0;      // clean DI studio compressor after the circuit, 0 off to 1 full
     double outputDecibels = 0.0;  // -24 to +12
     // Play everything lookaheadSeconds late, so the fretting hand can reach
-    // each note before it is picked: it lands on the fret, sliding along
+    // each note before it is plucked: it lands on the fret, sliding along
     // the string from the last one when it was there (BasstraPerformer).
     bool lookahead = false;
-    bool fingerBendWheel = false; // positive wheel pulls the most recently played string
-    double playerNoise = 0.0;     // extra pick and fretting-hand movement, 0 to 1
+    double playerNoise = 0.0;     // extra plucking and fretting-hand movement, 0 to 1
 
     bool operator==(const BasstraControls& o) const noexcept
     {
         return circuit == o.circuit && pickMetres == o.pickMetres && pick == o.pick
             && strumSeconds == o.strumSeconds && releaseNoise == o.releaseNoise
-            && playerNoise == o.playerNoise
-            && compressor == o.compressor && outputDecibels == o.outputDecibels
-            && fingerBendWheel == o.fingerBendWheel && lookahead == o.lookahead;
+            && playerNoise == o.playerNoise && outputDecibels == o.outputDecibels
+            && lookahead == o.lookahead;
     }
 };
 
-// MIDI to a guitarist's hands. Notes 40 to 85 sound at concert pitch on the
-// six strings and 21 frets. The other keys of a piano, 21 to 23, 39 and 86 to
-// 108, are no guitar's: they sound at their own pitch on the outer strings,
-// the speaking length scaled to the key, picked afresh and outside the
-// hand's shapes. Keyswitches:
-//   C1 to F#1 (24 to 30) latch Sustain (ordinary notes), Mute (a dead note),
-//     Hammer-on (and pull-off), Slide, Harmonic, Pinch harmonic and Bend
-//     (struck a whole tone low and bent up to the note);
-//   G1, G#1 and A1 (31 to 33) latch Downstrokes, Upstrokes and Alternate
-//     strokes (down from rest, alternating while the hand keeps moving);
-//   A#1 (34), held, lays the fretting hand across all six strings: it stops
-//     what rings, and strokes under it are muted;
-//   B1 (35) latches plucking with the fingers, which pluck a chord from its
-//     lowest string up whatever stroke is latched; G1 to A1 take the pick
-//     back;
-//   C2 to D2 (36 to 38) latch Slide in (slid up into the note from below),
-//     Vibrato (a fretted note the hand rocks as channel pressure's median
-//     player does) and Half bend (struck a semitone low), articulations like
-//     C1 to F#1, which they take over and give back;
-//   C0 to F0 (12 to 17) solo the low E to the high E string while held
-//     (not latched); F#0 (18), which cleared them while solos latched, is no
-//     key since 2.6.1. While any string is
+// MIDI to a bassist's hands. Notes 28 to 63 sound at concert pitch on the
+// four strings and 20 frets; 23 to 27, under the open E, sound on the E
+// slackened to the key, as a detuned string does. Keyswitches sit below the
+// notes, on 0 to 22 (C-2 to A#-1 in Reason's names):
+//   0 to 8 latch Normal, Ghost (a dead note), Legato (hammer-on and
+//     pull-off), Slide, Harmonic, Bend (struck a whole tone low and bent up
+//     to the note), Slide in (slid up into the note from below), Vibrato (a
+//     fretted note the hand rocks as channel pressure's median player does)
+//     and Half bend (struck a semitone low);
+//   10 latches plucking with the fingers, the default; 12 and 13 latch the
+//     pick, Downstrokes and Alternate strokes (down from rest, alternating
+//     while the hand keeps moving);
+//   16, held, lays both hands across the strings: it stops what rings, and
+//     strokes under it are muted;
+//   18 to 21 solo the E to the G string while held. While any string is
 //     soloed, every note goes to a soloed string that can play it, a free
 //     one first; only a note none of them can reach, or a chord's notes
 //     beyond them, go to the other strings, as they would without the solo.
+//   9 (Staccato), 11 (Thumb), 14 (Slap), 15 (Pop) and 17 (the B string's
+//     solo) are kept for what the plan brings later (Docs/plans) and do
+//     nothing yet.
 // reset() starts the sound and the held keys again (Damp and the solos) and
 // keeps what the keyswitches latched.
-// Channel 1 uses the tremolo arm by default. With fingerBendWheel enabled,
-// positive wheel pulls the most recently struck fretted string by up to a tone
-// and negative wheel still dips the arm. The Telecaster has no arm: its wheel
-// always pulls the string so, and below centre does nothing. Pitch bend on channels 2 to 16
-// bends that channel's string at MPE's 48-semitone range. The mod wheel lays
-// the picking hand's palm on the strings across all play modes, from off to
-// a full palm mute at the top; channel pressure adds fretting-hand vibrato;
-// the sustain pedal lets released notes ring. A chord's key let go holds its
-// string through to the next strum, for strumGraceSeconds
-// (BasstraPerformer.cpp), as a strumming hand keeps the shape between strokes.
+// On channel 1 the pitch wheel pulls the most recently plucked fretted
+// string by up to a tone; below centre it does nothing, as no finger pushes
+// a string flat. Pitch bend on channels 2 to 16 bends that channel's string
+// at MPE's 48-semitone range. The mod wheel lays the plucking hand's palm on
+// the strings, from off to a full palm mute at the top; channel pressure
+// adds fretting-hand vibrato; the sustain pedal lets released notes ring. A
+// chord's key let go holds its string through to the next strum, for
+// strumGraceSeconds (BasstraPerformer.cpp), as a strumming hand keeps the
+// shape between strokes.
 //
 // Events take effect where they are called: render up to an event's sample,
 // then send it; with the lookahead on, latencySamples() later. prepare()
@@ -81,11 +76,11 @@ struct BasstraControls
 class BasstraPerformer
 {
 public:
-    static constexpr int lowestNote = 40;
-    static constexpr int highestNote = 85;
-    static constexpr int frets = 21;
-    static constexpr int lowestKey = 21;  // a piano's A0
-    static constexpr int highestKey = 108; // and its C8
+    static constexpr int lowestNote = 28;
+    static constexpr int highestNote = 63;
+    static constexpr int frets = 20;
+    static constexpr int lowestKey = 23;
+    static constexpr int highestKey = highestNote;
     static constexpr double lookaheadSeconds = 0.050;
     // The pick's travel from one string to the next on a stroke of this
     // velocity (the stroke's mean), for a Strum setting: BasstraPerformer.cpp.
@@ -98,35 +93,29 @@ public:
         legato,
         slide,
         harmonic,
-        pinch,
         bend,
         slideIn,
         vibrato,
         halfBend
     };
-    static constexpr int firstArticulationKey = 24;
-    static constexpr int articulationCount = 7;
-    // Slide in, Vibrato and Half bend, on the keys above the finger key.
-    static constexpr int firstGestureKey = 36;
-    static constexpr int gestureCount = 3;
+    static constexpr int firstArticulationKey = 0;
+    static constexpr int articulationCount = 9;
 
     enum class Stroke : std::uint8_t
     {
         down,
-        up,
         alternate
     };
-    static constexpr int firstStrokeKey = firstArticulationKey + articulationCount;
-    static constexpr int strokeCount = 3;
-    static constexpr int dampKey = firstStrokeKey + strokeCount;
-    static constexpr int fingerKey = dampKey + 1;
-    static constexpr int firstSoloKey = 12;
-    static constexpr int soloKeyEnd = firstSoloKey + BasstraEngine::stringCount; // one past the high E's
-    static_assert(soloKeyEnd < firstArticulationKey, "the solo keys sit below the articulations");
+    static constexpr int fingerKey = 10;
+    static constexpr int pickDownKey = 12;
+    static constexpr int pickAlternateKey = 13;
+    static constexpr int dampKey = 16;
+    static constexpr int firstSoloKey = 18;
+    static constexpr int soloKeyEnd = firstSoloKey + BasstraEngine::stringCount; // one past the G's
+    static_assert(soloKeyEnd <= lowestKey, "the keyswitches sit below the notes");
     static constexpr bool isPlayableKey(int note) noexcept
     {
-        return note >= lowestKey && note <= highestKey
-            && (note < firstArticulationKey || note >= firstGestureKey + gestureCount);
+        return note >= lowestKey && note <= highestKey;
     }
 
     BasstraPerformer();
@@ -136,7 +125,7 @@ public:
     const BasstraControls& controls() const noexcept { return current; }
 
     // channel 0 to 15; velocity 1 to 127 (0 is a note-off); stringIndex,
-    // 0 the low E to 5, plays the note there if it can, as a tab says.
+    // 0 the E to 3 the G, plays the note there if it can, as a tab says.
     void noteOn(int channel, int note, int velocity, int stringIndex = -1) noexcept;
     void noteOff(int channel, int note) noexcept;
     // -1 to +1.
@@ -163,7 +152,7 @@ public:
     Stroke stroke() const noexcept { return strokes; }
     bool isDamping() const noexcept { return damping; }
     bool isFingerPlucking() const noexcept { return fingers; }
-    // Bit s set: string s (0 the low E) is soloed.
+    // Bit s set: string s (0 the E) is soloed.
     std::uint8_t soloStrings() const noexcept { return solo; }
     const BasstraEngine& engine() const noexcept { return *guitar; }
     // The note a string is playing, or -1.
@@ -236,7 +225,6 @@ private:
         double touchMetres = 0.0;
         double touchResistance = 0.0;
         double touchWidth = 0.0;
-        bool pinch = false;
         int harmonicPartial = 0; // natural harmonic partial (2..6), 0 otherwise
         double pickOffset = 0.0; // the hand's wander this stroke
         std::int64_t due = 0;    // prepare: when the notes are picked
@@ -284,8 +272,9 @@ private:
     bool playHarmonic(const Pending& p, double force) noexcept;
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
-    void assign(const Pending* notes, int count, const std::array<bool, 6>& held,
-                std::uint8_t soloMask, std::array<int, 6>& stringFor) const noexcept;
+    void assign(const Pending* notes, int count,
+                const std::array<bool, BasstraEngine::stringCount>& held, std::uint8_t soloMask,
+                std::array<int, BasstraEngine::stringCount>& stringFor) const noexcept;
     void schedule(const Event& e) noexcept;
     void cancelEvents(int stringIndex, EventKind kind) noexcept;
     bool strikeQueued(int stringIndex) const noexcept;
@@ -325,35 +314,21 @@ private:
 
     std::unique_ptr<BasstraEngine> guitar;
     BasstraControls current;
-    // The main wheel bends the last struck string rather than moving an arm.
-    bool fingerWheel() const noexcept
-    {
-        return current.fingerBendWheel || current.circuit.guitar == BassCircuit::Guitar::tele;
-    }
     double sampleRate = 48000.0;
     double outputGain = 1.0;
     protocodus::OutputStage<1> limiter;
-    double compressorTarget = 0.0;
-    double compressorMix = 0.0;
-    double compressorSmooth = 0.0;
-    double compressorAttack = 0.0;
-    double compressorRelease = 0.0;
-    double compressorEnvelope = 0.0;
     Articulation latched = Articulation::sustain;
     Stroke strokes = Stroke::alternate;
     bool damping = false;
-    bool fingers = false; // plucking with the fingers, not the pick
+    bool fingers = true; // plucking with the fingers, not the pick
     std::uint8_t solo = 0;
 
     std::array<StringState, BasstraEngine::stringCount> strings {};
     std::array<double, 16> channelBend {};
-    // The arm, followed between channel 1's bend messages (playPitchBend).
+    // Channel 1's wheel pulls the last plucked string (controlUpdate).
     int lastPickedString = -1;
     double mainWheelPosition = 0.0;
     double pullRise = 1.0, pullRelease = 1.0;
-    double armFrom = 0.0, armTo = 0.0, armNow = 0.0;
-    std::int64_t armStart = 0, armLength = 0;
-    std::int64_t lastArmMessage = -1;
     double wheel = 0.0;        // the mod wheel, 0 to 1
     double wheelTarget = 0.0;
     double palmOffset = 0.0;   // this stroke's palm pressure off the Palm control

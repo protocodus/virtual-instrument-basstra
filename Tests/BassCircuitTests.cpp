@@ -1,16 +1,15 @@
-// The Stratocaster and Telecaster circuits against independent circuit math. The expected
-// response is the analog network solved by complex impedances (each coil as a
-// Thevenin source, node X by Millman's theorem, the Volume pot as a loaded
-// divider), not by the engine's state-space form. Ramp invariance makes the
-// discrete response the analog response seen through the linear-interpolation
-// kernel, summed over its spectral images:
+// The P bass's passive circuit against independent circuit math. The
+// expected response is the analog network solved by complex impedances (the
+// coil as a Thevenin source, node X by Millman's theorem, the Volume pot as a
+// loaded divider), not by the engine's state-space form. Ramp invariance
+// makes the discrete response the analog response seen through the
+// linear-interpolation kernel, summed over its spectral images:
 //
 //   H(e^jwT) = sum_k Ha(j(w + k ws)) sinc^2((w + k ws) T / 2).
 #include "DSP/BassCircuit.h"
 
 #include <algorithm>
 #include <cmath>
-#include <iterator>
 #include <complex>
 #include <cstdio>
 #include <vector>
@@ -19,7 +18,6 @@ namespace
 {
 using basstra::BassCircuit;
 using Complex = std::complex<double>;
-using Position = BassCircuit::Position;
 
 int failures = 0;
 
@@ -34,111 +32,34 @@ void check(bool condition, const char* what)
 
 constexpr double pi = 3.14159265358979323846;
 
-// The wiring as the guitar has it, written out independently of the engine:
-// which coils and which tones each switch position joins to the Volume pot.
-struct Selection
-{
-    bool coil[3]; // neck, middle, bridge
-    bool tone[2]; // Tone 1, Tone 2
-};
-
-Selection selectionFor(BassCircuit::Guitar guitar, Position position)
-{
-    if (guitar == BassCircuit::Guitar::tele)
-        switch (position)
-        {
-            case Position::bridge: return {{false, false, true}, {true, false}};
-            case Position::bridgeNeck: return {{true, false, true}, {true, false}};
-            case Position::neck: return {{true, false, false}, {true, false}};
-            default: return {};
-        }
-    switch (position)
-    {
-        case Position::bridge: return {{false, false, true}, {false, false}};
-        case Position::bridgeMiddle: return {{false, true, true}, {false, true}};
-        case Position::middle:
-        case Position::bridgeNeck: return {{false, true, false}, {false, true}};
-        case Position::middleNeck: return {{true, true, false}, {true, true}};
-        case Position::neck: return {{true, false, false}, {true, false}};
-    }
-    return {};
-}
-
-Selection selectionFor(const BassCircuit::Controls& controls)
-{
-    return selectionFor(controls.guitar, controls.position);
-}
-
-struct CoilValues
-{
-    double ohms, henries, farads, eddyOhms;
-};
-
-CoilValues coilValues(BassCircuit::Guitar guitar, int coil)
-{
-    if (guitar == BassCircuit::Guitar::tele && coil == 0)
-        return {BassCircuit::teleNeckOhms, BassCircuit::teleNeckHenries,
-                BassCircuit::teleNeckFarads, BassCircuit::teleNeckEddyOhms};
-    if (guitar == BassCircuit::Guitar::tele && coil == 2)
-        return {BassCircuit::teleBridgeOhms, BassCircuit::teleBridgeHenries,
-                BassCircuit::teleBridgeFarads, BassCircuit::teleBridgeEddyOhms};
-    return {BassCircuit::coilOhms, BassCircuit::coilHenries, BassCircuit::coilFarads,
-            BassCircuit::eddyOhms};
-}
-
-// Analog transfer from coil `input`'s induced voltage to the jack, with the
+// Analog transfer from the coil's induced voltage to the jack, with the
 // contact and pot-end resistances given explicitly so the ideal 0 Ohm network
 // can be compared.
-Complex analogResponse(const BassCircuit::Controls& controls, int input,
-                       Complex s,
+Complex analogResponse(const BassCircuit::Controls& controls, Complex s,
                        double contactOhms = BassCircuit::contactOhms,
                        double potEndOhms = BassCircuit::potEndOhms)
 {
-    const Selection selection = selectionFor(controls);
-    if (!selection.coil[input])
-        return 0.0;
-    const double toneFarads = controls.guitar == BassCircuit::Guitar::tele
-        ? BassCircuit::teleToneFarads : BassCircuit::toneFarads;
-
     const double volume = BassCircuit::audioTaper(controls.volume);
     const double top = (1.0 - volume) * BassCircuit::potOhms + potEndOhms;
     const double bottom = volume * BassCircuit::potOhms + potEndOhms;
     const Complex jack = 1.0
-        / (s * BassCircuit::cableFarads + 1.0 / bottom
-           + 1.0 / BassCircuit::ampInputOhms);
+        / (s * BassCircuit::cableFarads + 1.0 / bottom + 1.0 / BassCircuit::ampInputOhms);
 
-    // Millman: node X = sum(source admittance * source) / sum(admittance),
-    // each coil a Thevenin source.
-    Complex admittance = 1.0 / (top + jack);
-    Complex sourceCurrent = 0.0;
-    for (int k = 0; k < 3; ++k)
-        if (selection.coil[k])
-        {
-            const CoilValues c = coilValues(controls.guitar, k);
-            const Complex coilSeries = c.ohms + s * c.henries;
-            const Complex winding = 1.0 / (s * c.farads + 1.0 / c.eddyOhms);
-            const Complex theveninImpedance = coilSeries * winding / (coilSeries + winding);
-            const Complex theveninGain = winding / (coilSeries + winding);
-            const Complex branch
-                = 1.0 / (theveninImpedance + contactOhms);
-            admittance += branch;
-            if (k == input)
-                sourceCurrent += branch * theveninGain;
-        }
-    const double toneRotation[2] = {controls.toneNeck, controls.toneMiddle};
-    for (int t = 0; t < 2; ++t)
-        if (selection.tone[t])
-            admittance += 1.0
-                / (contactOhms
-                   + BassCircuit::audioTaper(toneRotation[t])
-                       * BassCircuit::potOhms
-                   + 1.0 / (s * toneFarads));
-    const Complex nodeX = sourceCurrent / admittance;
+    const Complex coilSeries = BassCircuit::coilOhms + s * BassCircuit::coilHenries;
+    const Complex winding = 1.0 / (s * BassCircuit::coilFarads + 1.0 / BassCircuit::eddyOhms);
+    const Complex theveninImpedance = coilSeries * winding / (coilSeries + winding);
+    const Complex theveninGain = winding / (coilSeries + winding);
+    const Complex branch = 1.0 / (theveninImpedance + contactOhms);
+    const Complex tone = 1.0
+        / (contactOhms + BassCircuit::audioTaper(controls.tone) * BassCircuit::potOhms
+           + 1.0 / (s * BassCircuit::toneFarads));
+    // Millman: node X = source admittance * source over all admittances.
+    const Complex nodeX = branch * theveninGain / (branch + tone + 1.0 / (top + jack));
     return nodeX * jack / (top + jack);
 }
 
-Complex expectedDiscrete(const BassCircuit::Controls& controls, int input,
-                         double frequency, double sampleRate)
+Complex expectedDiscrete(const BassCircuit::Controls& controls, double frequency,
+                         double sampleRate)
 {
     const double omega = 2.0 * pi * frequency;
     const double omegaS = 2.0 * pi * sampleRate;
@@ -148,25 +69,20 @@ Complex expectedDiscrete(const BassCircuit::Controls& controls, int input,
         const double w = omega + k * omegaS;
         const double x = w / (2.0 * sampleRate);
         const double kernel = std::sin(x) / x;
-        sum += analogResponse(controls, input, Complex(0.0, w)) * kernel
-            * kernel;
+        sum += analogResponse(controls, Complex(0.0, w)) * kernel * kernel;
     }
     return sum;
 }
 
-std::vector<double> impulseResponse(const BassCircuit::Controls& controls,
-                                    int input, double sampleRate, int length)
+std::vector<double> impulseResponse(const BassCircuit::Controls& controls, double sampleRate,
+                                    int length)
 {
     BassCircuit circuit;
     circuit.setControls(controls);
     circuit.prepare(sampleRate);
     std::vector<double> response(static_cast<size_t>(length));
     for (int i = 0; i < length; ++i)
-    {
-        double e[3] = {0.0, 0.0, 0.0};
-        e[input] = i == 0 ? 1.0 : 0.0;
-        response[static_cast<size_t>(i)] = circuit.process(e[0], e[1], e[2]);
-    }
+        response[static_cast<size_t>(i)] = circuit.process(i == 0 ? 1.0 : 0.0);
     return response;
 }
 
@@ -199,108 +115,92 @@ void testTaper()
 
 void testAgainstAnalogMath(double sampleRate)
 {
-    const Position positions[] = {Position::bridge, Position::bridgeMiddle,
-                                  Position::middle, Position::middleNeck,
-                                  Position::neck, Position::bridgeNeck};
-    struct Knobs
-    {
-        double volume, toneNeck, toneMiddle;
-    };
-    const Knobs knobs[] = {{1.0, 1.0, 1.0}, {0.7, 0.5, 1.0},
-                           {0.4, 1.0, 0.0}, {1.0, 0.0, 0.3},
-                           {0.05, 0.8, 0.6}};
-    const double frequencies[] = {40.0,   120.0,  300.0,  700.0,
-                                  1500.0, 3000.0, 4500.0, 6000.0,
-                                  8000.0, 11000.0, 16000.0};
-    // Slowest pole: a Tone pot at 10 with its 0.1 uF, 25 ms. Two seconds
+    const double knobs[][2] = {{1.0, 1.0}, {0.7, 0.5}, {0.4, 0.0}, {1.0, 0.3}, {0.05, 0.8}};
+    const double frequencies[] = {40.0,   120.0,  300.0,  700.0,   1500.0, 3000.0,
+                                  4500.0, 6000.0, 8000.0, 11000.0, 16000.0};
+    // Slowest pole: the Tone pot at 10 with its 0.047 uF, 12 ms. Two seconds
     // leaves its tail below double precision.
     const int length = static_cast<int>(2.0 * sampleRate);
-
-    const Position telePositions[] = {Position::bridge, Position::bridgeNeck, Position::neck};
     double worst = 0.0;
-    for (const auto guitar : {BassCircuit::Guitar::strat, BassCircuit::Guitar::tele})
-    for (Position position : positions)
-        for (const Knobs& k : knobs)
+    for (const auto& k : knobs)
+    {
+        BassCircuit::Controls controls;
+        controls.volume = k[0];
+        controls.tone = k[1];
+        const auto response = impulseResponse(controls, sampleRate, length);
+        for (double f : frequencies)
         {
-            if (guitar == BassCircuit::Guitar::tele
-                && std::find(std::begin(telePositions), std::end(telePositions), position)
-                    == std::end(telePositions))
+            if (f >= 0.45 * sampleRate)
                 continue;
-            BassCircuit::Controls controls;
-            controls.guitar = guitar;
-            controls.position = position;
-            controls.volume = k.volume;
-            controls.toneNeck = k.toneNeck;
-            controls.toneMiddle = k.toneMiddle;
-            for (int input = 0; input < 3; ++input)
-            {
-                const auto response
-                    = impulseResponse(controls, input, sampleRate, length);
-                const bool connected = selectionFor(controls).coil[input];
-                for (double f : frequencies)
-                {
-                    if (f >= 0.45 * sampleRate)
-                        continue;
-                    const Complex got = dtft(response, f, sampleRate);
-                    if (!connected)
-                    {
-                        check(std::abs(got) == 0.0,
-                              "a coil the switch leaves out reaches nothing");
-                        continue;
-                    }
-                    const Complex want
-                        = expectedDiscrete(controls, input, f, sampleRate);
-                    const double error = std::abs(got - want) / std::abs(want);
-                    worst = error > worst ? error : worst;
-                }
-            }
+            const Complex got = dtft(response, f, sampleRate);
+            const Complex want = expectedDiscrete(controls, f, sampleRate);
+            worst = std::max(worst, std::abs(got - want) / std::abs(want));
         }
-    std::printf("%.0f Hz: worst relative error against the analog network "
-                "%.3g\n",
-                sampleRate, worst);
+    }
+    std::printf("%.0f Hz: worst relative error against the analog network %.3g\n", sampleRate,
+                worst);
     check(worst < 1e-6, "discrete circuit matches the analog network");
 }
 
 // The 1 Ohm contacts and pot ends are a numerical convention; against an
 // ideal 0 Ohm network they must not be audible anywhere in the band, at the
-// knob ends where they matter most included. They measure 0.0043 dB at worst;
-// 0.01 dB is two orders under any audible level difference.
+// knob ends where they matter most included; 0.01 dB is two orders under any
+// audible level difference.
 void testConventionsAreInaudible()
 {
     double worstDb = 0.0;
-    for (int p = 0; p < 5; ++p)
+    for (double volume : {1.0, 0.5})
         for (double tone : {1.0, 0.0})
         {
             BassCircuit::Controls controls;
-            controls.position = static_cast<Position>(p);
-            controls.volume = 1.0;
-            controls.toneNeck = tone;
-            controls.toneMiddle = tone;
-            const Selection selection = selectionFor(controls);
-            for (int input = 0; input < 3; ++input)
+            controls.volume = volume;
+            controls.tone = tone;
+            for (double f = 20.0; f < 20000.0; f *= 1.25)
             {
-                if (!selection.coil[input])
-                    continue;
-                for (double f = 20.0; f < 20000.0; f *= 1.25)
-                {
-                    const Complex s(0.0, 2.0 * pi * f);
-                    const Complex real = analogResponse(controls, input, s);
-                    const Complex ideal
-                        = analogResponse(controls, input, s, 0.0, 0.0);
-                    const double db
-                        = std::abs(20.0 * std::log10(std::abs(real / ideal)));
-                    worstDb = db > worstDb ? db : worstDb;
-                }
+                const Complex s(0.0, 2.0 * pi * f);
+                const double db = std::abs(20.0 * std::log10(std::abs(
+                    analogResponse(controls, s) / analogResponse(controls, s, 0.0, 0.0))));
+                worstDb = std::max(worstDb, db);
             }
         }
-    std::printf("convention resistances move the response by at most "
-                "%.2g dB\n",
-                worstDb);
+    std::printf("convention resistances move the response by at most %.2g dB\n", worstDb);
     check(worstDb < 0.01, "convention resistances are inaudible");
 }
 
-// Knob and switch moves keep every state physical: the output stays finite
-// and bounded while all controls are swept under a full-scale input.
+// The knobs do what a P bass's do. With both at 10 the pots, the cable and
+// the amp damp the coil's resonance flat: the response stays within 1 dB
+// from 40 Hz to 2 kHz and falls 3 dB by 4 kHz. The Tone at 0 takes the top
+// away and leaves the bass; the Volume at 0 leaves nothing but what the
+// 1 Ohm pot end lets through.
+void testKnobs()
+{
+    const auto gainDb = [](double volume, double tone, double f) {
+        BassCircuit::Controls controls;
+        controls.volume = volume;
+        controls.tone = tone;
+        return 20.0 * std::log10(std::abs(analogResponse(controls, Complex(0.0, 2.0 * pi * f))));
+    };
+    const double reference = gainDb(1.0, 1.0, 100.0);
+    double flat = 0.0;
+    for (double f = 40.0; f <= 2000.0; f *= 1.05)
+        flat = std::max(flat, std::abs(gainDb(1.0, 1.0, f) - reference));
+    double corner = 2000.0;
+    while (corner < 20000.0 && gainDb(1.0, 1.0, corner) > reference - 3.0)
+        corner *= 1.005;
+    std::printf("knobs at 10: within %.2f dB from 40 Hz to 2 kHz, 3 dB down at %.0f Hz\n", flat,
+                corner);
+    check(flat < 1.0 && corner > 3000.0 && corner < 5000.0,
+          "with both knobs at 10 the loaded coil is flat to 2 kHz and rolls off above");
+    const double cut = gainDb(1.0, 1.0, 2000.0) - gainDb(1.0, 0.0, 2000.0);
+    const double bass = gainDb(1.0, 1.0, 100.0) - gainDb(1.0, 0.0, 100.0);
+    std::printf("Tone at 0 takes %.1f dB off 2 kHz and %.2f dB off 100 Hz\n", cut, bass);
+    check(cut > 15.0, "the Tone at 0 takes the top away");
+    check(std::abs(bass) < 1.0, "and leaves the bass");
+    check(gainDb(0.0, 1.0, 100.0) < -100.0, "the Volume at 0 is silent");
+}
+
+// Knob moves keep every state physical: the output stays finite and bounded
+// while both knobs are swept under a full-scale input.
 void testMovingControls()
 {
     BassCircuit circuit;
@@ -318,17 +218,12 @@ void testMovingControls()
         if (i % 64 == 0)
         {
             controls.volume = next();
-            controls.toneNeck = next();
-            controls.toneMiddle = next();
-            if (i % 4096 == 0)
-                controls.position = static_cast<Position>(
-                    static_cast<int>(next() * 5.0) % 5);
+            controls.tone = next();
             circuit.setControls(controls);
         }
-        const double e = std::sin(2.0 * pi * 330.0 * i / 44100.0);
-        const double y = circuit.process(e, -0.7 * e, 0.4 * e);
+        const double y = circuit.process(std::sin(2.0 * pi * 110.0 * i / 44100.0));
         finite = finite && std::isfinite(y);
-        peak = std::abs(y) > peak ? std::abs(y) : peak;
+        peak = std::max(peak, std::abs(y));
     }
     check(finite, "output stays finite while controls move");
     // A passive network cannot gain more than its resonance allows; a 1 V
@@ -339,166 +234,10 @@ void testMovingControls()
 void testDeterminism()
 {
     BassCircuit::Controls controls;
-    controls.position = Position::middleNeck;
     controls.volume = 0.8;
-    const auto first = impulseResponse(controls, 1, 48000.0, 4096);
-    const auto second = impulseResponse(controls, 1, 48000.0, 4096);
-    check(first == second, "the same input gives the same bits");
-}
-
-// A pickup alone on the bench, as Zollner measured them ("Physics of the
-// Electric Guitar", 5.15): its wire and inductance in series, and across its
-// terminals its winding capacitance, its loss and whatever loads it.
-struct BenchCoil
-{
-    double ohms, henries, farads, lossOhms;
-};
-
-// The peak of the impedance at its terminals with loadFarads across them,
-// dB re 1 kOhm.
-double impedancePeakDb(const BenchCoil& coil, double loadFarads)
-{
-    double peak = 0.0;
-    for (double f = 1000.0; f < 20000.0; f += 1.0)
-    {
-        const Complex s(0.0, 2.0 * pi * f);
-        const Complex admittance = 1.0 / coil.lossOhms + s * (coil.farads + loadFarads)
-            + 1.0 / (coil.ohms + s * coil.henries);
-        peak = std::max(peak, 1.0 / std::abs(admittance));
-    }
-    return 20.0 * std::log10(peak / 1000.0);
-}
-
-// The peak of the voltage it gives into loadOhms and loadFarads, over what
-// it gives at low frequency, dB.
-double loadedPeakDb(const BenchCoil& coil, double loadOhms, double loadFarads)
-{
-    const auto volts = [&](double f) {
-        const Complex s(0.0, 2.0 * pi * f);
-        return std::abs(1.0 / (1.0 + (coil.ohms + s * coil.henries)
-                                         * (1.0 / coil.lossOhms + 1.0 / loadOhms
-                                            + s * (coil.farads + loadFarads))));
-    };
-    double peak = 0.0;
-    for (double f = 1000.0; f < 20000.0; f += 1.0)
-        peak = std::max(peak, volts(f));
-    return 20.0 * std::log10(peak / volts(20.0));
-}
-
-// The coils' losses against the pickups they were read from, each sheet's
-// curves traced from its figure. An earlier check held the Strat's loss to
-// 2.5 to 5 dB off the un-toned bridge's peak, which is what 220 kOhm did and
-// no measurement; these hold the losses to Zollner's.
-void testCoilLossesAgainstMeasurements()
-{
-    // The sheets load each pickup as a guitar does: both pots and the amp.
-    const double loadOhms = 1.0 / (2.0 / BassCircuit::potOhms + 1.0 / BassCircuit::ampInputOhms);
-
-    // His Strat-72 with the Strat's loss: the impedance peaks unloaded and
-    // with 450 and 750 pF, and the loaded peaks with those two cables.
-    const BenchCoil strat {5880.0, 2.19, 133e-12, BassCircuit::eddyOhms};
-    const double stratImpedance[3] = {impedancePeakDb(strat, 0.0), impedancePeakDb(strat, 450e-12),
-                                      impedancePeakDb(strat, 750e-12)};
-    const double stratLoaded[2] = {loadedPeakDb(strat, loadOhms, 450e-12),
-                                   loadedPeakDb(strat, loadOhms, 750e-12)};
-    std::printf("Strat-72 with the Strat's loss: impedance peaks %.2f, %.2f, %.2f dB re 1 kOhm "
-                "(sheet 57.38, 51.88, 49.56); loaded peaks %.2f, %.2f dB (sheet 3.76, 4.75)\n",
-                stratImpedance[0], stratImpedance[1], stratImpedance[2], stratLoaded[0],
-                stratLoaded[1]);
-    check(std::abs(stratImpedance[0] - 57.38) < 0.15 && std::abs(stratImpedance[1] - 51.88) < 0.15
-              && std::abs(stratImpedance[2] - 49.56) < 0.15,
-          "the Strat coil's loss gives the measured Strat's impedance peaks");
-    check(std::abs(stratLoaded[0] - 3.76) < 0.15 && std::abs(stratLoaded[1] - 4.75) < 0.15,
-          "the Strat coil's loss gives the measured Strat's loaded peaks");
-
-    // His Tele-52 neck, under its cover, with the Tele neck's loss.
-    const BenchCoil teleNeck {7630.0, 2.45, BassCircuit::teleNeckFarads,
-                              BassCircuit::teleNeckEddyOhms};
-    const double neckImpedance[3] = {impedancePeakDb(teleNeck, 0.0),
-                                     impedancePeakDb(teleNeck, 450e-12),
-                                     impedancePeakDb(teleNeck, 750e-12)};
-    std::printf("Tele-52 neck with the Tele neck's loss: impedance peaks %.2f, %.2f, %.2f dB re "
-                "1 kOhm (sheet 49.08, 45.92, 44.49)\n",
-                neckImpedance[0], neckImpedance[1], neckImpedance[2]);
-    check(std::abs(neckImpedance[0] - 49.08) < 0.25 && std::abs(neckImpedance[1] - 45.92) < 0.25
-              && std::abs(neckImpedance[2] - 44.49) < 0.25,
-          "the Tele neck coil's loss gives the measured covered coil's impedance peaks");
-
-    // The Tele's bridge coil: its plate takes about 1 dB off the loaded peak
-    // its rods alone would leave (5.1, Fig. 5.1.4).
-    for (const double cable : {450e-12, 700e-12})
-    {
-        BenchCoil bridge {BassCircuit::teleBridgeOhms, BassCircuit::teleBridgeHenries,
-                          BassCircuit::teleBridgeFarads, BassCircuit::teleBridgeEddyOhms};
-        const double plated = loadedPeakDb(bridge, loadOhms, cable);
-        bridge.lossOhms = BassCircuit::eddyOhms;
-        const double bare = loadedPeakDb(bridge, loadOhms, cable);
-        std::printf("Tele bridge coil with %.0f pF: its plate takes %.2f dB off the loaded peak\n",
-                    cable * 1e12, bare - plated);
-        check(std::abs(bare - plated - 1.0) < 0.15, "the Tele bridge coil's plate takes 1 dB off its peak");
-    }
-}
-
-// The Strat's positions on a Telecaster play its 3-way on their side of the
-// switch, and its own both-coils position on a Strat plays the middle coil.
-void testSwitchMapping()
-{
-    const auto same = [](BassCircuit::Guitar g, Position a, Position b) {
-        BassCircuit::Controls x, y;
-        x.guitar = y.guitar = g;
-        x.position = a;
-        y.position = b;
-        for (int input = 0; input < 3; ++input)
-            if (impulseResponse(x, input, 48000.0, 2048) != impulseResponse(y, input, 48000.0, 2048))
-                return false;
-        return true;
-    };
-    using G = BassCircuit::Guitar;
-    check(same(G::tele, Position::bridgeMiddle, Position::bridge), "Tele: position 2 of 5 is the bridge");
-    check(same(G::tele, Position::middle, Position::bridgeNeck), "Tele: the middle is both coils");
-    check(same(G::tele, Position::middleNeck, Position::neck), "Tele: position 4 of 5 is the neck");
-    check(same(G::strat, Position::bridgeNeck, Position::middle), "Strat: no neck-and-bridge position");
-}
-
-// The Tele's bridge coil, at 3.8 H against the neck's 2.4, is the darker of
-// the two at the jack with every knob at 10: the master Tone's 250 kOhm hangs
-// on it in every position, which leaves neither coil much of a peak, so
-// compare where each falls 3 dB under its level at 500 Hz. Its master Tone
-// at 0 cuts 4 kHz on every position.
-void testTeleVoicing()
-{
-    BassCircuit::Controls controls;
-    controls.guitar = BassCircuit::Guitar::tele;
-    const auto cornerHz = [&](Position position, int input) {
-        controls.position = position;
-        controls.toneNeck = 1.0;
-        const auto gain = [&](double f) {
-            return std::abs(analogResponse(controls, input, Complex(0.0, 2.0 * pi * f)));
-        };
-        const double reference = gain(500.0);
-        double f = 500.0;
-        while (f < 20000.0 && gain(f) > reference / std::sqrt(2.0))
-            f *= 1.005;
-        return f;
-    };
-    const double bridge = cornerHz(Position::bridge, 2), neck = cornerHz(Position::neck, 0);
-    std::printf("Tele -3 dB corners at the jack: bridge %.0f Hz, neck %.0f Hz\n", bridge, neck);
-    check(bridge < neck, "Tele: the bridge coil is the darker");
-    check(bridge > 2500.0 && neck < 12000.0, "Tele: corners where single coils of this inductance sit");
-    for (Position position : {Position::bridge, Position::bridgeNeck, Position::neck})
-    {
-        controls.position = position;
-        const int input = position == Position::neck ? 0 : 2;
-        const Complex s(0.0, 2.0 * pi * 4000.0);
-        controls.toneNeck = 1.0;
-        const double open = std::abs(analogResponse(controls, input, s));
-        controls.toneNeck = 0.0;
-        const double closed = std::abs(analogResponse(controls, input, s));
-        check(20.0 * std::log10(open / closed) > 15.0, "Tele: master Tone works on every position");
-        controls.toneMiddle = 0.0;
-        check(std::abs(analogResponse(controls, input, s)) == closed, "Tele: no second Tone");
-        controls.toneMiddle = 1.0;
-    }
+    controls.tone = 0.6;
+    check(impulseResponse(controls, 48000.0, 4096) == impulseResponse(controls, 48000.0, 4096),
+          "the same input gives the same bits");
 }
 
 } // namespace
@@ -510,11 +249,9 @@ int main()
     testAgainstAnalogMath(48000.0);
     testAgainstAnalogMath(96000.0);
     testConventionsAreInaudible();
+    testKnobs();
     testMovingControls();
     testDeterminism();
-    testCoilLossesAgainstMeasurements();
-    testSwitchMapping();
-    testTeleVoicing();
     if (failures == 0)
         std::printf("BassCircuit: all checks passed\n");
     return failures == 0 ? 0 : 1;
