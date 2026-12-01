@@ -2,7 +2,8 @@
 
 The owner agreed this scope on 2026-12-01, from the proposal "Basstra:
 proposal for the electric bass" (a Claude Doc shared in the project), taking
-every recommendation and then adding a basic built-in amp.
+every recommendation and then adding a built-in amp, raised the same day to a
+high-quality modelled amp, cab, microphones and room shared with Electry.
 
 ## What Basstra is
 
@@ -18,10 +19,10 @@ work.
 | # | Decision | Chosen |
 | --- | --- | --- |
 | 1 | Launch lineup | Four basses: P (split coil, 34 in), J (two single coils, 34 in), Active (humbucker and 9 V preamp, 34 in), Short (hollow violin-shaped body, two pickups, 30 in) |
-| 2 | Built-in amp | A basic built-in amp (owner, 2026-12-01: "ok lets add basic builtin amp"), replacing the recommended direct-only output |
+| 2 | Built-in amp | A high-quality amp shared with Electry (owner, 2026-12-01, superseding "ok lets add basic builtin amp"): "HIGH QUALITY amp, circuit-modelled after real popular amps (3 models are enough) and cabs - if we can avoid IR, it is better, we should be able to model amp + room + mics (angle, position, distance, type) for each channel LR"; the room "a nice, cozy, living-room like studio with amazing acoustics" |
 | 3 | Front end | Rack-first (standard P4), the code ready for a plug-in |
 | 4 | Panel names | Generic: P, J, Active, Short |
-| 5 | Panel layout | Electry's layout with a bass on it; with the amp, the 11U layout with Amp and Cab sections (Pencil Option C) |
+| 5 | Panel layout | Electry's layout with a bass on it; with the amp, the 11U layout with Amp and Cab sections (Pencil Option C), to grow Mic and Room sections for the amp of decision 2 |
 | 6 | Repository | `protocodus/virtual-instrument-basstra`, public (owner, 2026-12-01: "make the repo public"); nothing reaches `main` until the owner approves |
 
 ## On every bass
@@ -69,8 +70,12 @@ ring; MPE channels 2-16 each own a string; Lookahead as Electry.
 5. **The bassist's hands.** Fingering on 4 or 5 strings, the keyswitch map,
    styles and controllers; the portfolio's parameter reach, matrix, fuzz and
    CPU tests.
-6. **The basic amp.** A preamp, tone stack and cabinet after the jack, each
-   from a documented circuit or measurement.
+6. **The amp.** Three bass amps circuit-modelled from their published
+   schematics, their cabinets, and the studio room with two microphones
+   (type, distance, position and angle for each of the left and right
+   channels), all modelled rather than convolved. The amp, cab, mic and room
+   core is shared with Electry, which builds it for guitar; Basstra adds
+   its own three amps and cabs.
 7. **The Rack device.** The 11U panel, patches, the README demos and local
    checks; a `d1` build for the owner to play in Reason.
 8. **Release.** An `f1` build, the Shop copy and images, and the website page.
