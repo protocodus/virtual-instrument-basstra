@@ -71,7 +71,7 @@ constexpr int soloKey(int s)
     return BasstraPerformer::firstSoloKey + s;
 }
 // Kept for what the plan brings later (BasstraPerformer.h): nothing yet.
-constexpr int reservedKeys[] = {10, 13, 14, 16};
+constexpr int reservedKeys[] = {9, 11, 14, 15, 17, 22};
 
 double hzOf(int note)
 {
@@ -1886,8 +1886,8 @@ void testSoloStrings()
               "a chord fills the soloed strings and the rest plays on the others");
     }
     {
-        // Not latching: a solo lasts while its key is held; 16 (the B's,
-        // kept for five strings) and 21 (A0, a note) are no solo keys.
+        // Not latching: a solo lasts while its key is held; 17 and 22 are
+        // no solo keys.
         auto p = makePerformer();
         p->noteOn(0, soloKey(0), 1);
         p->noteOn(0, soloKey(1), 1);
@@ -1905,16 +1905,16 @@ void testSoloStrings()
         const bool notToggled = p->soloStrings() == 1;
         p->noteOff(0, soloKey(0));
         p->noteOn(0, soloKey(2), 1);
-        p->noteOn(0, 16, 1);
-        p->noteOn(0, 21, 1);
+        p->noteOn(0, 17, 1);
+        p->noteOn(0, 22, 1);
         render(*p, 0.01);
         const bool othersIgnored = p->soloStrings() == 4;
-        p->noteOff(0, 21);
-        p->noteOff(0, 16);
+        p->noteOff(0, 22);
+        p->noteOff(0, 17);
         p->noteOff(0, soloKey(2));
         render(*p, 0.01);
         check(both && oneLeft && released && notToggled && othersIgnored && p->soloStrings() == 0,
-              "a solo key solos its string only while held, and 16 and 21 solo nothing");
+              "a solo key solos its string only while held, and 17 and 22 do nothing");
         p->noteOn(0, 43, 100); // after the solo keys let go, the note plays where it would
         render(*p, 0.05);
         check(stringOf(*p, 43) == 3, "a released solo no longer steers notes");
@@ -2073,19 +2073,13 @@ double centsFrom(const std::vector<float>& x, double fs, double wanted)
     return at;
 }
 
-// Every key of a piano, A0 to C8, sounds at its own pitch, those under the
-// E's on the E made longer and those over the G's 20th fret on the G made
-// shorter; every key above C8, and every reserved keyswitch, sounds
-// nothing. A note under 40 is read at its second partial,
+// Every key from 23 to 63 sounds at its own pitch, those under the E's on
+// the E slackened to them; every key above the compass, and every reserved
+// keyswitch, sounds nothing. A note under 40 is read at its second partial,
 // which 0.3 s places closer than its fundamental and the string's stiffness
 // barely moves.
 void testEveryKey()
 {
-    // The owner's rule for every device (the Rack repository's
-    // rack-extension skill), pinned here so that narrowing the key range
-    // fails the build instead of narrowing this test with it.
-    static_assert(BasstraPerformer::lowestKey == 21 && BasstraPerformer::highestKey == 108,
-                  "every piano key, A0 to C8, sounds");
     for (const double fs : {44100.0, 48000.0, 96000.0})
         for (int note = BasstraPerformer::lowestKey; note <= BasstraPerformer::highestKey; ++note)
         {
@@ -2532,10 +2526,7 @@ double peakCentsFrom(const std::vector<float>& x, double fs, double startSeconds
 }
 
 // Every key in tune at the ordinary stroke once its attack has passed, as
-// harmonics, under the full palm and while the palm moves. A key past the
-// compass plays on a G shorter than its 20th fret's, which has lost its
-// sound by 0.35 s (C7, 96, stands over 60 dB under its first 0.1 s), so it
-// is read over 0.12 to 0.32 s, as Electry reads its keys past its frets.
+// harmonics, under the full palm and while the palm moves.
 void testAllTonesTuned()
 {
     auto p = makePerformer();
@@ -2545,16 +2536,15 @@ void testAllTonesTuned()
     {
         p->reset();
         p->noteOn(0, note, 77);
-        const bool past = note > BasstraPerformer::highestNote;
-        const auto y = render(*p, past ? 0.35 : 0.85);
-        const double err = std::abs(peakCentsFrom(y, rate, past ? 0.12 : 0.35, past ? 0.20 : 0.45, hzOf(note)));
+        const auto y = render(*p, 0.85);
+        const double err = std::abs(peakCentsFrom(y, rate, 0.35, 0.45, hzOf(note)));
         if (err > worstKey)
         {
             worstKey = err;
             worstNote = note;
         }
     }
-    std::printf("every key 21..108 at the ordinary stroke: %.2f cents worst (key %d)\n", worstKey, worstNote);
+    std::printf("every key 23..63 at the ordinary stroke: %.2f cents worst (key %d)\n", worstKey, worstNote);
     check(worstKey < 2.5, "every key is in tune");
 
     // A bass string's own partials stand off k times its fundamental where
@@ -2565,11 +2555,9 @@ void testAllTonesTuned()
     // ordinarily on its string and fret, and its choice of partial against
     // equal temperament: 2, 3, 4 or 6 times, never more than the 1.96 cents
     // a 3rd or 6th stands off it. The guitar's 4 cents less that leaves 2
-    // for the harmonic itself. The harmonics checked are the bass's own, on
-    // its four strings and 20 frets; a key past them plays on the G made
-    // shorter than any bass's (BasstraPerformer.h).
+    // for the harmonic itself.
     double worstChoice = 0.0, worstHarmonic = 0.0;
-    for (int note = 40; note <= BasstraPerformer::highestNote; ++note)
+    for (int note = 40; note <= BasstraPerformer::highestKey; ++note)
     {
         p->reset();
         p->noteOn(0, harmonicKey, 100);

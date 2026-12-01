@@ -15,14 +15,11 @@ bool inCompass(int note) noexcept
     return note >= BasstraPerformer::lowestNote && note <= BasstraPerformer::highestNote;
 }
 
-// A key past the compass has one string: the E made longer or the G
-// shorter.
+// A key under the compass has one string: the E made longer.
 bool stringTakes(int s, int note) noexcept
 {
     if (note < BasstraPerformer::lowestNote)
         return s == 0;
-    if (note > BasstraPerformer::highestNote)
-        return s == BasstraEngine::stringCount - 1;
     return note >= openNote[s] && note - openNote[s] <= BasstraPerformer::frets;
 }
 constexpr double scale = BassString::scaleMetres;
@@ -468,9 +465,9 @@ constexpr double jackToHost = 1.0 / BasstraPerformer::voltsAtFullScale;
 // The shared limiter's ceiling is -1.5 dBFS. Electry's owner asked for
 // ordinary playing at -11 VU with the limiter left out of it (2026-11-25),
 // which needs the ceiling at -0.5 dBFS: the bass's ordinary fingered notes
-// peak 9.6 dB over their reading, at -1.4 dBFS (BasstraLevels). A limiter's gain depends only on its input
-// over its ceiling, so the signal goes through it that much lower and comes
-// back up.
+// peak 9.6 dB over their reading, at -1.4 dBFS (BasstraLevels). A
+// limiter's gain depends only on its input over its ceiling, so the signal
+// goes through it that much lower and comes back up.
 constexpr float jackToLimiter =
     static_cast<float>(jackToHost * protocodus::OutputStage<1>::kCeiling / BasstraPerformer::outputCeiling);
 

@@ -26,6 +26,7 @@ work.
 | 6 | Repository | `protocodus/virtual-instrument-basstra`, public (owner, 2026-12-01: "make the repo public"); nothing reaches `main` until the owner approves |
 | 7 | Effects | None (owner, 2026-12-01: "i do nto want FX - just transparent limiter (as an insurance) + amp + cab sims. no rev, delay, nothing else"): after the amp and cab only a transparent safety limiter; the studio compressor Electry's engine brought goes |
 | 8 | Shared DSP | Reuse before writing (owner, 2026-12-01: "the goal is that we do not implement the same things over and over if we already have good quality ones"): whatever `protocodus/dsp-shared-lib` holds that the bass needs (the amp, cab, microphones and room, and any string, pickup, circuit or limiter code moved there from Electry or the Acu family), Basstra builds on rather than keeping a copy |
+| 9 | Key range | Only the keys a bass can play sound (owner, 2026-12-01: "basstra does not need to make all keys playing, only those physically possible on the bass"), against the portfolio's every-piano-key rule: MIDI 23 to 63, the five-string's low B to the G's 20th fret; the keys above are silent and those below are keyswitches |
 
 ## On every bass
 
@@ -44,21 +45,17 @@ is continuous from the end of the neck to the bridge.
 ## MIDI map
 
 Notes sound at concert pitch, from MIDI 28 (open E) or 23 (open B on five
-strings), and every piano key, A0 to C8, sounds at its own pitch past them
-(the owner's rule for every device, in the Rack repository's rack-extension
-skill). Keyswitches sit below A0, on MIDI 0 to 20:
+strings; until then the four-string's E slackened to the key) to 63 (the G's
+20th fret), and no others (decision 9). Keyswitches sit below, on MIDI 0 to
+22:
 
 | MIDI | Reason names | Group | Keys |
 | --- | --- | --- | --- |
-| 0-8 | C-2 to G#-2 | Articulation, latches | Normal, Ghost, Legato, Slide, Harmonic, Bend, Slide in, Vibrato, Half bend |
-| 9-13 | A-2 to C#-1 | Style, latches | Fingers, Thumb, Pick down, Pick alternate, Slap |
-| 14 | D-1 | Pop, held | Notes played while it is held are popped |
-| 15 | D#-1 | Damp, held | Both hands stop the strings |
-| 16-20 | E-1 to G#-1 | String solo, held | B (five strings only), E, A, D, G |
-
-The first map, on 0 to 22 with notes from 23, left A0 and A#0 silent; the
-21 keys under A0 hold every group but the Staccato latch, which a note's
-length plays (2026-12-01).
+| 0-9 | C-2 to A-2 | Articulation, latches | Normal, Ghost, Legato, Slide, Harmonic, Bend, Slide in, Vibrato, Half bend, Staccato |
+| 10-14 | A#-2 to D-1 | Style, latches | Fingers, Thumb, Pick down, Pick alternate, Slap |
+| 15 | D#-1 | Pop, held | Notes played while it is held are popped |
+| 16 | E-1 | Damp, held | Both hands stop the strings |
+| 17-21 | F-1 to A-1 | String solo, held | B (five strings only), E, A, D, G |
 
 Pitch wheel bends the last played string; mod wheel is the plucking hand's
 palm mute; channel pressure is vibrato; sustain pedal lets released notes

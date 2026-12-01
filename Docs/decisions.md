@@ -5,8 +5,7 @@ letter was, which letter the owner chose and what that choice licensed.
 Choices made by ear are recorded as chosen by ear.
 
 Basstra's scope and the owner's product decisions of 2026-12-01 are in
-[the plan](plans/basstra-plan-2026-12-01.md). No listening test has been run
-yet.
+[the plan](plans/basstra-plan-2026-12-01.md).
 
 ## 2026-12-01: idle strings rest under the hands
 
