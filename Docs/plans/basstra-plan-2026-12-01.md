@@ -24,6 +24,7 @@ work.
 | 4 | Panel names | Generic: P, J, Active, Short |
 | 5 | Panel layout | Electry's layout with a bass on it; with the amp, the 11U layout with Amp and Cab sections (Pencil Option C), to grow Mic and Room sections for the amp of decision 2 |
 | 6 | Repository | `protocodus/virtual-instrument-basstra`, public (owner, 2026-12-01: "make the repo public"); nothing reaches `main` until the owner approves |
+| 7 | Effects | None (owner, 2026-12-01: "i do nto want FX - just transparent limiter (as an insurance) + amp + cab sims. no rev, delay, nothing else"): after the amp and cab only a transparent safety limiter; the studio compressor Electry's engine brought goes |
 
 ## On every bass
 
