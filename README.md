@@ -15,7 +15,7 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 - **A bass now, not a guitar.** Electry 2.11.4's six-string engine (`f39d44e`), rebuilt for four roundwound strings (.105 to .045) on a 34 in scale, a bolt-on neck with its measured dead spots, a fixed bridge and a Precision split coil through its passive Volume and Tone. The guitar's strings, pickups and switching are gone; Volume and Tone are the bass's two knobs.
 - **Played with the fingers, as IDMT-SMT-Bass's three basses are.** The attack's brightness, dead notes, releases, harmonics and each string's level are read from those recordings (How it works).
-- **Idle strings rest under the hands.** Strings not being played no longer ring along through the neck and pull the note a few cents flat. The owner chose this; the check by ear is pending (`Docs/decisions.md`).
+- **Idle strings rest under the hands.** Strings not being played no longer ring along through the neck and pull the note a few cents flat. The owner chose this, and could not tell the two apart by ear (`Docs/decisions.md`).
 - **Open strings stop when let go.** The plucking hand comes back to rest on a released open string, as a bassist stops one; the low E no longer rings on as a harmonic.
 - **Every note in tune.** Every key from the low E to the G's 20th fret plays within 2.5 cents of equal temperament once its attack has passed, and each harmonic within 2 cents of the same partial plucked on its string.
 

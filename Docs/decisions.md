@@ -24,4 +24,8 @@ way); B, idle strings resting (`BasstraPerformer::restOnIdleStrings`), the
 same engine otherwise, level-matched on whole-file RMS. It was delivered on
 2026-12-01 and is not committed.
 
-**Verdict.** Pending the owner's listening. B is in the working engine.
+**Verdict.** Inconclusive by ear: on 2026-12-01 the owner could not tell
+A from B ("not sure a or b"). B stays, on the owner's card choice and the
+measurement above (B2 4.9 cents flat with the strings free, within 0.8
+resting), not on a preference by ear. The set's difference is small by
+design: a faint halo 5 to 10 dB under the held notes and a few cents.
