@@ -1,0 +1,81 @@
+# Basstra plan (2026-12-01)
+
+The owner agreed this scope on 2026-12-01, from the proposal "Basstra:
+proposal for the electric bass" (a Claude Doc shared in the project), taking
+every recommendation and then adding a basic built-in amp.
+
+## What Basstra is
+
+A physically modelled electric bass, Electry's sibling, aiming past IK
+Multimedia's MODO BASS 2 where a bass part is heard: the plucking contacts,
+the string hitting the frets, muting, and pickups and wiring taken from
+published measurements. It forks Electry 2.11.4's six-string engine
+(`f39d44e`) and rebuilds it at bass scale; Electry is not changed by this
+work.
+
+## Owner decisions
+
+| # | Decision | Chosen |
+| --- | --- | --- |
+| 1 | Launch lineup | Four basses: P (split coil, 34 in), J (two single coils, 34 in), Active (humbucker and 9 V preamp, 34 in), Short (hollow violin-shaped body, two pickups, 30 in) |
+| 2 | Built-in amp | A basic built-in amp (owner, 2026-12-01: "ok lets add basic builtin amp"), replacing the recommended direct-only output |
+| 3 | Front end | Rack-first (standard P4), the code ready for a plug-in |
+| 4 | Panel names | Generic: P, J, Active, Short |
+| 5 | Panel layout | Electry's layout with a bass on it; with the amp, the 11U layout with Amp and Cab sections (Pencil Option C) |
+| 6 | Repository | `protocodus/virtual-instrument-basstra`, public (owner, 2026-12-01: "make the repo public"); nothing reaches `main` until the owner approves |
+
+## On every bass
+
+- 4 strings (E A D G) or 5 (B E A D G); Drop D on the 4-string.
+- Fretless: the fingertip becomes the stop.
+- Flatwound or roundwound, new to old.
+
+## Playing styles
+
+Fingers (index and middle alternating, rest strokes), thumb (with the palm
+near the bridge), pick (down or alternate), slap (thumb over the end of the
+neck, the string hitting the top frets) and pop (a finger pulls the string up
+and lets it snap back). Velocity is force throughout. The plucking position
+is continuous from the end of the neck to the bridge.
+
+## MIDI map
+
+Notes sound at concert pitch, from MIDI 28 (open E) or 23 (open B on five
+strings). Keyswitches sit below, on MIDI 0 to 22:
+
+| MIDI | Reason names | Group | Keys |
+| --- | --- | --- | --- |
+| 0-9 | C-2 to A-2 | Articulation, latches | Normal, Ghost, Legato, Slide, Harmonic, Bend, Slide in, Vibrato, Half bend, Staccato |
+| 10-14 | A#-2 to D-1 | Style, latches | Fingers, Thumb, Pick down, Pick alternate, Slap |
+| 15 | D#-1 | Pop, held | Notes played while it is held are popped |
+| 16 | E-1 | Damp, held | Both hands stop the strings |
+| 17-21 | F-1 to A-1 | String solo, held | B (five strings only), E, A, D, G |
+
+Pitch wheel bends the last played string; mod wheel is the plucking hand's
+palm mute; channel pressure is vibrato; sustain pedal lets released notes
+ring; MPE channels 2-16 each own a string; Lookahead as Electry.
+
+## Build order
+
+1. **Clean fork.** The renamed six-string engine builds here and passes its
+   copied tests unchanged.
+2. **The P bass, fingers only.** Bass strings, neck and the split-coil
+   circuit; tuning, inharmonicity and decay checked against published
+   bass-string data. First listening set.
+3. **Fret contact.** The string hitting the frets, then thumb, pick, slap and
+   pop on top of it. Listening tests on clank and slap.
+4. **The other three basses.** J, Active and Short with their circuits; five
+   strings, fretless, flatwound and roundwound.
+5. **The bassist's hands.** Fingering on 4 or 5 strings, the keyswitch map,
+   styles and controllers; the portfolio's parameter reach, matrix, fuzz and
+   CPU tests.
+6. **The basic amp.** A preamp, tone stack and cabinet after the jack, each
+   from a documented circuit or measurement.
+7. **The Rack device.** The 11U panel, patches, the README demos and local
+   checks; a `d1` build for the owner to play in Reason.
+8. **Release.** An `f1` build, the Shop copy and images, and the website page.
+
+The fret contact is the main technical risk: Electry's string lumps its
+losses at the fret end and leaves a struck string free of the frets, so the
+collision needs the string's displacement at each fret it can touch and a
+contact that only pushes.

@@ -1,0 +1,98 @@
+cmake_minimum_required(VERSION 3.22)
+
+# Basstra: a physically modelled electric bass, Electry's sibling. The
+# JUCE-free engine and performer and their tools; there is no plug-in or
+# editor yet (Rack-first, standard P4).
+project(Basstra VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(BASSTRA_BUILD_TOOLS "Build the renderers and the level tool" ON)
+option(BASSTRA_ENABLE_SANITIZERS "Instrument the DSP, tests and tools with ASan and UBSan" OFF)
+option(BASSTRA_BUILD_FUZZER "Build BasstraDspFuzz as a Clang libFuzzer target" OFF)
+option(BASSTRA_REQUIRE_PYTHON_TESTS
+    "Fail to configure unless Python 3 is found for the Python checks (CI sets it)" OFF)
+
+if(BASSTRA_ENABLE_SANITIZERS OR BASSTRA_BUILD_FUZZER)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        message(FATAL_ERROR "Sanitizer builds need Clang or GCC")
+    endif()
+    add_compile_options(-fsanitize=address,undefined,float-cast-overflow
+        -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined,float-cast-overflow)
+endif()
+
+include(CTest)
+find_package(Threads REQUIRED)
+
+set(BASSTRA_DSP_SOURCES
+    Source/DSP/BassBridge.cpp
+    Source/DSP/BassCircuit.cpp
+    Source/DSP/BassString.cpp
+    Source/DSP/BasstraEngine.cpp
+    Source/DSP/BasstraPerformer.cpp)
+
+add_library(BasstraDSP STATIC
+    ${BASSTRA_DSP_SOURCES}
+    Source/DSP/BassBridge.h
+    Source/DSP/BassCircuit.h
+    Source/DSP/BassString.h
+    Source/DSP/BasstraEngine.h
+    Source/DSP/BasstraPerformer.h
+    Source/DSP/DspCompatibility.h
+    Source/DSP/OutputStage.h)
+target_include_directories(BasstraDSP PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+target_compile_features(BasstraDSP PUBLIC cxx_std_17)
+set_target_properties(BasstraDSP PROPERTIES CXX_STANDARD 17 POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(BasstraDSP PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(BasstraDSP PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# The Rack Extension compiles these sources with the Jukebox SDK's C++17
+# toolchain and the flags in its build45.py (Electry's, which this engine
+# comes from); this target proves that build here before a pin advances.
+if(NOT MSVC)
+    add_library(BasstraDSPCxx17 OBJECT ${BASSTRA_DSP_SOURCES})
+    target_include_directories(BasstraDSPCxx17 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+    set_target_properties(BasstraDSPCxx17 PROPERTIES
+        CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    target_compile_definitions(BasstraDSPCxx17 PRIVATE BASSTRA_EMBEDDED_TARGET=1)
+    target_compile_options(BasstraDSPCxx17 PRIVATE
+        -Wall -fno-exceptions -fno-rtti -fno-builtin)
+endif()
+
+if(BASSTRA_BUILD_TOOLS)
+    add_executable(RenderBasstra Tools/RenderBasstra.cpp)
+    target_link_libraries(RenderBasstra PRIVATE BasstraDSP)
+
+    add_executable(BasstraLevels Tools/BasstraLevels.cpp)
+    target_link_libraries(BasstraLevels PRIVATE BasstraDSP)
+endif()
+
+if(BUILD_TESTING)
+    foreach(suite IN ITEMS BassBridge BassCircuit BassString BasstraEngine BasstraPerformer)
+        string(REGEX REPLACE "^Basstra" "" short "${suite}")
+        add_executable(Basstra${short}Tests Tests/${suite}Tests.cpp)
+        target_link_libraries(Basstra${short}Tests PRIVATE BasstraDSP)
+        add_test(NAME Basstra.${short} COMMAND Basstra${short}Tests)
+    endforeach()
+
+    # Every test carries exactly one tier label so CI selects tiers with
+    # `ctest -L`; tests not labelled above are unit contracts.
+    get_property(BASSTRA_TESTS DIRECTORY PROPERTY TESTS)
+    foreach(test IN LISTS BASSTRA_TESTS)
+        get_test_property(${test} LABELS test_labels)
+        if(NOT test_labels)
+            set_tests_properties(${test} PROPERTIES LABELS unit)
+        endif()
+    endforeach()
+endif()
