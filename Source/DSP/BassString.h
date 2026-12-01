@@ -136,6 +136,10 @@ public:
     // updates every updateSamples of its own.
     void prepare(double sampleRate, int stringIndex, int updateSamples = controlPeriod) noexcept;
     void reset() noexcept;
+    // Clears the motion a string that has fallen quiet still holds
+    // (BasstraEngine), so its next stroke starts from rest as a fresh
+    // string's does, to the bit. Its tuning, taps and dampers stay.
+    void settle() noexcept;
 
     // fret: 0 open, fractional while sliding, below 0 a string longer than
     // the open one (BasstraPerformer's keys under the low E). tensionRatio: tension over

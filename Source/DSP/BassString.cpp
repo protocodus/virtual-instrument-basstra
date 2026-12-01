@@ -369,8 +369,15 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     setTuning(0.0, 1.0);
 }
 
-void BassString::reset() noexcept
+void BassString::settle() noexcept
 {
+    // What a rung-down string still holds sits 200 dB under a pluck, yet left
+    // in place it moves the next stroke's float rounding, and the bass's long
+    // loops carry that: a change of one part in 10^7 in a stroke reads about
+    // 100 dB under its note within 0.3 s, ten times the guitar's. So does
+    // the stretch's measuring grid: a string woken by the neck counts it from
+    // its first sample, as a fresh one does.
+    stretchCountdown = recountCountdown = historyLength = 0;
     for (Plane* plane : {&poles, &top})
     {
         plane->right.fill(0.0f);
@@ -380,12 +387,21 @@ void BassString::reset() noexcept
         plane->allpassState.fill(0.0f);
         plane->historySum = 0.0;
         plane->dcMean = 0.0f;
-        plane->loopTapPosition = -1.0;
     }
-    write = 0;
     ownNeck.reset();
-    skipped = -1;
     arrivingAtNeck = 0.0f;
+    injected.fill(0.0f);
+    stretch = stretchStep = 0.0;
+    historySquares = 0.0;
+}
+
+void BassString::reset() noexcept
+{
+    settle();
+    for (Plane* plane : {&poles, &top})
+        plane->loopTapPosition = -1.0;
+    write = 0;
+    skipped = -1;
     force = forceStart = forceEnd = 0.0;
     releaseLength = releasePosition = 0;
     stickRemaining = 0;
@@ -395,11 +411,6 @@ void BassString::reset() noexcept
     forceHeld = blockedForce = 0.0;
     topBlockedForce = pendingTopForce = 0.0;
     topDrive = 1.0f;
-    injected.fill(0.0f);
-    stretch = stretchStep = 0.0;
-    stretchCountdown = 0;
-    historySquares = 0.0;
-    historyLength = recountCountdown = 0;
     lifted = false;
     fingerActive = false;
     rubSpeed = rubTarget = rubStep = rubNewtons = 0.0f;

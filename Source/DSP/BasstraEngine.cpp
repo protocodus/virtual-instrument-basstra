@@ -309,6 +309,7 @@ void BasstraEngine::reset() noexcept
     {
         strings[static_cast<size_t>(s)].reset();
         quietSamples[static_cast<size_t>(s)] = quietLimit[static_cast<size_t>(s)];
+        resting[static_cast<size_t>(s)] = true;
         swing[static_cast<size_t>(s)] = {};
         swingTop[static_cast<size_t>(s)] = {};
         // reset clears motion, not the held fret and bend. Keep the pickup
@@ -605,7 +606,23 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         const size_t k = static_cast<size_t>(s);
         running[k] = neckMoving || quietSamples[k] < quietLimit[k];
         if (!running[k])
+        {
+            if (!resting[k])
+            {
+                // No physical motion remains. Do not freeze the leaky
+                // displacement observer's tiny integration residual while
+                // skipping a string: otherwise the next stroke starts at a
+                // different pickup gap. The string's own residue goes too
+                // (BassString::settle), once per rest. A string that fell
+                // quiet while the neck moved ran on with it until now.
+                swing[k] = {};
+                swingTop[k] = {};
+                strings[k].settle();
+                resting[k] = true;
+            }
             continue;
+        }
+        resting[k] = false;
         any = true;
         const float arriving = strings[k].arrive();
         if (strings[k].onFret())
@@ -668,16 +685,7 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         // Asked last: a sounding string is rarely quiet at every coil, and
         // isDriven reads several of the string's fields.
         quiet = quiet && !strings[k].isDriven();
-        const bool wasSounding = quietSamples[k] < quietLimit[k];
         quietSamples[k] = quiet ? std::min(quietSamples[k] + 1, quietLimit[k]) : 0;
-        if (wasSounding && quietSamples[k] == quietLimit[k])
-        {
-            // No physical motion remains. Do not freeze the leaky displacement
-            // observer's tiny integration residual while skipping a string:
-            // otherwise the next stroke starts at a different pickup gap.
-            swing[k] = {};
-            swingTop[k] = {};
-        }
     }
 }
 
