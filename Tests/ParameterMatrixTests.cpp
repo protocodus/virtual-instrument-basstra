@@ -47,11 +47,6 @@ enum ParamIndex : std::size_t
     kMic1Pos,
     kMic1Dist,
     kMic1Angle,
-    kFxOn,
-    kFxComp,
-    kFxCompMode,
-    kFxChorus,
-    kFxSubEq,
     kParamCount
 };
 
@@ -113,11 +108,6 @@ public:
             {"mic1Pos", 0, normRange(0.04, 0.0, 0.15)},
             {"mic1Dist", 0, normRange(0.12, 0.01, 1.0)},
             {"mic1Angle", 0, 0.0f},
-            {"fxOn", 2, 0.0f},
-            {"fxComp", 0, 0.0f},
-            {"fxCompMode", 2, 0.0f},
-            {"fxChorus", 0, 0.0f},
-            {"fxSubEq", 0, 0.5f},
         };
     }
 
@@ -140,18 +130,13 @@ public:
             controls.amp.channel = BassAmpChannel::Overdrive;
             controls.amp.cabinet = BassCabinetModel::Cab810;
             controls.amp.gain = 0.65;
-            controls.fx.on = true;
-            controls.fx.comp = 0.4;
         }
         else if (index == 2)
         {
             controls.amp.on = true;
             controls.amp.model = BassAmpModel::SolidPunch;
             controls.amp.cabinet = BassCabinetModel::Cab410;
-            controls.fx.on = true;
-            controls.fx.comp = 0.35;
-            controls.fx.compMode = BassCompMode::Fet;
-            controls.fx.chorus = 0.3;
+            controls.amp.contour = 0.72;
         }
         applyControls();
     }
@@ -190,11 +175,6 @@ public:
             case kMic1Pos: return normRange(controls.amp.mics[1].position, 0.0, 0.15);
             case kMic1Dist: return normRange(controls.amp.mics[1].distance, 0.01, 1.0);
             case kMic1Angle: return normRange(controls.amp.mics[1].angle, 0.0, 0.5 * kPi);
-            case kFxOn: return controls.fx.on ? 1.0f : 0.0f;
-            case kFxComp: return static_cast<float>(controls.fx.comp);
-            case kFxCompMode: return fromDiscrete(static_cast<int>(controls.fx.compMode), 2);
-            case kFxChorus: return static_cast<float>(controls.fx.chorus);
-            case kFxSubEq: return static_cast<float>(controls.fx.subEq);
             default: return 0.0f;
         }
     }
@@ -233,11 +213,6 @@ public:
             case kMic1Pos: controls.amp.mics[1].position = fromRange(n, 0.0, 0.15); break;
             case kMic1Dist: controls.amp.mics[1].distance = fromRange(n, 0.01, 1.0); break;
             case kMic1Angle: controls.amp.mics[1].angle = fromRange(n, 0.0, 0.5 * kPi); break;
-            case kFxOn: controls.fx.on = n >= 0.5f; break;
-            case kFxComp: controls.fx.comp = fromRange(n, 0.0, 1.0); break;
-            case kFxCompMode: controls.fx.compMode = static_cast<BassCompMode>(toDiscrete(n, 2)); break;
-            case kFxChorus: controls.fx.chorus = fromRange(n, 0.0, 1.0); break;
-            case kFxSubEq: controls.fx.subEq = fromRange(n, 0.0, 1.0); break;
             default: break;
         }
         applyControls();
@@ -379,14 +354,6 @@ public:
             case kMic1Dist:
             case kMic1Angle:
                 r.with = {{kAmpOn, 1.0f}, {kMic1On, 1.0f}};
-                return r;
-            case kFxComp:
-            case kFxChorus:
-            case kFxSubEq:
-                r.with = {{kFxOn, 1.0f}};
-                return r;
-            case kFxCompMode:
-                r.with = {{kFxOn, 1.0f}, {kFxComp, 0.8f}};
                 return r;
             default:
                 return r;

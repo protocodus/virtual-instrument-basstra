@@ -76,20 +76,17 @@ int main()
         ++failures;
     }
 
-    BasstraControls ampFx;
-    ampFx.amp.on = true;
-    ampFx.amp.model = BassAmpModel::RockStack;
-    ampFx.amp.channel = BassAmpChannel::Overdrive;
-    ampFx.amp.cabinet = BassCabinetModel::Cab810;
-    ampFx.amp.mics[0] = {true, 5, 0.0, 0.03, 0.0};
-    ampFx.amp.mics[1] = {true, 7, 0.04, 0.12, 0.0};
-    ampFx.fx.on = true;
-    ampFx.fx.comp = 0.5;
-    ampFx.fx.chorus = 0.4;
-    const double ampPct = measurePercentCpu(ampFx, "8x10 RockStack OD + 2 mics + FX");
+    BasstraControls ampRig;
+    ampRig.amp.on = true;
+    ampRig.amp.model = BassAmpModel::RockStack;
+    ampRig.amp.channel = BassAmpChannel::Overdrive;
+    ampRig.amp.cabinet = BassCabinetModel::Cab810;
+    ampRig.amp.mics[0] = {true, 5, 0.0, 0.03, 0.0};
+    ampRig.amp.mics[1] = {true, 7, 0.04, 0.12, 0.0};
+    const double ampPct = measurePercentCpu(ampRig, "8x10 RockStack OD + 2 mics");
     if (ampPct >= 10.0)
     {
-        std::printf("FAIL: Amp+FX CPU %.2f%% exceeds 10.0%% core budget\n", ampPct);
+        std::printf("FAIL: Amp CPU %.2f%% exceeds 10.0%% core budget\n", ampPct);
         ++failures;
     }
 

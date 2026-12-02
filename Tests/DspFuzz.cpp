@@ -57,7 +57,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 if ((in.Byte() & 7u) == 0)
                     performer.allNotesOff();
                 break;
-            case 5: // Mutate amp & fx settings including extreme/non-finite values
+            case 5: // Mutate amp settings including extreme/non-finite values
                 c.circuit.volume = static_cast<double>(in.Scalar());
                 c.circuit.tone = static_cast<double>(in.Scalar());
                 c.amp.on = (in.Byte() & 1u) != 0;
@@ -76,11 +76,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 c.amp.mics[0].distance = static_cast<double>(in.Scalar());
                 c.amp.mics[1].on = (in.Byte() & 1u) != 0;
                 c.amp.mics[1].type = static_cast<int>(in.Pick(12));
-                c.fx.on = (in.Byte() & 1u) != 0;
-                c.fx.comp = static_cast<double>(in.Scalar());
-                c.fx.compMode = static_cast<BassCompMode>(in.Pick(4));
-                c.fx.chorus = static_cast<double>(in.Scalar());
-                c.fx.subEq = static_cast<double>(in.Scalar());
                 performer.setControls(c);
                 break;
             case 6: // Re-prepare at valid random rate

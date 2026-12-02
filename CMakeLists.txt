@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Basstra: a physically modelled electric bass, Electry's sibling. The
 # JUCE-free engine and performer and their tools; there is no plug-in or
 # editor yet (Rack-first, standard P4).
-project(Basstra VERSION 0.3.0 LANGUAGES CXX)
+project(Basstra VERSION 0.4.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -38,7 +38,6 @@ set(BASSTRA_DSP_SOURCES
     Source/DSP/BassAmp.cpp
     Source/DSP/BassBridge.cpp
     Source/DSP/BassCircuit.cpp
-    Source/DSP/BassFx.cpp
     Source/DSP/BassString.cpp
     Source/DSP/BasstraEngine.cpp
     Source/DSP/BasstraPerformer.cpp)
@@ -48,7 +47,6 @@ add_library(BasstraDSP STATIC
     Source/DSP/BassAmp.h
     Source/DSP/BassBridge.h
     Source/DSP/BassCircuit.h
-    Source/DSP/BassFx.h
     Source/DSP/BassString.h
     Source/DSP/BasstraEngine.h
     Source/DSP/BasstraPerformer.h
@@ -87,7 +85,7 @@ if(BASSTRA_BUILD_TOOLS)
 endif()
 
 if(BUILD_TESTING)
-    foreach(suite IN ITEMS BassBridge BassCircuit BassString BasstraEngine BasstraPerformer BassAmpAndFx)
+    foreach(suite IN ITEMS BassBridge BassCircuit BassString BasstraEngine BasstraPerformer BassAmp)
         string(REGEX REPLACE "^Basstra" "" short "${suite}")
         add_executable(Basstra${short}Tests Tests/${suite}Tests.cpp)
         target_link_libraries(Basstra${short}Tests PRIVATE BasstraDSP)

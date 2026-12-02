@@ -574,7 +574,6 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
 BasstraPerformer::BasstraPerformer()
     : guitar(std::make_unique<BasstraEngine>())
     , amp(std::make_unique<BassAmp>())
-    , fx(std::make_unique<BassFx>())
 {
 }
 
@@ -588,7 +587,6 @@ void BasstraPerformer::prepare(double rate)
     pullRelease = -std::expm1(-controlSeconds / 0.010);
     guitar->prepare(rate);
     amp->prepare(rate);
-    fx->prepare(rate);
     limiter.Prepare(rate);
     reset();
     setControls(current);
@@ -598,7 +596,6 @@ void BasstraPerformer::reset() noexcept
 {
     guitar->reset();
     amp->reset();
-    fx->reset();
     limiter.Reset();
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
@@ -674,9 +671,7 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
         ? clamp(controls.outputDecibels, -24.0, 12.0) : 0.0;
     guitar->setControls(current.circuit);
     amp->setSettings(current.amp);
-    fx->setSettings(current.fx);
     current.amp = amp->settings();
-    current.fx = fx->settings();
     outputGain = std::pow(10.0, current.outputDecibels / 20.0);
     applyPalm();
 }
@@ -2601,7 +2596,6 @@ void BasstraPerformer::render(float* left, float* right, int samples) noexcept
         float* outL = left + done;
         float* outR = right + done;
         amp->process(dry, outL, outR, n);
-        fx->process(outL, outR, n);
         const float outGain = static_cast<float>(outputGain);
         for (int i = 0; i < n; ++i)
         {

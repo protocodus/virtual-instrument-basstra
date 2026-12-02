@@ -1,7 +1,6 @@
 #pragma once
 
 #include "BassAmp.h"
-#include "BassFx.h"
 #include "BasstraEngine.h"
 #include "OutputStage.h"
 
@@ -12,7 +11,7 @@
 namespace basstra
 {
 
-// The player's settings: the bass's own knobs, then the hands, amp, and FX.
+// The player's settings: the bass's own knobs, then the hands and amp.
 struct BasstraControls
 {
     BassCircuit::Controls circuit {};
@@ -30,14 +29,13 @@ struct BasstraControls
     bool lookahead = false;
     double playerNoise = 0.0;     // extra plucking and fretting-hand movement, 0 to 1
     BassAmpSettings amp {};
-    BassFxSettings fx {};
 
     bool operator==(const BasstraControls& o) const noexcept
     {
         return circuit == o.circuit && pickMetres == o.pickMetres && pick == o.pick
             && strumSeconds == o.strumSeconds && releaseNoise == o.releaseNoise
             && playerNoise == o.playerNoise && outputDecibels == o.outputDecibels
-            && lookahead == o.lookahead && amp == o.amp && fx == o.fx;
+            && lookahead == o.lookahead && amp == o.amp;
     }
 };
 
@@ -358,7 +356,6 @@ private:
 
     std::unique_ptr<BasstraEngine> guitar;
     std::unique_ptr<BassAmp> amp;
-    std::unique_ptr<BassFx> fx;
     BasstraControls current;
     double sampleRate = 48000.0;
     double outputGain = 1.0;

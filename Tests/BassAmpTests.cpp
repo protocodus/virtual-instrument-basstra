@@ -65,7 +65,6 @@ void testBitExactBypass()
     ref.prepare(kRate);
     auto c = p.controls();
     c.amp.on = false;
-    c.fx.on = false;
     p.setControls(c);
 
     p.noteOn(0, 33, 100);
@@ -79,7 +78,7 @@ void testBitExactBypass()
         if (L[static_cast<size_t>(i)] != R[static_cast<size_t>(i)]
             || L[static_cast<size_t>(i)] != M[static_cast<size_t>(i)])
             exact = false;
-    check(exact, "dry DI with amp/fx off passes bit-exact mono to stereo");
+    check(exact, "dry DI with amp off passes bit-exact mono to stereo");
 }
 
 void testAmpModelsChannelsCabinetsAndMics()
@@ -141,59 +140,13 @@ void testAmpModelsChannelsCabinetsAndMics()
     check(subDb > gritDb - 3.0, "distortion keeps solid parallel sub-bass weight");
 }
 
-void testBassFxAndGlitchFreeSwitching()
+void testGlitchFreeSwitchingAndRoomWake()
 {
-    // Sub-safe stereo chorus: below 90 Hz strictly mono (L-R near 0), above 250 Hz stereo
-    BassFx fx;
-    fx.prepare(kRate);
-    BassFxSettings s;
-    s.on = true;
-    s.chorus = 0.8;
-    fx.setSettings(s);
-
-    const int n = 24000;
-    std::vector<float> L(static_cast<size_t>(n)), R(static_cast<size_t>(n));
-    for (int i = 0; i < n; ++i)
-    {
-        const double t = i / kRate;
-        const float sig = static_cast<float>(0.3 * std::sin(2.0 * kPi * 55.0 * t)
-                                             + 0.2 * std::sin(2.0 * kPi * 660.0 * t));
-        L[static_cast<size_t>(i)] = sig;
-        R[static_cast<size_t>(i)] = sig;
-    }
-    fx.process(L.data(), R.data(), n);
-    std::vector<float> diff(static_cast<size_t>(n));
-    for (int i = 0; i < n; ++i)
-        diff[static_cast<size_t>(i)] = 0.5f * (L[static_cast<size_t>(i)] - R[static_cast<size_t>(i)]);
-    const double subDiff = bandDb(diff, 35.0, 90.0, 4000, 16000);
-    const double hiDiff = bandDb(diff, 400.0, 1200.0, 4000, 16000);
-    std::printf("BassFx chorus L-R: sub(35-90)=%.1f dB, high(400-1200)=%.1f dB\n", subDiff, hiDiff);
-    check(hiDiff - subDiff > 18.0, "BassFx chorus keeps sub-bass mono while widening upper harmonics");
-
-    // FET vs Opto compressor reduces peaks cleanly
-    BassFxSettings compS;
-    compS.on = true;
-    compS.comp = 0.9;
-    compS.compMode = BassCompMode::Fet;
-    fx.reset();
-    fx.setSettings(compS);
-    std::vector<float> cL(static_cast<size_t>(n), 0.6f), cR(static_cast<size_t>(n), 0.6f);
-    for (int i = 0; i < n; ++i)
-    {
-        const float v = static_cast<float>(0.75 * std::sin(2.0 * kPi * 110.0 * i / kRate));
-        cL[static_cast<size_t>(i)] = v;
-        cR[static_cast<size_t>(i)] = v;
-    }
-    fx.process(cL.data(), cR.data(), n);
-    check(rmsDb(cL, 12000, 8000) < rmsDb(std::vector<float>(20000, 0.75f / 1.414f), 0, 8000) - 2.0,
-          "BassFx compressor reduces sustained level cleanly");
-
     // Glitch-free automation/switching
     BasstraPerformer p;
     p.prepare(kRate);
     auto ctl = p.controls();
     ctl.amp.on = true;
-    ctl.fx.on = true;
     p.setControls(ctl);
     p.noteOn(0, 33, 95);
     std::vector<float> swL(4800), swR(4800);
@@ -205,7 +158,6 @@ void testBassFxAndGlitchFreeSwitching()
         ctl.amp.model = static_cast<BassAmpModel>(step % 3);
         ctl.amp.channel = static_cast<BassAmpChannel>((step + 1) % 3);
         ctl.amp.cabinet = static_cast<BassCabinetModel>((step + 2) % 3);
-        ctl.fx.compMode = static_cast<BassCompMode>(step % 2);
         if (step == 4)
             ctl.amp.on = false;
         p.setControls(ctl);
@@ -219,7 +171,7 @@ void testBassFxAndGlitchFreeSwitching()
         }
     }
     std::printf("Glitch-free mode/cab/bypass max sample delta = %.4f V\n", maxJump);
-    check(maxJump < 0.8f, "amp/cab/fx switching introduces no hard step glitches");
+    check(maxJump < 0.8f, "amp/cab/bypass switching introduces no hard step glitches");
 
     // EQ / contour / mic-while-switching / room-wake automation smoothness
     BassAmp amp;
@@ -342,15 +294,13 @@ double vuReading300ms(const BasstraControls& controls, double& outPeakDbfs)
 
 void testGainStagingAndOutputPlacement()
 {
-    // 1. outputDecibels runs AFTER amp & fx (scaling final voltage without altering overdrive saturation or comp GR)
+    // 1. outputDecibels runs AFTER amp (scaling final voltage without altering overdrive saturation)
     BasstraControls lowOut, highOut;
     lowOut.amp.on = true;
     lowOut.amp.model = BassAmpModel::RockStack;
     lowOut.amp.channel = BassAmpChannel::Overdrive;
     lowOut.amp.gain = 0.65;
     lowOut.amp.cabinet = BassCabinetModel::Cab810;
-    lowOut.fx.on = true;
-    lowOut.fx.comp = 0.55;
     lowOut.outputDecibels = -18.0;
 
     highOut = lowOut;
@@ -372,18 +322,15 @@ void testGainStagingAndOutputPlacement()
     for (int i = 2000; i < 20000; ++i)
         maxRelErr = std::max(maxRelErr, static_cast<double>(std::abs(aHigh[static_cast<size_t>(i)]
                                                  - static_cast<float>(scaleRatio) * aLow[static_cast<size_t>(i)])));
-    std::printf("Post-amp/fx outputGain linearity error (-18 vs -6 dB): %.6f V\n", maxRelErr);
-    check(maxRelErr < 5.0e-5, "outputDecibels scales strictly post-amp and post-fx");
+    std::printf("Post-amp outputGain linearity error (-18 vs -6 dB): %.6f V\n", maxRelErr);
+    check(maxRelErr < 5.0e-5, "outputDecibels scales strictly post-amp");
 
-    // 2. Volts-scaled compression + amp channel levels stay near -11 VU without limiter slam
+    // 2. Amp channel levels stay near -11 VU without limiter slam
     BasstraControls cleanStudio;
     cleanStudio.amp.on = true;
     cleanStudio.amp.model = BassAmpModel::TubeStudio;
     cleanStudio.amp.channel = BassAmpChannel::Clean;
     cleanStudio.amp.cabinet = BassCabinetModel::Cab115;
-    cleanStudio.fx.on = true;
-    cleanStudio.fx.comp = 0.5;
-    cleanStudio.fx.compMode = BassCompMode::Opto;
 
     BasstraControls rockOd;
     rockOd.amp.on = true;
@@ -400,9 +347,9 @@ void testGainStagingAndOutputPlacement()
     const double cleanVu = vuReading300ms(cleanStudio, cleanPeak);
     const double odVu = vuReading300ms(rockOd, odPeak);
     const double distVu = vuReading300ms(metalDist, distPeak);
-    std::printf("VU check: CleanStudio/Opto=%.2f VU (pk=%.2f dBFS), RockOD=%.2f VU (pk=%.2f dBFS), Dist=%.2f VU (pk=%.2f dBFS)\n",
+    std::printf("VU check: CleanStudio=%.2f VU (pk=%.2f dBFS), RockOD=%.2f VU (pk=%.2f dBFS), Dist=%.2f VU (pk=%.2f dBFS)\n",
                 cleanVu, cleanPeak, odVu, odPeak, distVu, distPeak);
-    check(cleanVu > -14.0 && cleanVu < -7.5, "compressed Clean Studio stays near nominal -11 VU");
+    check(cleanVu > -14.0 && cleanVu < -7.5, "Clean Studio stays near nominal -11 VU");
     check(odVu > -13.0 && odVu < -3.0 && odPeak <= -0.4, "RockStack Overdrive stays musical without slamming limiter");
     check(distVu > -14.0 && distVu < -3.0 && distPeak <= -0.4, "Distortion channel stays calibrated without slamming limiter");
 }
@@ -413,9 +360,9 @@ int main()
 {
     testBitExactBypass();
     testAmpModelsChannelsCabinetsAndMics();
-    testBassFxAndGlitchFreeSwitching();
+    testGlitchFreeSwitchingAndRoomWake();
     testGainStagingAndOutputPlacement();
     if (failures == 0)
-        std::printf("Basstra.BassAmpAndFx: all checks passed\n");
+        std::printf("Basstra.BassAmp: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }
