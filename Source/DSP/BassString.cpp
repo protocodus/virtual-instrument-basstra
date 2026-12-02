@@ -83,7 +83,9 @@ constexpr double pickScrapeRefSeconds = 0.00075;
 
 double clamp(double value, double low, double high) noexcept
 {
-    return value < low ? low : (value > high ? high : value);
+    if (!(value >= low))
+        return low;
+    return value > high ? high : value;
 }
 
 } // namespace
@@ -190,8 +192,8 @@ const double BassString::fretFingerLoss = 1.17;
 // is not measured.
 const std::array<BassNeck::Resonance, BassNeck::modeCount> BassNeck::resonances {{
     {39.0, 5.0},
-    {114.0, 20.0},
-    {141.0, 10.0},
+    {114.0, 18.0},
+    {141.0, 12.0},
     {100.0, 0.5},
 }};
 
@@ -199,12 +201,16 @@ namespace
 {
 constexpr int measuredFrets = 20; // the nut and frets 1 to 19
 // s/kg, by mode (BassNeck::resonances) and fret.
+// Nut and lower-fret bending coupling (modes 1 & 2, 114 and 141 Hz) accounts
+// for headstock/nut bearing stiffness and fretting-hand neck damping so
+// partials near 114/141 Hz keep Fleischer's dead-spot loss without pulling
+// excessively out of tune.
 constexpr double neckConductance[BassNeck::modeCount][measuredFrets] = {
     {0.002, 0.002, 0.005, 0.008, 0.011, 0.014, 0.016, 0.017, 0.017, 0.016,
      0.013, 0.011, 0.0085, 0.008, 0.007, 0.0065, 0.006, 0.005, 0.0045, 0.004},
-    {0.012, 0.012, 0.010, 0.009, 0.006, 0.004, 0.002, 0.001, 0.0, 0.0,
+    {0.0060, 0.0060, 0.0060, 0.0081, 0.006, 0.004, 0.002, 0.001, 0.0, 0.0,
      0.0, 0.0, 0.0, 0.0025, 0.0035, 0.0038, 0.0033, 0.003, 0.003, 0.0032},
-    {0.013, 0.014, 0.013, 0.0126, 0.0124, 0.0118, 0.007, 0.004, 0.0043, 0.001,
+    {0.0065, 0.0070, 0.0078, 0.0113, 0.0124, 0.0118, 0.007, 0.004, 0.0043, 0.001,
      0.0, 0.0, 0.0, 0.001, 0.0018, 0.0029, 0.003, 0.0028, 0.0027, 0.0025},
     {0.0002, 0.0015, 0.0015, 0.0015, 0.002, 0.002, 0.0035, 0.0035, 0.0035, 0.0015,
      0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003},
@@ -362,6 +368,10 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     dcPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * dcHz / sampleRate));
     dcBleed = static_cast<float>(0.25 * 2.0 * pi * dcHz / sampleRate);
     roughPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * roughHz / sampleRate));
+    liftRampSamples = std::max(1, static_cast<int>(std::lround(0.0018 * sampleRate)));
+    damperRampSamples = std::max(1, static_cast<int>(std::lround(0.0018 * sampleRate)));
+    obstacleLeak = static_cast<float>(1.0 - 2.0 * pi * 5.0 / sampleRate);
+    obstacleInvRate = static_cast<float>(1.0 / sampleRate);
 
     tuned = false;
     designedStiffness = -1.0;
@@ -393,6 +403,7 @@ void BassString::settle() noexcept
     injected.fill(0.0f);
     stretch = stretchStep = 0.0;
     historySquares = 0.0;
+    obstacleDisp = 0.0f;
 }
 
 void BassString::reset() noexcept
@@ -412,6 +423,19 @@ void BassString::reset() noexcept
     topBlockedForce = pendingTopForce = 0.0;
     topDrive = 1.0f;
     lifted = false;
+    openJoinPending = false;
+    openJoinWaitRemaining = 0;
+    openJoinDrainRemaining = 0;
+    fingerEnd = 0.0f;
+    fingerReflection = fingerReflectionTarget = -1.0f;
+    fingerReflectionStep = 0.0f;
+    fingerRampRemaining = 0;
+    for (Damper& d : dampers)
+    {
+        d.absorption = d.targetAbsorption;
+        d.absorptionStep = 0.0f;
+        d.absorptionRamp = 0;
+    }
     fingerActive = false;
     rubSpeed = rubTarget = rubStep = rubNewtons = 0.0f;
     rubRemaining = 0;
@@ -425,8 +449,97 @@ void BassString::setFingerEnd(double kilogramsPerSecond) noexcept
 {
     const double z = characteristicImpedance;
     lifted = kilogramsPerSecond > 0.0;
+    if (!lifted)
+    {
+        openJoinPending = false;
+        openJoinWaitRemaining = 0;
+        openJoinDrainRemaining = 0;
+    }
     fingerEnd = lifted ? static_cast<float>((kilogramsPerSecond - z) / (kilogramsPerSecond + z)) : 0.0f;
+    const float nextTarget = lifted ? -fingerEnd : -1.0f;
+    if (!tuned || (!isDriven() && historySquares <= 1e-15))
+    {
+        fingerReflection = fingerReflectionTarget = nextTarget;
+        fingerReflectionStep = 0.0f;
+        fingerRampRemaining = 0;
+    }
+    else if (nextTarget != fingerReflectionTarget)
+    {
+        fingerReflectionTarget = nextTarget;
+        fingerRampRemaining = liftRampSamples;
+        fingerReflectionStep = (fingerReflectionTarget - fingerReflection) / static_cast<float>(fingerRampRemaining);
+    }
     placeOnOwnNeck();
+}
+
+void BassString::beginOpenJoin(double tensionRatio) noexcept
+{
+    openJoinPending = true;
+    openJoinTensionRatio = tensionRatio;
+    const bool hasDamper = dampers[1].targetAbsorption > 0.0f;
+    openJoinWaitRemaining = hasDamper ? std::max(1, static_cast<int>(std::lround(0.080 * sampleRate))) : 0;
+    if (openJoinWaitRemaining == 0)
+    {
+        fingerReflectionTarget = 0.0f;
+        fingerRampRemaining = liftRampSamples;
+        fingerReflectionStep = (fingerReflectionTarget - fingerReflection) / static_cast<float>(fingerRampRemaining);
+        openJoinDrainRemaining = liftRampSamples + static_cast<int>(std::ceil(loopDelay)) + 16;
+    }
+    else
+    {
+        openJoinDrainRemaining = 0;
+    }
+}
+
+void BassString::stepOpenJoin() noexcept
+{
+    if (openJoinWaitRemaining > 0)
+    {
+        --openJoinWaitRemaining;
+        const double threshold = 1e-10 * static_cast<double>(std::max(1, historyLength));
+        if (dampers[1].targetAbsorption == 0.0f || historySquares <= threshold || openJoinWaitRemaining == 0)
+        {
+            openJoinWaitRemaining = 0;
+            fingerReflectionTarget = 0.0f;
+            fingerRampRemaining = liftRampSamples;
+            fingerReflectionStep = (fingerReflectionTarget - fingerReflection) / static_cast<float>(fingerRampRemaining);
+            openJoinDrainRemaining = liftRampSamples + static_cast<int>(std::ceil(loopDelay)) + 16;
+        }
+        return;
+    }
+    if (openJoinDrainRemaining > 0 && --openJoinDrainRemaining == 0)
+        finishOpenJoin();
+}
+
+void BassString::finishOpenJoin() noexcept
+{
+    const double ratio = openJoinTensionRatio;
+    openJoinPending = false;
+    openJoinWaitRemaining = 0;
+    openJoinDrainRemaining = 0;
+    lifted = false;
+    fingerEnd = 0.0f;
+    fingerReflection = fingerReflectionTarget = -1.0f;
+    fingerReflectionStep = 0.0f;
+    fingerRampRemaining = 0;
+    if (!isDriven())
+        settle();
+    setTuning(0.0, ratio, false);
+}
+
+void BassString::setFretObstacle(double metresFromBridge, double clearanceMetres,
+                                 double stiffnessNewtonsPerMetre, double dampingKgPerSecond) noexcept
+{
+    obstacleMetres = metresFromBridge;
+    obstacleClearance = clearanceMetres > 0.0 ? clearanceMetres : 0.0;
+    obstacleStiffness = stiffnessNewtonsPerMetre > 0.0 ? stiffnessNewtonsPerMetre : 28000.0;
+    obstacleDamping = dampingKgPerSecond >= 0.0 ? dampingKgPerSecond : 2.0;
+    if (tuned)
+    {
+        const double at = clamp(positionSamples(obstacleMetres), 1.0, lastUsablePosition());
+        obstaclePosition = static_cast<int>(at);
+        obstacleNext = static_cast<float>(at - obstaclePosition);
+    }
 }
 
 void BassString::designLoss(double share) noexcept
@@ -631,8 +744,25 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     // where that call left them, a full pass would only recompute the same
     // values, restart a ramp of zero steps and place the same taps: skip it.
     if (tuned && !glide && newFret == fret && tensionRatio == tunedTension && rampRemaining == 0
-        && leftLength == tunedLeftLength && leftTarget == tunedLeftLength)
+        && leftLength == tunedLeftLength && leftTarget == tunedLeftLength && !openJoinPending)
         return;
+    if (openJoinPending)
+    {
+        if (newFret == 0.0 && !glide)
+        {
+            openJoinTensionRatio = tensionRatio;
+            return;
+        }
+        openJoinPending = false;
+        openJoinWaitRemaining = 0;
+        openJoinDrainRemaining = 0;
+    }
+    else if (newFret == 0.0 && !glide && tuned && fret > 0.0 && lifted
+             && (isDriven() || historySquares > 1e-15))
+    {
+        beginOpenJoin(tensionRatio);
+        return;
+    }
     tunedTension = tensionRatio;
     const bool fretMoved = newFret != fret;
     fret = newFret;
@@ -704,14 +834,44 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
         // was already reflected there.
         if (tuned)
         {
+            const bool sounding = isDriven() || historySquares > 1e-15;
+            const double oldRead = loopDelay - leftLength;
+            const double newRead = total - halfWhole;
+            if (sounding && (halfWhole > leftLength || newRead > oldRead))
+            {
+                const int maxTaper = std::max(1, static_cast<int>(std::lround(0.002 * sampleRate)));
+                const int nLeft = std::min(leftLength - 1, maxTaper);
+                if (halfWhole > leftLength && nLeft > 1)
+                {
+                    for (int k = 0; k < nLeft; ++k)
+                    {
+                        const float g = static_cast<float>(0.5 * (1.0 + std::cos(pi * (k + 1) / nLeft)));
+                        const int pos = leftLength - nLeft + 1 + k;
+                        const size_t idx = static_cast<size_t>((write + leftOffset + pos) & railMask);
+                        poles.left[idx] *= g;
+                        top.left[idx] *= g;
+                    }
+                }
+                const int oldReadInt = static_cast<int>(oldRead);
+                const int nRight = std::min(oldReadInt - 1, maxTaper);
+                if (newRead > oldRead && nRight > 1)
+                {
+                    for (int k = 0; k < nRight; ++k)
+                    {
+                        const float g = static_cast<float>(0.5 * (1.0 + std::cos(pi * (k + 1) / nRight)));
+                        const int pos = oldReadInt - nRight + 1 + k;
+                        const size_t idx = static_cast<size_t>((write - pos) & railMask);
+                        poles.right[idx] *= g;
+                        top.right[idx] *= g;
+                    }
+                }
+            }
             if (halfWhole < leftLength)
                 clearLeft(halfWhole, leftLength + 3);
             else
                 clearLeft(leftLength, halfWhole + 3);
-            const double oldRead = loopDelay - leftLength;
-            const double newRead = total - halfWhole;
             if (newRead > oldRead)
-                clearRight(static_cast<int>(oldRead) + 5,
+                clearRight(static_cast<int>(oldRead),
                            static_cast<int>(newRead) + 5);
         }
         leftLength = leftTarget = halfWhole;
@@ -764,6 +924,11 @@ void BassString::setTaps(const std::array<double, tapCount>& metresFromBridge) n
                   lastUsablePosition()));
     pick = tapAt(clamp(positionSamples(pickMetres), 1.0, lastUsablePosition()));
     fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, lastUsablePosition()));
+    {
+        const double at = clamp(positionSamples(obstacleMetres), 1.0, lastUsablePosition());
+        obstaclePosition = static_cast<int>(at);
+        obstacleNext = static_cast<float>(at - obstaclePosition);
+    }
     // An injection m samples old sits m samples on along both rails, where the
     // pick's read weighs it by the weights' correlation at lag m.
     for (int m = 1; m <= 3; ++m)
@@ -791,7 +956,7 @@ void BassString::setDamper(int damper, double metresFromBridge, double kilograms
 double BassString::damperPhaseDelay(double omega) const noexcept
 {
     const Damper& d = dampers[0];
-    if (d.absorption <= 0.0f || d.next > 0.0f || omega <= 0.0)
+    if (d.targetAbsorption <= 0.0f || d.next > 0.0f || omega <= 0.0)
         return 0.0;
     const int last = d.position + d.count - 1;
     // Only compensate near-saddle palm contacts (within the bridge fifth of
@@ -803,7 +968,7 @@ double BassString::damperPhaseDelay(double omega) const noexcept
     // Solve the waveguide's damped fundamental pole z = exp(-sigma + j omega)
     // where |z^-T * Gamma(z) / Gamma_undamped(z)| = 1, then take the phase
     // advance at that true damped pole rather than on the unit circle.
-    const double a = static_cast<double>(d.absorption);
+    const double a = static_cast<double>(d.targetAbsorption);
     const double period = 2.0 * pi / omega;
     const double maxSigma = 0.5 * omega;
     double sigma = 0.0;
@@ -899,6 +1064,21 @@ void BassString::placeDampers(double lastUsable) noexcept
 {
     const double z = characteristicImpedance;
     const double usable = lastUsable < 1.0 ? 1.0 : lastUsable;
+    const bool sounding = tuned && (isDriven() || historySquares > 1e-15);
+    const auto setAbsorption = [this, sounding](Damper& d, float nextTarget) {
+        if (!sounding)
+        {
+            d.absorption = d.targetAbsorption = nextTarget;
+            d.absorptionStep = 0.0f;
+            d.absorptionRamp = 0;
+        }
+        else if (nextTarget != d.targetAbsorption)
+        {
+            d.targetAbsorption = nextTarget;
+            d.absorptionRamp = damperRampSamples;
+            d.absorptionStep = (d.targetAbsorption - d.absorption) / static_cast<float>(d.absorptionRamp);
+        }
+    };
     for (Damper& d : dampers)
     {
         // A finite contact can replace a fractional harmonic touch. Its
@@ -935,7 +1115,7 @@ void BassString::placeDampers(double lastUsable) noexcept
                 }
                 r *= sampled > 0.0 ? spread / sampled : 1.0;
             }
-            d.absorption = static_cast<float>(r / (2.0 + r));
+            setAbsorption(d, static_cast<float>(r / (2.0 + r)));
             continue;
         }
         d.position = static_cast<int>(std::lround(at));
@@ -990,7 +1170,7 @@ void BassString::placeDampers(double lastUsable) noexcept
         // adjacent notes differently merely because the grid moves.
         const double near = 1.0 - static_cast<double>(d.next);
         const double share = near * near + static_cast<double>(d.next) * d.next;
-        d.absorption = r > 0.0 ? static_cast<float>(r / (2.0 + r * share)) : 0.0f;
+        setAbsorption(d, r > 0.0 ? static_cast<float>(r / (2.0 + r * share)) : 0.0f);
     }
 }
 
@@ -1069,6 +1249,8 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
                         double contactStiffnessNewtonsPerMetre,
                         double wrapScrapeScale) noexcept
 {
+    if (openJoinPending)
+        finishOpenJoin();
     activeContactStiffness = contactStiffnessNewtonsPerMetre > 0.0
         ? contactStiffnessNewtonsPerMetre
         : contactStiffness;
@@ -1094,6 +1276,11 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
         for (int j = m; j < 4; ++j)
             sum += pick.weight[j] * pick.weight[j - m];
         pickOverlap[static_cast<size_t>(m - 1)] = sum;
+    }
+    if (obstacleClearance > 0.0)
+    {
+        const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
+        obstacleDisp += static_cast<float>(restingDeflection(held, obstacleMetres));
     }
     if (strokeMetresPerSecond > 0.0 && forceNewtons != 0.0)
     {
@@ -1431,8 +1618,14 @@ void BassString::damp() noexcept
     // Both planes at once: they share every index, and their four rails are
     // separate arrays, so each plane's arithmetic is exactly what it would be
     // alone, in the same order, damper after damper.
-    for (const Damper& d : dampers)
+    for (Damper& d : dampers)
     {
+        if (d.absorptionRamp > 0)
+        {
+            d.absorption += d.absorptionStep;
+            if (--d.absorptionRamp == 0)
+                d.absorption = d.targetAbsorption;
+        }
         if (d.absorption == 0.0f)
             continue;
         if (d.next > 0.0f)
@@ -1772,8 +1965,16 @@ float BassString::arrive() noexcept
     top.allpassState[2] = w2[1];
     poles.allpassState[3] = w3[0];
     top.allpassState[3] = w3[1];
+    if (fingerRampRemaining > 0)
+    {
+        fingerReflection += fingerReflectionStep;
+        if (--fingerRampRemaining == 0)
+            fingerReflection = fingerReflectionTarget;
+    }
+    if (openJoinPending)
+        stepOpenJoin();
     const float topArriving = y[1];
-    leaveFret(top, onFret() ? -topArriving : -fingerEnd * topArriving);
+    leaveFret(top, fingerReflection * topArriving);
     // A crown collision depends on local displacement and actual clearance,
     // not a travelling wave's velocity at the termination. In particular
     // there is no following crown above the guitar's last fret. Leave the
@@ -1801,8 +2002,8 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             pressDepth * 0.5 * pi * sampleRate / pressLength
             * (pressLanding * std::sin(0.5 * pi * u) + (1.0 - pressLanding) * std::sin(pi * u)));
     }
-    leaveFret(poles, onFret() ? neckVelocity + fretMotion - arrivingAtNeck
-                              : -fingerEnd * arrivingAtNeck);
+    const float neckShare = onFret() ? -fingerReflection : 0.0f;
+    leaveFret(poles, neckShare * (neckVelocity + fretMotion) + fingerReflection * arrivingAtNeck);
 
     if (stickRemaining > 0)
     {
@@ -1914,7 +2115,39 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         }
     }
 
-    if (dampers[0].absorption != 0.0f || dampers[1].absorption != 0.0f)
+    if (obstacleClearance > 0.0)
+    {
+        const size_t r0 = static_cast<size_t>((write - obstaclePosition) & railMask);
+        const size_t l0 = static_cast<size_t>((write + leftOffset + obstaclePosition) & railMask);
+        const size_t r1 = static_cast<size_t>((write - obstaclePosition - 1) & railMask);
+        const size_t l1 = static_cast<size_t>((write + leftOffset + obstaclePosition + 1) & railMask);
+        const float w0 = 1.0f - obstacleNext;
+        const float w1 = obstacleNext;
+        const float vObs = w0 * (poles.right[r0] + poles.left[l0])
+                         + w1 * (poles.right[r1] + poles.left[l1]);
+        obstacleDisp = obstacleDisp * obstacleLeak + vObs * obstacleInvRate;
+        if (obstacleDisp > static_cast<float>(obstacleClearance) && vObs > 0.0f)
+        {
+            const double pen = static_cast<double>(obstacleDisp) - obstacleClearance;
+            const double ratio = clamp(pen / (0.16 * obstacleClearance), 0.0, 1.0);
+            const float dv = static_cast<float>(-0.95 * ratio * static_cast<double>(vObs));
+            const float dv0 = w0 * dv;
+            const float dv1 = w1 * dv;
+            poles.right[r0] += dv0;
+            poles.left[l0] += dv0;
+            poles.right[r1] += dv1;
+            poles.left[l1] += dv1;
+            const float topDv0 = 0.25f * dv0;
+            const float topDv1 = 0.25f * dv1;
+            top.right[r0] += topDv0;
+            top.left[l0] += topDv0;
+            top.right[r1] += topDv1;
+            top.left[l1] += topDv1;
+        }
+    }
+
+    if (dampers[0].absorption != 0.0f || dampers[1].absorption != 0.0f
+        || dampers[0].absorptionRamp > 0 || dampers[1].absorptionRamp > 0)
     {
         damp();
     }

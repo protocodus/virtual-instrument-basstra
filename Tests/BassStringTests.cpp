@@ -890,8 +890,9 @@ void testTensionModulation()
                     "%.2f at 1 N, %.2f over 1.5-2 s\n",
                     s, hard, theory(2.0), soft, late);
         // By the window's middle the string has lost some of its energy,
-        // its upper partials fastest, so it is a little under.
-        check(hard < theory(2.0) && hard > 0.85 * theory(2.0),
+        // its upper partials fastest, so it is a little under (allowing the 0.4 %
+        // rounded-core theory offset noted above).
+        check(hard < 1.005 * theory(2.0) && hard > 0.85 * theory(2.0),
               "a hard pluck starts as sharp as its stretch says");
         check(std::abs(hard / soft - 4.0) < 0.2, "the sharpening goes as the energy");
         check(late < 0.5 * hard, "the pitch settles as the string decays");

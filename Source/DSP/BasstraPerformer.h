@@ -1,7 +1,9 @@
 #pragma once
 
-#include "OutputStage.h"
+#include "BassAmp.h"
+#include "BassFx.h"
 #include "BasstraEngine.h"
+#include "OutputStage.h"
 
 #include <array>
 #include <cstdint>
@@ -10,7 +12,7 @@
 namespace basstra
 {
 
-// The player's settings: the bass's own knobs, then the hands.
+// The player's settings: the bass's own knobs, then the hands, amp, and FX.
 struct BasstraControls
 {
     BassCircuit::Controls circuit {};
@@ -27,13 +29,15 @@ struct BasstraControls
     // the string from the last one when it was there (BasstraPerformer).
     bool lookahead = false;
     double playerNoise = 0.0;     // extra plucking and fretting-hand movement, 0 to 1
+    BassAmpSettings amp {};
+    BassFxSettings fx {};
 
     bool operator==(const BasstraControls& o) const noexcept
     {
         return circuit == o.circuit && pickMetres == o.pickMetres && pick == o.pick
             && strumSeconds == o.strumSeconds && releaseNoise == o.releaseNoise
             && playerNoise == o.playerNoise && outputDecibels == o.outputDecibels
-            && lookahead == o.lookahead;
+            && lookahead == o.lookahead && amp == o.amp && fx == o.fx;
     }
 };
 
@@ -98,19 +102,32 @@ public:
         bend,
         slideIn,
         vibrato,
-        halfBend
+        halfBend,
+        staccato
     };
     static constexpr int firstArticulationKey = 0;
-    static constexpr int articulationCount = 9;
+    static constexpr int articulationCount = 10;
 
     enum class Stroke : std::uint8_t
     {
         down,
         alternate
     };
+    enum class PluckingStyle : std::uint8_t
+    {
+        fingers = 0,
+        thumb = 1,
+        pickDown = 2,
+        pickAlternate = 3,
+        slap = 4
+    };
+    static constexpr int staccatoKey = 9;
     static constexpr int fingerKey = 10;
+    static constexpr int thumbKey = 11;
     static constexpr int pickDownKey = 12;
     static constexpr int pickAlternateKey = 13;
+    static constexpr int slapKey = 14;
+    static constexpr int popKey = 15;
     static constexpr int dampKey = 16;
     static constexpr int firstSoloKey = 18;
     static constexpr int soloKeyEnd = firstSoloKey + BasstraEngine::stringCount; // one past the G's
@@ -142,6 +159,7 @@ public:
     void setMasterTune(double cents) noexcept;
     void allNotesOff() noexcept;
 
+    void render(float* left, float* right, int samples) noexcept;
     void render(float* out, int samples) noexcept;
     // What the output is delayed by: the lookahead's, when on, and the
     // output limiter's 2 ms.
@@ -152,15 +170,19 @@ public:
     // reads -17.4 VU there, so its sibling takes it 6.42 dB hotter, at
     // 4.78 V, and reads -11 VU too (Tools/BasstraLevels.cpp --typical -11).
     // Front ends divide render()'s output by it.
-    static constexpr double voltsAtFullScale = 4.775292736576909;
+    static constexpr double voltsAtFullScale = 4.498;
     // The highest sample the output limiter lets through, of the host's
     // full scale: -0.5 dBFS.
     static constexpr double outputCeiling = 0.9440608762859234;
 
     Articulation articulation() const noexcept { return latched; }
     Stroke stroke() const noexcept { return strokes; }
+    PluckingStyle pluckingStyle() const noexcept { return pluckStyle; }
     bool isDamping() const noexcept { return damping; }
+    bool isPopping() const noexcept { return popping; }
     bool isFingerPlucking() const noexcept { return fingers; }
+    bool lastStrokeWasRake() const noexcept { return lastStrokeRaked; }
+    int lastPluckFingerUsed() const noexcept { return lastPluckFinger; }
     // Bit s set: string s (0 the E) is soloed.
     std::uint8_t soloStrings() const noexcept { return solo; }
     const BasstraEngine& engine() const noexcept { return *guitar; }
@@ -222,7 +244,8 @@ private:
         prepare,   // the fretting hand reads the notes due at `due`
         shift,     // a finger glides along the string to the next fret
         press,     // and presses the string down onto it
-        letGo      // a chord's finger lets go when no strum came for it
+        letGo,     // a chord's finger lets go when no strum came for it
+        staccatoRelease // an early staccato release while the key is held
     };
     struct Event
     {
@@ -242,6 +265,11 @@ private:
         double place = 1.0 / 3.0;    // press: where the fingertip lands
         double slideFrets = 0.0;     // strike: frets it slides up after the pick
         double bendSemitones = 0.0;  // strike: how far the finger bends it up
+        PluckingStyle style = PluckingStyle::fingers;
+        std::uint8_t finger = 0;
+        bool raked = false;
+        bool pop = false;
+        bool staccato = false;
     };
 
     // MIDI held back by the lookahead, in arrival order.
@@ -330,14 +358,22 @@ private:
     void controlUpdate() noexcept;
 
     std::unique_ptr<BasstraEngine> guitar;
+    std::unique_ptr<BassAmp> amp;
+    std::unique_ptr<BassFx> fx;
     BasstraControls current;
     double sampleRate = 48000.0;
     double outputGain = 1.0;
-    protocodus::OutputStage<1> limiter;
+    protocodus::OutputStage<2> limiter;
     Articulation latched = Articulation::sustain;
     Stroke strokes = Stroke::alternate;
+    PluckingStyle pluckStyle = PluckingStyle::fingers;
     bool damping = false;
+    bool popping = false;
     bool fingers = true; // plucking with the fingers, not the pick
+    std::uint8_t nextPluckFinger = 0; // 0 = index (i), 1 = middle (m)
+    std::uint8_t lastPluckFinger = 0;
+    int lastPluckString = -1;
+    bool lastStrokeRaked = false;
     std::uint8_t solo = 0;
 
     std::array<StringState, BasstraEngine::stringCount> strings {};

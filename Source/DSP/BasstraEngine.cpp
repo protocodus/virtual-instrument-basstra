@@ -75,7 +75,7 @@ constexpr double lowEVoltsPerMetrePerSecond = 1.0;
 // testPoleBalance), the poles take up the rest. Nothing here says which part
 // of the pickup or the stroke makes the difference, so it stands with the
 // poles, as one per string.
-constexpr double poleBalanceDb[BassString::stringCount] = {2.20, 0.0, -2.80, 0.98};
+constexpr double poleBalanceDb[BassString::stringCount] = {2.20, 0.0, -2.90, 0.70};
 
 double poleBalance(int stringIndex) noexcept
 {
@@ -249,7 +249,7 @@ std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 // testTunedAtTheOrdinaryStroke, which measured these).
 double BasstraEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {2.01, 0.84, 0.72, 1.40};
+    constexpr double flatCents[stringCount] = {2.20, 1.22, 1.01, 1.57};
     return std::pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
@@ -383,7 +383,8 @@ void BasstraEngine::setFret(int stringIndex, double fret, bool glide) noexcept
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
     Pending& p = pending[static_cast<size_t>(stringIndex)];
-    strings[static_cast<size_t>(stringIndex)].setFingerEnd(0.0);
+    if (fret != 0.0 || glide)
+        strings[static_cast<size_t>(stringIndex)].setFingerEnd(0.0);
     p.fret = fret;
     const double press = fret > 0.0 ? fretPressMetres + actionStretchMetres(fret) : 0.0;
     if (press != fixedBridge.pressMetres(stringIndex))
@@ -444,6 +445,11 @@ void BasstraEngine::liftFromFret(int stringIndex, double kilogramsPerSecond) noe
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
     strings[static_cast<size_t>(stringIndex)].setFingerEnd(kilogramsPerSecond);
+    if (kilogramsPerSecond > 0.0 && fixedBridge.pressMetres(stringIndex) > 0.0)
+    {
+        fixedBridge.setPress(stringIndex, 0.0);
+        pending[static_cast<size_t>(stringIndex)].changed = true;
+    }
     placeOnNeck(stringIndex);
 }
 
@@ -498,6 +504,20 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
             : (end - saddle) * share + saddle * std::min(x / setSpeaking, 1.0);
         gapSteps[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
             = static_cast<float>((gapMetres(stringIndex) + raised) / fluxStepMetres);
+    }
+    if (fret >= 19.0)
+    {
+        strings[static_cast<size_t>(stringIndex)].setFretObstacle(0.272, 0.0);
+    }
+    else
+    {
+        const double obsFret = fret <= 15.0 ? 20.0 : std::min(20.0, fret + 2.0);
+        const double obsMetres = fretMetres(stringIndex, obsFret);
+        const double relief = fret <= 0.0 ? 0.00030 : 0.00045;
+        const double clearance = ((fret <= 0.0
+            ? actionMetres(obsFret)
+            : saddle * (obsMetres / speaking)) + relief) / 0.87;
+        strings[static_cast<size_t>(stringIndex)].setFretObstacle(obsMetres, clearance);
     }
 }
 

@@ -210,8 +210,23 @@ constexpr double palmScatter = 0.15;
 // mm within 0.5 dB of that; wider, the treble falls too fast, and no
 // resistance tried takes the 250 Hz octave past 275 dB/s at 15 mm, the
 // string pinned under the finger rather than losing more.
-constexpr double fingerResistance = 6.0;
-constexpr double fingerWidth = 0.015;
+constexpr double fingerResistance = 6.2;
+constexpr double fingerWidth = 0.0165;
+
+// Per-string release damping calibrated to IDMT-SMT-Bass release tails
+// (open E/A/D/G ~-26/-27/-26/-23 dB, fretted ~-25/-26/-29/-26 dB at 50 ms)
+// so D and G decay naturally rather than choking faster than E and A.
+double releaseFingerResistance(int s) noexcept
+{
+    constexpr double perString[BassString::stringCount] = {6.8, 5.2, 1.60, 0.58};
+    return perString[s < 0 ? 0 : (s < BassString::stringCount ? s : BassString::stringCount - 1)];
+}
+
+double releaseLiftScale(int s) noexcept
+{
+    constexpr double perString[BassString::stringCount] = {0.42, 0.14, 0.075, 0.080};
+    return perString[s < 0 ? 0 : (s < BassString::stringCount ? s : BassString::stringCount - 1)];
+}
 
 // The finger that lets a fretted note go lets the string up off the fret
 // before it leaves the string: for a moment the flesh, not the fret, ends
@@ -501,7 +516,9 @@ double fingerMetres(const BasstraEngine& guitar, int s, double fret, double plac
 
 double clamp(double value, double low, double high) noexcept
 {
-    return value < low ? low : (value > high ? high : value);
+    if (!(value >= low))
+        return low;
+    return value > high ? high : value;
 }
 
 // A uniform draw in (0, 1) from xorshift32 `state`.
@@ -554,7 +571,12 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
 
 } // namespace
 
-BasstraPerformer::BasstraPerformer() : guitar(std::make_unique<BasstraEngine>()) {}
+BasstraPerformer::BasstraPerformer()
+    : guitar(std::make_unique<BasstraEngine>())
+    , amp(std::make_unique<BassAmp>())
+    , fx(std::make_unique<BassFx>())
+{
+}
 
 void BasstraPerformer::prepare(double rate)
 {
@@ -565,6 +587,8 @@ void BasstraPerformer::prepare(double rate)
     pullRise = -std::expm1(-controlSeconds / 0.014);
     pullRelease = -std::expm1(-controlSeconds / 0.010);
     guitar->prepare(rate);
+    amp->prepare(rate);
+    fx->prepare(rate);
     limiter.Prepare(rate);
     reset();
     setControls(current);
@@ -573,6 +597,8 @@ void BasstraPerformer::prepare(double rate)
 void BasstraPerformer::reset() noexcept
 {
     guitar->reset();
+    amp->reset();
+    fx->reset();
     limiter.Reset();
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
@@ -594,9 +620,14 @@ void BasstraPerformer::reset() noexcept
     wobble = wobbleSeed;
     pedal = false;
     damping = false;
+    popping = false;
     solo = 0;
     hand = 2.0;
     nextStrokeUp = false;
+    nextPluckFinger = 0;
+    lastPluckFinger = 0;
+    lastPluckString = -1;
+    lastStrokeRaked = false;
     tilt = tiltSeed;
     scatter = scatterSeed;
     press = pressSeed;
@@ -626,20 +657,34 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
         }
     latency = controls.lookahead ? static_cast<int>(std::lround(lookaheadSeconds * sampleRate)) : 0;
     current = controls;
-    current.pickMetres = clamp(controls.pickMetres, 0.025, maximumPluckMetres);
-    current.pick = clamp(controls.pick, 0.0, 1.0);
-    current.strumSeconds = clamp(controls.strumSeconds, 0.0, 0.040);
-    current.releaseNoise = clamp(controls.releaseNoise, 0.0, 1.0);
-    current.playerNoise = clamp(controls.playerNoise, 0.0, 1.0);
-    current.outputDecibels = clamp(controls.outputDecibels, -24.0, 12.0);
+    current.circuit.volume = std::isfinite(controls.circuit.volume)
+        ? clamp(controls.circuit.volume, 0.0, 1.0) : 1.0;
+    current.circuit.tone = std::isfinite(controls.circuit.tone)
+        ? clamp(controls.circuit.tone, 0.0, 1.0) : 1.0;
+    current.pickMetres = std::isfinite(controls.pickMetres)
+        ? clamp(controls.pickMetres, 0.025, maximumPluckMetres) : 0.170;
+    current.pick = std::isfinite(controls.pick) ? clamp(controls.pick, 0.0, 1.0) : 0.5;
+    current.strumSeconds = std::isfinite(controls.strumSeconds)
+        ? clamp(controls.strumSeconds, 0.0, 0.040) : 0.008;
+    current.releaseNoise = std::isfinite(controls.releaseNoise)
+        ? clamp(controls.releaseNoise, 0.0, 1.0) : 0.5;
+    current.playerNoise = std::isfinite(controls.playerNoise)
+        ? clamp(controls.playerNoise, 0.0, 1.0) : 0.0;
+    current.outputDecibels = std::isfinite(controls.outputDecibels)
+        ? clamp(controls.outputDecibels, -24.0, 12.0) : 0.0;
     guitar->setControls(current.circuit);
+    amp->setSettings(current.amp);
+    fx->setSettings(current.fx);
+    current.amp = amp->settings();
+    current.fx = fx->settings();
     outputGain = std::pow(10.0, current.outputDecibels / 20.0);
     applyPalm();
 }
 
 void BasstraPerformer::setMasterTune(double cents) noexcept
 {
-    guitar->setMasterTune(std::pow(2.0, clamp(cents, -100.0, 100.0) / 1200.0));
+    const double safe = std::isfinite(cents) ? clamp(cents, -100.0, 100.0) : 0.0;
+    guitar->setMasterTune(std::pow(2.0, safe / 1200.0));
 }
 
 int BasstraPerformer::stringNote(int s) const noexcept
@@ -803,13 +848,32 @@ void BasstraPerformer::playNoteOn(int channel, int note, int velocity, int strin
     }
     if (note == fingerKey)
     {
+        pluckStyle = PluckingStyle::fingers;
+        fingers = true;
+        return;
+    }
+    if (note == thumbKey)
+    {
+        pluckStyle = PluckingStyle::thumb;
         fingers = true;
         return;
     }
     if (note == pickDownKey || note == pickAlternateKey)
     {
         strokes = note == pickDownKey ? Stroke::down : Stroke::alternate;
+        pluckStyle = note == pickDownKey ? PluckingStyle::pickDown : PluckingStyle::pickAlternate;
         fingers = false;
+        return;
+    }
+    if (note == slapKey)
+    {
+        pluckStyle = PluckingStyle::slap;
+        fingers = false;
+        return;
+    }
+    if (note == popKey)
+    {
+        popping = true;
         return;
     }
     if (note == dampKey)
@@ -840,6 +904,11 @@ void BasstraPerformer::noteOff(int channel, int note) noexcept
 
 void BasstraPerformer::playNoteOff(int channel, int note) noexcept
 {
+    if (note == popKey)
+    {
+        popping = false;
+        return;
+    }
     if (note == dampKey)
     {
         dampStrings(false);
@@ -878,7 +947,10 @@ void BasstraPerformer::playNoteOff(int channel, int note) noexcept
             schedule(letGo);
         }
         else if (!strikeQueued(s))
+        {
+            cancelEvents(s, EventKind::staccatoRelease);
             release(s);
+        }
         return;
     }
 }
@@ -906,15 +978,17 @@ void BasstraPerformer::release(int s) noexcept
     const double rest = st.fret, place = st.place;
     const double at = fingerMetres(*guitar, s, rest, place);
     stopRub(s);
-    guitar->setDamper(s, 1, at, fingerResistance, fingerWidth);
+    const double relRes = st.fret != 0.0 ? 0.25 * releaseFingerResistance(s) : releaseFingerResistance(s);
+    guitar->setDamper(s, 1, at, relRes, fingerWidth);
     const double lift = steadyStroke
         ? liftSeconds
         : logBetween(shortestLiftSeconds, longestLiftSeconds, uniformDraw(fretHand));
     if (st.fret != 0.0)
     {
-        const double flesh = steadyStroke
+        const double zScale = releaseLiftScale(s);
+        const double flesh = (steadyStroke
             ? steadyLift
-            : logBetween(softestLift, firmestLift, uniformDraw(fretHand));
+            : logBetween(softestLift, firmestLift, uniformDraw(fretHand))) * zScale;
         guitar->liftFromFret(s, flesh);
         Event leave;
         leave.time = now + static_cast<std::int64_t>(lift * sampleRate);
@@ -1017,13 +1091,24 @@ void BasstraPerformer::release(int s) noexcept
 // keeps its own.
 void BasstraPerformer::restOnIdleStrings(int struck) noexcept
 {
+    const bool floatingThumb = pluckStyle == PluckingStyle::fingers || pluckStyle == PluckingStyle::slap;
     for (int t = 0; t < BasstraEngine::stringCount; ++t)
     {
         StringState& idle = strings[static_cast<size_t>(t)];
-        if (t == struck || idle.note >= 0 || idle.released || idle.handResting || strikeQueued(t))
+        if (t == struck || idle.note >= 0 || idle.released || strikeQueued(t))
             continue;
-        guitar->setDamper(t, 1, fingerMetres(*guitar, t, hand), fingerResistance, fingerWidth);
-        idle.handResting = true;
+        if (!idle.handResting)
+        {
+            guitar->setDamper(t, 1, fingerMetres(*guitar, t, hand), fingerResistance, fingerWidth);
+            idle.handResting = true;
+        }
+        // Floating-thumb right-hand muting rests on lower idle strings near
+        // the pluck point to suppress sympathetic low-string boom.
+        if (floatingThumb && t < struck && !pluckHandResting[static_cast<size_t>(t)])
+        {
+            pluckHandResting[static_cast<size_t>(t)] = true;
+            placePluckingHand(t);
+        }
     }
 }
 
@@ -1111,13 +1196,14 @@ double BasstraPerformer::strokeForce(int velocity) noexcept
 
 void BasstraPerformer::pitchBend(int channel, double position) noexcept
 {
+    const double safe = std::isfinite(position) ? clamp(position, -1.0, 1.0) : 0.0;
     Midi m;
     m.time = now + latency;
     m.kind = MidiKind::bend;
     m.channel = channel & 15;
-    m.value = position;
+    m.value = safe;
     if (!queue(m))
-        playPitchBend(channel, position);
+        playPitchBend(channel, safe);
 }
 
 void BasstraPerformer::playPitchBend(int channel, double position) noexcept
@@ -1277,6 +1363,7 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
     const bool lifted = st.note < 0 && st.released;
     const double from = lifted ? st.restFret : st.fret;
     cancelEvents(s, EventKind::letGo);
+    cancelEvents(s, EventKind::staccatoRelease);
     cancelEvents(s, EventKind::liftTouch);
     cancelEvents(s, EventKind::leaveString);
     cancelEvents(s, EventKind::shift);
@@ -1439,6 +1526,7 @@ bool BasstraPerformer::playHarmonic(const Pending& p, double force) noexcept
 
     cancelEvents(string, EventKind::strike);
     cancelEvents(string, EventKind::letGo);
+    cancelEvents(string, EventKind::staccatoRelease);
     cancelEvents(string, EventKind::liftTouch);
     cancelEvents(string, EventKind::leaveString);
     cancelEvents(string, EventKind::shift);
@@ -1533,10 +1621,21 @@ void BasstraPerformer::assign(const Pending* notes, int count,
         // for one a stretch away, C3 at the low E's 8th fret).
         if (preparedElsewhere(s, note))
             c += preparedBonus;
+        // 34"-scale Simandl 1-2-4 fingering on lower frets (1..5 -> 3-fret span)
+        // transitioning smoothly to 1-2-3-4 one-finger-per-fret (4-fret span)
+        // above fret 6, with anchor shift cost and muddy high-fret low-string avoidance.
         if (fret == 0)
-            return c + (hand <= 5.0 ? 0.0 : 3.0);
-        const double low = hand - 1.0, high = hand + 3.0;
-        c += (fret < low ? low - fret : 0.0) + (fret > high ? fret - high : 0.0);
+            return c + (hand <= 5.0 ? 0.0 : 3.2);
+        const double reach = hand <= 5.0 ? 2.0 : (hand >= 7.0 ? 3.0 : 2.0 + 0.5 * (hand - 5.0));
+        const double low = hand <= 5.0 ? std::max(1.0, hand - 1.0) : hand;
+        const double high = low + reach;
+        const double shiftOut = (fret < low ? low - fret : 0.0) + (fret > high ? fret - high : 0.0);
+        c += shiftOut + 0.20 * std::abs(static_cast<double>(fret) - hand);
+        // Avoid thick muddy high-fret notes on E/A unless position-motivated.
+        if (s == 0 && fret > 7 && hand < 6.0)
+            c += 2.8 * (fret - 7);
+        else if (s == 1 && fret > 10 && hand < 8.0)
+            c += 1.6 * (fret - 10);
         return c + 0.05 * fret;
     };
     const auto search = [&](const auto& self, int i, double cost) -> void {
@@ -1563,8 +1662,10 @@ void BasstraPerformer::assign(const Pending* notes, int count,
                         && trial[static_cast<size_t>(b)] < trial[static_cast<size_t>(a)])
                         extra += 2.0;
             }
-            if (highest - lowest > 4)
-                extra += 3.0 * (highest - lowest - 4);
+            const double spanAnchor = lowest <= frets ? static_cast<double>(lowest) : hand;
+            const int maxSpan = spanAnchor <= 5.0 ? 2 : (spanAnchor >= 7.0 ? 3 : 2);
+            if (highest - lowest > maxSpan)
+                extra += 3.0 * (highest - lowest - maxSpan);
             if (cost + extra < best)
             {
                 best = cost + extra;
@@ -1615,9 +1716,12 @@ void BasstraPerformer::startStroke() noexcept
 
     const bool alternate = now - lastStroke
         < static_cast<std::int64_t>(alternateWithinSeconds * sampleRate);
+    const bool rakingWindow = now - lastStroke
+        < static_cast<std::int64_t>(0.75 * sampleRate);
     steadyStroke = lastStroke < 0;
     strokePick = pickScatterMetres * nextScatter();
-    if (!fingers && current.playerNoise > 0.0)
+    const bool isPick = pluckStyle == PluckingStyle::pickDown || pluckStyle == PluckingStyle::pickAlternate;
+    if (isPick && current.playerNoise > 0.0)
         strokePick *= 1.0 + 0.65 * current.playerNoise;
     const bool palmDown = std::max(wheel, wheelTarget) > 0.0;
     palmOffset = palmDown && !steadyStroke ? palmScatter * normalDraw(press) : 0.0;
@@ -1626,7 +1730,7 @@ void BasstraPerformer::startStroke() noexcept
     // The stroke keys are the pick's: the fingers pluck a chord from its
     // lowest string up whatever stroke was latched before them (owner,
     // 2026-11-25).
-    const bool strokeUp = !fingers && strokes == Stroke::alternate && alternate && nextStrokeUp;
+    const bool strokeUp = isPick && strokes == Stroke::alternate && alternate && nextStrokeUp;
     nextStrokeUp = !strokeUp;
     lastStroke = now;
     const double sign = strokeUp ? -1.0 : 1.0;
@@ -1678,6 +1782,11 @@ void BasstraPerformer::startStroke() noexcept
             last = stringFor[static_cast<size_t>(i)] > last ? stringFor[static_cast<size_t>(i)] : last;
         }
 
+    int activeCount = 0;
+    for (int i = 0; i < count; ++i)
+        if (stringFor[static_cast<size_t>(i)] >= 0)
+            ++activeCount;
+
     double lowestFret = frets + 1.0;
     for (int i = 0; i < count; ++i)
     {
@@ -1705,6 +1814,32 @@ void BasstraPerformer::startStroke() noexcept
         const double strumArc = !steadyStroke && count >= 3
             ? 1.0 + 0.04 * (1.0 - 2.0 * static_cast<double>(crossed) / static_cast<double>(span))
             : 1.0;
+
+        bool isRaked = false;
+        std::uint8_t usedFinger = 0;
+        if (pluckStyle == PluckingStyle::fingers)
+        {
+            if (activeCount == 1 && !steadyStroke && rakingWindow
+                && lastPluckString >= 0 && s < lastPluckString)
+            {
+                isRaked = true;
+                usedFinger = lastPluckFinger;
+            }
+            else
+            {
+                usedFinger = steadyStroke ? 0 : nextPluckFinger;
+                lastPluckFinger = usedFinger;
+                nextPluckFinger = static_cast<std::uint8_t>(usedFinger ^ 1u);
+            }
+            lastStrokeRaked = isRaked;
+            lastPluckString = s;
+        }
+        else
+        {
+            lastStrokeRaked = false;
+            lastPluckString = s;
+        }
+
         Event e;
         // A single pick lands at the MIDI frame. On a chord, only the chosen
         // strum speed, the stroke's velocity and the strings crossed offset
@@ -1721,6 +1856,11 @@ void BasstraPerformer::startStroke() noexcept
         e.slideFrets = latched == Articulation::slideIn ? rise : 0.0;
         e.bendSemitones
             = latched == Articulation::bend || latched == Articulation::halfBend ? rise : 0.0;
+        e.style = pluckStyle;
+        e.finger = usedFinger;
+        e.raked = isRaked;
+        e.pop = popping;
+        e.staccato = latched == Articulation::staccato;
         // A later note can take a string before a slow strum reaches it.
         // The old strike must not retune or excite the new note's string.
         cancelEvents(s, EventKind::strike);
@@ -1728,6 +1868,7 @@ void BasstraPerformer::startStroke() noexcept
 
         stopRub(s);
         cancelEvents(s, EventKind::letGo);
+        cancelEvents(s, EventKind::staccatoRelease);
         cancelEvents(s, EventKind::leaveString);
         st = StringState {};
         st.place = place;
@@ -1765,8 +1906,11 @@ void BasstraPerformer::startStroke() noexcept
             letGo.string = s;
             schedule(letGo);
         }
-    // The hand settles where the shape's lowest fretted note sits.
-    if (lowestFret <= frets && (lowestFret < hand - 1.0 || lowestFret > hand + 3.0))
+    // The hand settles where the shape's lowest fretted note sits within the
+    // Simandl / upper-neck reach.
+    const double reach = hand <= 5.0 ? 2.0 : (hand >= 7.0 ? 3.0 : 2.0 + 0.5 * (hand - 5.0));
+    const double low = hand <= 5.0 ? std::max(1.0, hand - 1.0) : hand;
+    if (lowestFret <= frets && (lowestFret < low || lowestFret > low + reach))
         hand = lowestFret;
     unprepare();
 }
@@ -1922,6 +2066,17 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
 {
     const int s = e.string;
     StringState& st = strings[static_cast<size_t>(s)];
+    if (e.kind == EventKind::staccatoRelease)
+    {
+        if (!st.keyDown || st.struckAt < 0)
+            return;
+        st.keyDown = false;
+        if (pedal)
+            st.sustained = true;
+        else
+            release(s);
+        return;
+    }
     if (e.kind == EventKind::letGo)
     {
         if (!st.strumHeld)
@@ -1937,7 +2092,24 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     {
         // Unless the hand has fretted or struck it since.
         if (!st.fretted && st.struckAt < 0)
-            guitar->setFret(s, 0.0);
+        {
+            if (e.touchResistance > 0.0)
+            {
+                const double settleRes = std::max(1.5, releaseFingerResistance(s));
+                guitar->setDamper(s, 1, fingerMetres(*guitar, s, st.restFret, st.place),
+                                  settleRes, fingerWidth);
+            }
+            else
+            {
+                guitar->setFret(s, 0.0);
+                Event settle;
+                settle.time = now + static_cast<std::int64_t>(0.14 * sampleRate);
+                settle.kind = EventKind::leaveString;
+                settle.string = s;
+                settle.touchResistance = 1.0;
+                schedule(settle);
+            }
+        }
         return;
     }
     if (e.kind == EventKind::liftTouch)
@@ -1999,6 +2171,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     {
         // A stroke under the damping hand, which stays.
         guitar->setDamper(s, 1, fingerMetres(*guitar, s, e.fret), fingerResistance, fingerWidth);
+        guitar->liftFromFret(s, 0.0);
         guitar->setFret(s, 0.0);
         st.fretted = false;
         st.handResting = true;
@@ -2006,6 +2179,8 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     else
     {
         restOnIdleStrings(s);
+        if (e.fret == 0.0)
+            guitar->liftFromFret(s, 0.0);
         guitar->setFret(s, e.fret);
         if (e.fret > 0.0)
             startVibrato();
@@ -2015,11 +2190,27 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     if (st.channel == 0)
         lastPickedString = !damping && e.fret > 0.0 && e.touchResistance == 0.0 ? s : -1;
     guitar->setBend(s, st.bend);
+    const bool isPick = e.style == PluckingStyle::pickDown || e.style == PluckingStyle::pickAlternate;
+    const bool isThumb = e.style == PluckingStyle::thumb;
+    const bool isSlap = e.style == PluckingStyle::slap;
+    const bool isPop = e.pop;
     double effectiveForce = e.force;
     if (naturalHarmonic)
         effectiveForce *= (e.harmonicPartial <= 2 ? 1.40 : 1.55);
-    else if (deadOrDamp && !fingers)
+    else if (deadOrDamp && isPick)
         effectiveForce *= 1.45;
+    if (isThumb && !deadOrDamp)
+        effectiveForce *= 0.88;
+    else if (isSlap && !deadOrDamp)
+        effectiveForce *= 1.45;
+    else if (e.raked && !deadOrDamp)
+        effectiveForce *= 0.98;
+    else if (!steadyStroke && e.style == PluckingStyle::fingers && !deadOrDamp && !isPop)
+        effectiveForce *= (e.finger == 1 ? 1.02 : 0.98);
+    if (isPop && !deadOrDamp)
+        effectiveForce *= 1.75;
+    if (e.staccato && !deadOrDamp)
+        effectiveForce *= 1.06;
     const double force = std::abs(effectiveForce);
     // An upstroke catches the string from the treble side at a slightly steeper
     // wrist angle, striking 2.5 mm nearer the bridge with a slightly crisper
@@ -2029,11 +2220,17 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     const bool upstroke = effectiveForce < 0.0;
     if (naturalHarmonic)
         pickAt = harmonicPickAntinode(speaking, e.harmonicPartial,
-                                      fingers ? pickAt : pickAt - fingerOffsetMetres);
+                                      !isPick ? pickAt : pickAt - fingerOffsetMetres);
     else
     {
-        if (!fingers)
+        if (isPick)
             pickAt -= upstroke ? fingerOffsetMetres + 0.0025 : fingerOffsetMetres;
+        else if (isSlap)
+            pickAt = std::max(pickAt, std::min(0.24, 0.58 * speaking));
+        else if (isPop)
+            pickAt = std::min(pickAt, 0.165);
+        else if (e.raked)
+            pickAt += 0.004;
         // Past the board the speaking length can end before the pick: it keeps
         // to the bridge's side of the middle, as a player's would; on high
         // frets keep the strike safely inside the speaking length.
@@ -2046,12 +2243,22 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     // higher so the pick slips off more crisply; over the neck it yields longer.
     const double boundaryYield = std::pow(clamp(pickAt / yieldReferenceMetres, 0.35, 2.2), 0.22);
     double relSeconds
-        = boundaryYield * (upstroke && !fingers ? 0.92 : 1.0) * releaseSeconds(s, force);
+        = boundaryYield * (upstroke && isPick ? 0.92 : 1.0) * releaseSeconds(s, force);
     if (naturalHarmonic)
         relSeconds *= 0.72;
+    else if (isThumb)
+        relSeconds *= 2.20;
+    else if (isSlap)
+        relSeconds *= 0.42;
+    else if (e.raked)
+        relSeconds *= 1.12;
+    else if (!steadyStroke && e.style == PluckingStyle::fingers && !isPop)
+        relSeconds *= (e.finger == 1 ? 1.03 : 0.97);
+    if (isPop && !naturalHarmonic)
+        relSeconds *= 0.28;
     if (current.playerNoise > 0.0)
     {
-        if (!fingers)
+        if (isPick)
         {
             // The edge can catch or slip sooner as the pick rotates in the grip.
             // This varies the existing physical contact, including on an open string.
@@ -2060,7 +2267,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         if (st.fretted && e.touchResistance == 0.0 && !damping)
             pressForAttack(s, force);
     }
-    if (!fingers && wheel > 0.0)
+    if (isPick && wheel > 0.0)
     {
         // A braced picking hand releases the pick over a longer effective contact.
         // Fit to the first 48 ms of Clean El. Guitar palm mutes with the palm's
@@ -2070,15 +2277,37 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         // stays on the string, including when the wheel moves after this stroke.
         relSeconds += 0.30 * wheel * wheel / guitar->fundamentalHz(s);
     }
-    const double contactStiffness = fingers
-        ? 500.0
-        : BassString::contactStiffness * (0.65 + 0.70 * current.pick);
-    const double wrapScrapeScale = fingers
-        ? 0.0
-        : (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * wheel * wheel);
+    double contactStiffness = isPick
+        ? BassString::contactStiffness * (0.65 + 0.70 * current.pick)
+        : 500.0;
+    double wrapScrapeScale = isPick
+        ? (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * wheel * wheel)
+        : 0.0;
+    if (isThumb && !deadOrDamp)
+        contactStiffness = 280.0;
+    else if (isSlap && !deadOrDamp)
+    {
+        contactStiffness = 4800.0;
+        wrapScrapeScale = 0.85;
+    }
+    if (isPop && !deadOrDamp)
+    {
+        contactStiffness = 9500.0;
+        wrapScrapeScale = 1.60;
+    }
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
                   pushRatio * force / (2.0 * impedance(s)), nextTiltOpposed(), heldShare,
                   contactStiffness, wrapScrapeScale);
+    if (e.staccato && st.keyDown && !st.sustained)
+    {
+        const double holdSec = clamp(0.14 - 0.04 * (force / (2.0 * ordinaryForce)), 0.065, 0.14);
+        Event sr;
+        sr.time = now + static_cast<std::int64_t>(holdSec * sampleRate);
+        sr.kind = EventKind::staccatoRelease;
+        sr.string = s;
+        cancelEvents(s, EventKind::staccatoRelease);
+        schedule(sr);
+    }
     if (e.slideFrets > 0.0 && !damping)
     {
         st.slide = true;
@@ -2325,8 +2554,10 @@ void BasstraPerformer::controlUpdate() noexcept
     }
 }
 
-void BasstraPerformer::render(float* out, int samples) noexcept
+void BasstraPerformer::render(float* left, float* right, int samples) noexcept
 {
+    if (!left || !right || samples <= 0)
+        return;
     if (pendingCount > 0)
         startStroke();
     int done = 0;
@@ -2354,26 +2585,55 @@ void BasstraPerformer::render(float* out, int samples) noexcept
             --eventCount;
             runEvent(e);
         }
+        constexpr std::int64_t kMaxChunk = 256;
         std::int64_t chunk = samples - done;
+        if (chunk > kMaxChunk)
+            chunk = kMaxChunk;
         const std::int64_t toControl = BasstraEngine::controlPeriod - now % BasstraEngine::controlPeriod;
         chunk = chunk < toControl ? chunk : toControl;
         if (eventCount > 0 && events[0].time - now < chunk)
             chunk = events[0].time - now;
         if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
             chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
-        guitar->process(out + done, static_cast<int>(chunk));
-        const double outGain = outputGain;
-        for (int i = 0; i < chunk; ++i)
+        const int n = static_cast<int>(chunk);
+        float dry[kMaxChunk];
+        guitar->process(dry, n);
+        const float outGain = static_cast<float>(outputGain);
+        for (int i = 0; i < n; ++i)
+            dry[i] *= outGain;
+        float* outL = left + done;
+        float* outR = right + done;
+        amp->process(dry, outL, outR, n);
+        fx->process(outL, outR, n);
+        for (int i = 0; i < n; ++i)
         {
-            const double v = out[done + i] * outGain;
             // The limiter runs on every sample, silence included, so its
             // delay line stays one look-ahead long.
-            std::array<float, 1> frame {static_cast<float>(v) * jackToLimiter};
+            std::array<float, 2> frame {outL[i] * jackToLimiter, outR[i] * jackToLimiter};
             limiter.Process(frame);
-            out[done + i] = frame[0] / jackToLimiter;
+            outL[i] = frame[0] / jackToLimiter;
+            outR[i] = frame[1] / jackToLimiter;
         }
-        done += static_cast<int>(chunk);
+        done += n;
         now += chunk;
+    }
+}
+
+void BasstraPerformer::render(float* out, int samples) noexcept
+{
+    if (!out || samples <= 0)
+        return;
+    constexpr int kMaxChunk = 256;
+    float tmpL[kMaxChunk];
+    float tmpR[kMaxChunk];
+    int done = 0;
+    while (done < samples)
+    {
+        const int n = std::min(samples - done, kMaxChunk);
+        render(tmpL, tmpR, n);
+        for (int i = 0; i < n; ++i)
+            out[done + i] = 0.5f * (tmpL[i] + tmpR[i]);
+        done += n;
     }
 }
 

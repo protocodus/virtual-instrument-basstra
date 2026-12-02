@@ -177,6 +177,12 @@ public:
     // while the released string ends on the fingertip's flesh.
     bool onFret() const noexcept { return !lifted; }
 
+    // Unilateral passive fret-crown collision at `metresFromBridge` with
+    // `clearanceMetres` toward the fingerboard (0 disables it).
+    void setFretObstacle(double metresFromBridge, double clearanceMetres,
+                         double stiffnessNewtonsPerMetre = 28000.0,
+                         double dampingKgPerSecond = 2.0) noexcept;
+
     // The fretting finger's own force on the string where it touches it,
     // toward the poles: rubbing, the fingertip sliding along the string at
     // `speed` m/s while pressing on it with `newtons`, sent into the rails
@@ -395,9 +401,33 @@ private:
     BassNeck ownNeck;
     void placeOnOwnNeck() noexcept;
     // Off the fret, the finger's end: the share of an arriving wave it
-    // sends back inverted, (R - Z) / (R + Z).
+    // sends back inverted, (R - Z) / (R + Z). Smoothly ramped so lifting or
+    // joining never steps in one sample.
     bool lifted = false;
     float fingerEnd = 0.0f;
+    float fingerReflection = -1.0f;
+    float fingerReflectionTarget = -1.0f;
+    float fingerReflectionStep = 0.0f;
+    int fingerRampRemaining = 0;
+    int liftRampSamples = 40;
+    int damperRampSamples = 48;
+    bool openJoinPending = false;
+    int openJoinWaitRemaining = 0;
+    int openJoinDrainRemaining = 0;
+    double openJoinTensionRatio = 1.0;
+    void beginOpenJoin(double tensionRatio) noexcept;
+    void stepOpenJoin() noexcept;
+    void finishOpenJoin() noexcept;
+    // Unilateral fret-crown obstacle (disabled when obstacleClearance <= 0).
+    double obstacleMetres = 0.272;
+    double obstacleClearance = 0.0;
+    double obstacleStiffness = 28000.0;
+    double obstacleDamping = 2.0;
+    int obstaclePosition = 1;
+    float obstacleNext = 0.0f;
+    float obstacleDisp = 0.0f;
+    float obstacleLeak = 1.0f;
+    float obstacleInvRate = 1.0f / 48000.0f;
     // The yielding fret's phase delay at the fundamental, samples: the loop
     // takes it out so a fretted note stays in tune, and the plane along the
     // top, whose fret does not yield, puts it back.
@@ -417,6 +447,9 @@ private:
         int position = 0; // the first sample point it covers
         int count = 1;
         float absorption = 0.0f; // at each point
+        float targetAbsorption = 0.0f;
+        float absorptionStep = 0.0f;
+        int absorptionRamp = 0;
         // A point between two samples: its share of the next one, which it
         // reads and loads with the current one in proportion.
         float next = 0.0f;

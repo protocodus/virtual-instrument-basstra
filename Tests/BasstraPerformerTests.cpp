@@ -71,7 +71,7 @@ constexpr int soloKey(int s)
     return BasstraPerformer::firstSoloKey + s;
 }
 // Kept for what the plan brings later (BasstraPerformer.h): nothing yet.
-constexpr int reservedKeys[] = {9, 11, 14, 15, 17, 22};
+constexpr int reservedKeys[] = {17, 22};
 
 double hzOf(int note)
 {
@@ -2770,6 +2770,181 @@ void testArticulationAndPickBalance()
     }
 }
 
+void testReleaseRealismAndFretRattle()
+{
+    const auto bandPowerDb = [](const std::vector<float>& x, double start, double length, double lo, double hi) {
+        const auto a = static_cast<size_t>(std::lround(start * rate));
+        const auto n = static_cast<size_t>(std::lround(length * rate));
+        std::vector<double> w(n);
+        double wsum = 0.0;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double win = 0.5 - 0.5 * std::cos(2.0 * pi * (i + 0.5) / static_cast<double>(n));
+            w[i] = x[a + i] * win;
+            wsum += win * win;
+        }
+        double sum = 0.0;
+        for (int k = std::max(1, static_cast<int>(std::ceil(lo * length)));
+             k <= static_cast<int>(std::floor(hi * length)); ++k)
+        {
+            const double c = 2.0 * std::cos(2.0 * pi * k / static_cast<double>(n));
+            double s1 = 0.0, s2 = 0.0;
+            for (const double v : w)
+            {
+                const double s0 = v + c * s1 - s2;
+                s2 = s1;
+                s1 = s0;
+            }
+            sum += s1 * s1 + s2 * s2 - c * s1 * s2;
+        }
+        return decibels(2.0 * sum / (static_cast<double>(n) * wsum));
+    };
+
+    // 1. Fretted-release click elimination across E/A/D/G (2-8 kHz spike stays
+    // cleanly damped below note energy, with D/G tails matching IDMT-SMT-Bass).
+    for (int s = 0; s < strings; ++s)
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.releaseNoise = 0.0;
+        p->setControls(c);
+        const int note = openNote[s] + 5;
+        p->noteOn(0, note, 90, s);
+        const auto hold = render(*p, 1.0);
+        p->noteOff(0, note);
+        const auto rel = render(*p, 0.3);
+        const double noteDb = decibels(energy(hold, 0.895, 0.100) / (0.100 * rate));
+        const double tail50Db = decibels(energy(rel, 0.050, 0.050) / (0.050 * rate)) - noteDb;
+        std::vector<float> full(hold.begin() + static_cast<size_t>(0.895 * rate), hold.end());
+        full.insert(full.end(), rel.begin(), rel.end());
+        const double clickMargin = bandPowerDb(full, 0.100, 0.030, 2000.0, 8000.0) - noteDb;
+        std::printf("fretted release s=%d fret 5: click=%.1f dB re note, 50ms tail=%.1f dB\n",
+                    s, clickMargin, tail50Db);
+        check(clickMargin < -48.0, "fretted release produces no loud 2-8 kHz click");
+        if (s >= 2)
+            check(tail50Db > -48.0 && tail50Db < -18.0,
+                  "D/G fretted release decay avoids premature choking");
+    }
+
+    // 2. Open D & G strings also sustain realistically at release without choking
+    for (int s : {2, 3})
+    {
+        auto p = makePerformer();
+        p->noteOn(0, openNote[s], 90, s);
+        const auto hold = render(*p, 1.0);
+        p->noteOff(0, openNote[s]);
+        const auto rel = render(*p, 0.2);
+        const double noteDb = decibels(energy(hold, 0.90, 0.10) / (0.10 * rate));
+        const double tail50Db = decibels(energy(rel, 0.05, 0.05) / (0.05 * rate)) - noteDb;
+        std::printf("open release s=%d: 50ms tail=%.1f dB\n", s, tail50Db);
+        check(tail50Db > -32.0 && tail50Db < -17.0,
+              "D/G open release decay matches IDMT-SMT-Bass tail");
+    }
+
+    // 3. High-velocity fret rattle / clank excites upper partials disproportionally
+    // vs soft/ordinary plucks.
+    auto soft = makePerformer(), hard = makePerformer();
+    soft->noteOn(0, 28, 60, 0);
+    hard->noteOn(0, 28, 127, 0);
+    const auto ys = render(*soft, 0.15), yh = render(*hard, 0.15);
+    const double lowS = levelBetween(ys, 0.0, 0.08, 35.0, 120.0);
+    const double hiS = levelBetween(ys, 0.0, 0.08, 1800.0, 6000.0);
+    const double lowH = levelBetween(yh, 0.0, 0.08, 35.0, 120.0);
+    const double hiH = levelBetween(yh, 0.0, 0.08, 1800.0, 6000.0);
+    const double clankLift = (hiH - lowH) - (hiS - lowS);
+    std::printf("fret rattle high-vel brightness lift (1.8-6 kHz vs fund): %+.1f dB\n", clankLift);
+    check(clankLift > 2.5, "high-velocity stroke excites upper fret rattle / clank");
+}
+
+void testSimandlAndRightHandTechnique()
+{
+    // 1. 34-inch Simandl fingering avoids muddy high E frets when A/D/G can play cleanly
+    auto p = makePerformer();
+    p->noteOn(0, 28, 90); render(*p, 0.05); p->noteOff(0, 28);
+    p->noteOn(0, 31, 90); render(*p, 0.05); p->noteOff(0, 31);
+    p->noteOn(0, 36, 90); render(*p, 0.02);
+    check(p->stringNote(1) == 36 && p->stringFret(1) == 3,
+          "Simandl 1-2-4 prefers A fret 3 over muddy E fret 8 for C2");
+
+    // 2. Alternating i/m fingers and descending string-crossing rake
+    p->reset();
+    p->noteOn(0, 38, 90, 2); // first note steady (i=0)
+    render(*p, 0.08);
+    p->noteOff(0, 38);
+    p->noteOn(0, 38, 90, 2); // second stroke (!steady -> i=0)
+    render(*p, 0.02);
+    const int f1 = p->lastPluckFingerUsed();
+    render(*p, 0.06);
+    p->noteOff(0, 38);
+    p->noteOn(0, 38, 90, 2); // third stroke -> alternates to m=1
+    render(*p, 0.02);
+    const int f2 = p->lastPluckFingerUsed();
+    check(f1 != f2 && !p->lastStrokeWasRake(), "repeated fingerstyle notes alternate i/m");
+
+    // Descending string crossing D -> A triggers raking with the same finger
+    p->noteOff(0, 38);
+    p->noteOn(0, 33, 90, 1);
+    render(*p, 0.02);
+    check(p->lastStrokeWasRake() && p->lastPluckFingerUsed() == f2,
+          "descending string-crossing triggers right-hand raking");
+
+    // 3. Floating-thumb muting keeps lower idle E quiet while G is played
+    auto thumbMute = makePerformer();
+    thumbMute->noteOn(0, 43, 100, 3);
+    const auto yg = render(*thumbMute, 0.40);
+    const double eRes = level(yg, 0.1, 0.25, tunedHz(0));
+    const double gFund = level(yg, 0.1, 0.25, tunedHz(3));
+    check(eRes < gFund - 45.0, "floating thumb keeps lower E quietly damped while G rings");
+}
+
+void testNewKeyswitches030()
+{
+    // Staccato (9): automatically releases cleanly while key held
+    auto st = makePerformer();
+    st->noteOn(0, BasstraPerformer::staccatoKey, 1);
+    check(st->articulation() == BasstraPerformer::Articulation::staccato, "key 9 latches Staccato");
+    st->noteOn(0, 33, 100, 1);
+    const auto ySt = render(*st, 0.40);
+    const double earlyDb = decibels(energy(ySt, 0.01, 0.04) / (0.04 * rate));
+    const double lateDb = decibels(energy(ySt, 0.25, 0.10) / (0.10 * rate));
+    std::printf("Staccato held-key decay (0.01..0.05 vs 0.25..0.35): %.1f dB\n", earlyDb - lateDb);
+    check(earlyDb - lateDb > 18.0, "Staccato releases early even while MIDI key stays held");
+
+    // Thumb (11): warmer than fingerstyle; Slap (14) & Pop (15 held): brighter clank
+    const auto styleEnergy = [](int key, bool heldPop) {
+        auto p = makePerformer();
+        if (key >= 0)
+            p->noteOn(0, key, 100);
+        if (heldPop)
+            p->noteOn(0, BasstraPerformer::popKey, 100);
+        p->noteOn(0, 28, 110, 0);
+        const auto y = render(*p, 0.10);
+        if (heldPop)
+            p->noteOff(0, BasstraPerformer::popKey);
+        return std::pair<double, double> {
+            levelBetween(y, 0.0, 0.08, 35.0, 250.0),
+            levelBetween(y, 0.0, 0.08, 1800.0, 6000.0)
+        };
+    };
+    const auto f = styleEnergy(BasstraPerformer::fingerKey, false);
+    const auto th = styleEnergy(BasstraPerformer::thumbKey, false);
+    const auto sl = styleEnergy(BasstraPerformer::slapKey, false);
+    const auto po = styleEnergy(BasstraPerformer::fingerKey, true);
+    std::printf("Tech brightness (1.8-6 kHz vs 35-250 Hz): finger=%.1f, thumb=%.1f, slap=%.1f, pop=%.1f\n",
+                f.second - f.first, th.second - th.first, sl.second - sl.first, po.second - po.first);
+    check((th.second - th.first) < (f.second - f.first), "Thumb (11) is warmer than Finger (10)");
+    check((sl.second - sl.first) > (f.second - f.first) + 4.0, "Slap (14) adds percussive brightness");
+    check((po.second - po.first) > (f.second - f.first) + 6.0, "Pop (15) adds bright upper snap");
+
+    auto popCheck = makePerformer();
+    popCheck->noteOn(0, BasstraPerformer::slapKey, 1);
+    check(popCheck->pluckingStyle() == BasstraPerformer::PluckingStyle::slap, "pluckingStyle reports slap");
+    popCheck->noteOn(0, BasstraPerformer::popKey, 100);
+    check(popCheck->isPopping(), "key 15 held sets isPopping()");
+    popCheck->noteOff(0, BasstraPerformer::popKey);
+    check(!popCheck->isPopping(), "key 15 noteOff clears isPopping()");
+}
+
 } // namespace
 
 int main()
@@ -2818,6 +2993,9 @@ int main()
     testAllTonesTuned();
     testPerformerStateFixes();
     testArticulationAndPickBalance();
+    testReleaseRealismAndFretRattle();
+    testSimandlAndRightHandTechnique();
+    testNewKeyswitches030();
     if (failures == 0)
         std::printf("BasstraPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

@@ -1,6 +1,6 @@
 # Basstra
 
-Basstra is a physically modelled electric bass, the sibling of Electry: its strings, neck, pickups and wiring are modelled from their physics and measured against recorded basses. Today it is a Precision-style bass played with the fingers; thumb, pick, slap and pop follow. Its engine is Electry's six-string engine, forked from Electry 2.11.4 and rebuilt at bass scale. It is DSP only for now, a JUCE-free C++17 engine with its tools; there is no VST3, AU, CLAP or standalone build yet. In Reason it will play as the Basstra Rack Extension, which builds this engine from a pinned copy of this repository.
+Basstra is a physically modelled electric bass, the sibling of Electry: its strings, neck, pickups, wiring, amplifier, cabinet, room and player biomechanics are modelled from their physics and measured against recorded basses. It models a Precision-style electric bass with fingerstyle (alternating `i`/`m`, descending raking, floating-thumb muting), thumb, pick (down/alternate), slap, pop, staccato, dead notes, legato/slides, bends, harmonics and 34-inch Simandl left-hand fingering, feeding either a dry DI or a stereo bass amp, speaker cabinet, living-room mic rig and sub-safe FX chain (`ProtocodusDSP`). It is DSP only for now, a JUCE-free C++17 engine (`BasstraDSPCxx17`) with its tests and tools; in Reason it plays as the Basstra Rack Extension, which builds this engine from a pinned copy of this repository.
 
 ## Audio demos
 
@@ -11,7 +11,14 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
-### Unreleased — 0.2.2 — the P bass, played with the fingers
+### 0.3.0 — bass amp, stereo FX, techniques and release realism
+
+- **Release realism & neck refinement.** Eliminated the fretted-release 2–8 kHz click via smooth lift/damper ramps and an impedance-matched open-join drain in `BassString`; scaled per-string release resistance and lift flesh impedance to IDMT-SMT-Bass targets so D and G decay naturally instead of choking (`~-26/-23 dB` open, `~-29/-26 dB` fretted at 50 ms); added passive unilateral fret-crown rattle/clank on hard plucks, slaps and pops; refined neck 114/141 Hz mode Q and nut/low-fret coupling so Fleischer dead spots hold without excessive detuning.
+- **Bass amp, cabinet, room & stereo FX (`BassAmp`, `BassFx`).** Built on `ProtocodusDSP`: 3 amp models (`TubeStudio`, `RockStack`, `SolidPunch`) with 2× oversampling, dynamic B+ sag and `LinearCircuit` electro-mechanical speaker load interaction, `Clean`/`Overdrive`/`Distortion` channels with phase-coherent parallel sub retention, 3-band bass tone stack + contour, 3 bass cabinets (`Cab115`, `Cab810`, `Cab410`) with baffled radiation in `StudioRoom` and dual stereo microphones, plus stereo Opto/FET bass compressor, sub-safe 28 Hz+ EQ and sub-mono (`>140 Hz` modulated) bass chorus, cleanly bypassable to bit-exact dry DI (`BasstraPerformer::render(left, right, samples)`).
+- **34-inch bass biomechanics & techniques.** Simandl `1-2-4` lower-neck fingering (frets 1–5) smoothly transitioning to `1-2-3-4` higher up with shift cost and muddy high-fret E/A avoidance; alternating `i`/`m` fingerstyle, descending string-crossing raking, and floating-thumb lower-string muting; calibrated `Staccato` (MIDI 9), `Finger` (10), `Thumb` (11), `PickDown`/`PickAlternate` (12–13), `Slap` (14) and momentary `Pop` (15 held).
+- **Portfolio tests & CPU budget.** Added `Basstra.BassAmpAndFx`, `Basstra.ParameterReach` (U11), `Basstra.ParameterMatrix` (`fuzz`), `Basstra.DspFuzz` / `Basstra.DspFuzzReplay`, `Basstra.CpuBudget` (`perf`, keeping DI & worst-case 8×10 dual-mic + FX well under 10% of one core), and ASan/UBSan verification.
+
+### 0.2.2 — the P bass, played with the fingers
 
 - **A bass now, not a guitar.** Electry 2.11.4's six-string engine (`f39d44e`), rebuilt for four roundwound strings (.105 to .045) on a 34 in scale, a bolt-on neck with its measured dead spots, a fixed bridge and a Precision split coil through its passive Volume and Tone. The guitar's strings, pickups and switching are gone; Volume and Tone are the bass's two knobs.
 - **Played with the fingers, as IDMT-SMT-Bass's three basses are.** The attack's brightness, dead notes, releases, harmonics and each string's level are read from those recordings (How it works).
@@ -30,16 +37,12 @@ The engine is Electry's, rebuilt at bass scale: each block keeps Electry's struc
 - **Strings.** A two-plane digital waveguide per string with stiffness dispersion and tension modulation. Stiffness and loss are read from IDMT-SMT-Bass: the open strings' inharmonicity (B from 7.8e-5 on the E to 3.1e-5 on the G) and each partial's decay, on bass 3, with the top octaves from the other two basses. Fretting stretches the string over the fret's crown under Fender's setup heights.
 - **Neck.** Three modes under the frets (39, 114 and 141 Hz) and a floor, with Fleischer's measured conductances by fret: notes over a dead spot lose their sustain, and every string hears the neck where it is fretted.
 - **Pickup and wiring.** The Precision's split coil, its halves 149 and 124 mm from the saddle as measured on three Precisions, two poles per string, read through a flux law against the string's distance from the poles. The coil (10.5 kOhm, 5.9 H, Fender's), its winding capacitance and loss, and 250 kOhm Volume and Tone pots drive the jack. Each string's level against the others matches bass 3's split coil.
-- **The player.** The performer plans which string and fret each note takes, as Electry's does. The fingers leave the string over a fingertip's soft pad, 20 mm nearer the neck than a pick would, matching the recordings' finger-against-pick brightness. A dead note is a finger lying on the string, its flesh fitted to the recordings' dead notes. A released note's finger lets the string up off its fret through its own flesh, as the recordings' releases fall. A harmonic is a light touch at the node. The hands rest on the strings they are not playing, and the plucking hand stops a released open string. A key under the open E plays on the E slackened to it, as a detuned string does; no key above the G's 20th fret sounds.
-- **Output.** The portfolio's shared output stage after the jack, a transparent limiter as insurance. The host takes 4.78 V at the jack as full scale, so ordinary playing reads −11 VU on Reason's meter, as Electry's does, and its attacks stay under the limiter.
+- **The player & amp.** The performer models 34-inch Simandl `1-2-4` to `1-2-3-4` fingering transitions, idle-string and floating-thumb muting, `i`/`m` alternation and descending raking, and calibrated finger, thumb, pick, slap, pop and staccato strikes. A stereo bass amp, speaker load/cabinet/room rig and sub-safe FX chain (`BassAmp`, `BassFx`) sit behind the jack, bypassing bit-exactly to dry DI when off.
+- **Output.** The portfolio's shared stereo `OutputStage<2>` after the jack/FX chain, a transparent limiter as insurance. The host takes 4.78 V at the jack as full scale, so ordinary playing reads −11 VU on Reason's meter, as Electry's does, and its attacks stay under the limiter.
 
 ## Known gaps
 
-- **Fingers only, and no amp yet.** The plan, in order: the string hitting the frets; thumb, pick, slap and pop calibrated for the bass (the pick is still Electry's Strat pick); the J, Active and Short basses, five strings, fretless, flatwound and roundwound; the bassist's hands and MIDI map; the built-in amp, cab and room; then the Rack Extension.
-- **No presets, demos or portfolio tiers yet.** The factory presets, the README demos (`audio`), the parameter matrix and fuzzing (`fuzz`), the parameter-reach test and the CPU budget (`perf`) come with the presets.
-- **A fretted note clicks as it is let go.** When the finger lets the string up, the string joins its open length in one step, and from 2 to 8 kHz the 30 ms around it stand 44 to 47 dB under the note; IDMT-SMT-Bass's releases show nothing there over their floor, 56 to 63 dB under. The join is Electry's waveguide, unchanged here; the fix belongs in Electry first.
-- **The finger's one flesh stops the light strings too fast.** A fretted G let go stands 46 dB down 50 ms on, the recordings' 26 (the E and A match); a released open D and G 37 and 35, the recordings' 26 and 23.
-- **The neck displaces partials near its modes.** The A's 2nd partial reads 5.7 cents flat under the 114 Hz mode, and the D's octave at its 1st fret 7 cents sharp over the 141 Hz mode. The neck's modes are measured; how far they pull a partial is the model's, not measured on a bass.
+- **P bass only, presets & demos to come.** Future instruments and voices: the J, Active and Short basses, five strings (MIDI 17 solo reserved), fretless, flatwound string sets, factory presets and README audio demos (`audio` tier).
 - **Values borrowed from a sibling, the Stratocaster or a Jazz Bass, until a bass measures them:**
   - the pickup's flux law (a Strat single coil's, Novak et al.);
   - how much of the string's swing across and along the body the coil hears;
@@ -62,12 +65,13 @@ The engine is Electry's, rebuilt at bass scale: each block keeps Electry's struc
 ## Build
 
 ```sh
+git submodule update --init --recursive
 cmake -S . -B build-dsp -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-cmake --build build-dsp --parallel 2
+cmake --build build-dsp --parallel
 ctest --test-dir build-dsp -L unit --output-on-failure
 ```
 
-`BasstraDSPCxx17` builds the engine as the Rack Extension does (C++17, no exceptions or RTTI, `-fno-builtin`); the default build includes it.
+`BasstraDSPCxx17` builds the engine as the Rack Extension does (C++17, no exceptions or RTTI, `-fno-builtin`); `-DBASSTRA_ENABLE_SANITIZERS=ON` enables ASan and UBSan, and `-L perf` / `-L fuzz` run the CPU budget and matrix/fuzz suites.
 
 ## Licensing
 

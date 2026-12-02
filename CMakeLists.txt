@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Basstra: a physically modelled electric bass, Electry's sibling. The
 # JUCE-free engine and performer and their tools; there is no plug-in or
 # editor yet (Rack-first, standard P4).
-project(Basstra VERSION 0.2.2 LANGUAGES CXX)
+project(Basstra VERSION 0.3.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -32,23 +32,30 @@ endif()
 include(CTest)
 find_package(Threads REQUIRED)
 
+add_subdirectory(External/ProtocodusDSP EXCLUDE_FROM_ALL)
+
 set(BASSTRA_DSP_SOURCES
+    Source/DSP/BassAmp.cpp
     Source/DSP/BassBridge.cpp
     Source/DSP/BassCircuit.cpp
+    Source/DSP/BassFx.cpp
     Source/DSP/BassString.cpp
     Source/DSP/BasstraEngine.cpp
     Source/DSP/BasstraPerformer.cpp)
 
 add_library(BasstraDSP STATIC
     ${BASSTRA_DSP_SOURCES}
+    Source/DSP/BassAmp.h
     Source/DSP/BassBridge.h
     Source/DSP/BassCircuit.h
+    Source/DSP/BassFx.h
     Source/DSP/BassString.h
     Source/DSP/BasstraEngine.h
     Source/DSP/BasstraPerformer.h
     Source/DSP/DspCompatibility.h
     Source/DSP/OutputStage.h)
 target_include_directories(BasstraDSP PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+target_link_libraries(BasstraDSP PUBLIC Protocodus::DSP)
 target_compile_features(BasstraDSP PUBLIC cxx_std_17)
 set_target_properties(BasstraDSP PROPERTIES CXX_STANDARD 17 POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
@@ -63,6 +70,7 @@ endif()
 if(NOT MSVC)
     add_library(BasstraDSPCxx17 OBJECT ${BASSTRA_DSP_SOURCES})
     target_include_directories(BasstraDSPCxx17 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+    target_link_libraries(BasstraDSPCxx17 PRIVATE Protocodus::DSP)
     set_target_properties(BasstraDSPCxx17 PROPERTIES
         CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_definitions(BasstraDSPCxx17 PRIVATE BASSTRA_EMBEDDED_TARGET=1)
@@ -79,12 +87,41 @@ if(BASSTRA_BUILD_TOOLS)
 endif()
 
 if(BUILD_TESTING)
-    foreach(suite IN ITEMS BassBridge BassCircuit BassString BasstraEngine BasstraPerformer)
+    foreach(suite IN ITEMS BassBridge BassCircuit BassString BasstraEngine BasstraPerformer BassAmpAndFx)
         string(REGEX REPLACE "^Basstra" "" short "${suite}")
         add_executable(Basstra${short}Tests Tests/${suite}Tests.cpp)
         target_link_libraries(Basstra${short}Tests PRIVATE BasstraDSP)
         add_test(NAME Basstra.${short} COMMAND Basstra${short}Tests)
     endforeach()
+
+    add_executable(BasstraParameterMatrixTests Tests/ParameterMatrixTests.cpp)
+    target_link_libraries(BasstraParameterMatrixTests PRIVATE BasstraDSP Threads::Threads)
+    add_test(NAME Basstra.ParameterReach
+             COMMAND BasstraParameterMatrixTests --reach --jobs 4)
+    add_test(NAME Basstra.ParameterMatrix
+             COMMAND BasstraParameterMatrixTests --jobs 4)
+    set_tests_properties(Basstra.ParameterMatrix PROPERTIES LABELS fuzz)
+
+    add_executable(BasstraCpuBudgetTests Tests/CpuBudgetTests.cpp)
+    target_link_libraries(BasstraCpuBudgetTests PRIVATE BasstraDSP)
+    add_test(NAME Basstra.CpuBudget COMMAND BasstraCpuBudgetTests)
+    set_tests_properties(Basstra.CpuBudget PROPERTIES LABELS perf)
+
+    if(BASSTRA_BUILD_FUZZER)
+        add_executable(BasstraDspFuzz Tests/DspFuzz.cpp)
+        target_compile_options(BasstraDspFuzz PRIVATE -fsanitize=fuzzer)
+        target_link_options(BasstraDspFuzz PRIVATE -fsanitize=fuzzer)
+        target_link_libraries(BasstraDspFuzz PRIVATE BasstraDSP)
+    else()
+        add_executable(BasstraDspFuzz Tests/DspFuzz.cpp)
+        target_compile_definitions(BasstraDspFuzz PRIVATE PROTOCODUS_FUZZ_MAIN=1)
+        target_link_libraries(BasstraDspFuzz PRIVATE BasstraDSP)
+        add_test(NAME Basstra.DspFuzzReplay
+                 COMMAND BasstraDspFuzz -runs=16)
+        add_test(NAME Basstra.DspFuzz
+                 COMMAND BasstraDspFuzz -runs=400)
+        set_tests_properties(Basstra.DspFuzz PROPERTIES LABELS fuzz)
+    endif()
 
     # Every test carries exactly one tier label so CI selects tiers with
     # `ctest -L`; tests not labelled above are unit contracts.
