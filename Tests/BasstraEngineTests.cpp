@@ -703,6 +703,60 @@ void testBendGeometryLifecycle()
     }
 }
 
+void testCoilPickOverlapAndOpenJoinPluck()
+{
+    // 1. Plucking directly at or beside the bass pickup pole (0.149 m) with a
+    // sustained pre-slip push must not leak stationary pick injection into the
+    // pickup velocity observer and suppress the attack or cause slow swell.
+    const auto earlyRmsDb = [](double pickAt) {
+        auto engine = makeEngine();
+        engine->pluck(0, ordinaryNewtons, pickAt, 0.0011,
+                      1.85 * ordinaryNewtons / (2.0 * 3.16), false, 0.5,
+                      440.0, 0.0, 0.004, 0.42);
+        const auto y = render(*engine, 0.30);
+        const auto winRms = [&](double fromSec, double lenSec) {
+            const auto a = static_cast<size_t>(std::lround(fromSec * rate));
+            const auto n = static_cast<size_t>(std::lround(lenSec * rate));
+            double s = 0.0;
+            for (size_t i = a; i < a + n; ++i)
+                s += static_cast<double>(y[i]) * y[i];
+            return 10.0 * std::log10(s / static_cast<double>(n) + 1e-30);
+        };
+        return std::make_pair(winRms(0.0, 0.04), winRms(0.12, 0.10));
+    };
+    const auto [onCoilEarly, onCoilMid] = earlyRmsDb(BasstraEngine::coilMetres(0));
+    const auto [offCoilEarly, offCoilMid] = earlyRmsDb(BasstraEngine::coilMetres(0) + 0.015);
+    std::printf("coil-pick overlap check: at 149 mm early=%.2f mid=%.2f; at 164 mm early=%.2f mid=%.2f\n",
+                onCoilEarly, onCoilMid, offCoilEarly, offCoilMid);
+    check(std::abs(onCoilEarly - offCoilEarly) < 3.0,
+          "plucking on top of the pickup pole does not suppress attack level");
+    check(onCoilEarly >= onCoilMid - 2.0,
+          "plucking on top of the pickup pole does not sag then swell back");
+
+    // 2. Plucking an open string while openJoinPending is active cleanly clears
+    // fret press / pickup geometry and settles at open pitch.
+    auto fresh = makeEngine();
+    fresh->pluck(0, ordinaryNewtons, 0.17, 0.0011);
+    const auto yFresh = render(*fresh, 0.25);
+
+    auto engine = makeEngine();
+    engine->setFret(0, 5.0);
+    engine->pluck(0, ordinaryNewtons, 0.17, 0.0011);
+    render(*engine, 0.15);
+    engine->setDamper(0, 1, 0.35, 6.0, 0.015);
+    engine->liftFromFret(0, 1.5);
+    engine->setFret(0, 0.0);
+    render(*engine, 0.012); // still inside open-join wait while fret-5 wave decays
+    engine->setDamper(0, 1, 0.0, 0.0);
+    engine->pluck(0, ordinaryNewtons, 0.17, 0.0011);
+    const auto yOpen = render(*engine, 0.25);
+    const double openPitch = BasstraEngine::restPitch(0) * BassString::construction(0).openHz;
+    check(std::abs(1200.0 * std::log2(engine->fundamentalHz(0) / openPitch)) < 0.25,
+          "open pluck during open-join wait retunes cleanly to open tension");
+    check(level(yOpen, 0.05, 0.15, openPitch) > level(yFresh, 0.05, 0.15, openPitch) - 2.0,
+          "open pluck during open-join wait keeps full fundamental energy");
+}
+
 } // namespace
 
 int main()
@@ -722,6 +776,7 @@ int main()
     testPickupFieldDoesNotFollowThePick();
     testLateralBendPoleFlux();
     testBendGeometryLifecycle();
+    testCoilPickOverlapAndOpenJoinPluck();
     if (failures == 0)
         std::printf("BasstraEngine: all checks passed\n");
     return failures == 0 ? 0 : 1;

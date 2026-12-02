@@ -339,7 +339,7 @@ constexpr double harmonicTouchSeconds = 0.1;
 // guitar's 20 mm stays. The fit reads the finger against this model's pick,
 // fitted on the Strat.
 constexpr double fingerOffsetMetres = 0.020;
-constexpr double fingerTipSeconds = 1.0e-3;
+constexpr double fingerTipSeconds = 1.12e-3;
 // The plucking hand reaches from the bridge to over the end of the neck,
 // whose 20th fret stands 272 mm from the saddle.
 constexpr double maximumPluckMetres = 0.270;
@@ -1846,7 +1846,7 @@ void BasstraPerformer::startStroke() noexcept
         e.force = sign * strumArc * strokeForce(notes[i].velocity);
         e.touchMetres = dead ? fingerMetres(*guitar, s, fret, place) : 0.0;
         e.touchResistance = dead ? fingerResistance : 0.0;
-        e.touchWidth = dead ? fingerWidth : 0.0;
+        e.touchWidth = dead ? 1.5 * fingerWidth : 0.0;
         e.pickOffset = strokePick;
         e.slideFrets = latched == Articulation::slideIn ? rise : 0.0;
         e.bendSemitones
@@ -2274,25 +2274,51 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     }
     double contactStiffness = isPick
         ? BassString::contactStiffness * (0.65 + 0.70 * current.pick)
-        : 500.0;
+        : 440.0;
     double wrapScrapeScale = isPick
-        ? (0.25 + 1.45 * current.pick) * (1.0 - 0.65 * wheel * wheel)
+        ? (0.18 + 1.05 * current.pick) * (1.0 - 0.65 * wheel * wheel)
         : 0.0;
-    if (isThumb && !deadOrDamp)
+    double contactWidth = deadOrDamp ? 0.0030 : 0.0040;
+    double fleshShape = deadOrDamp ? 0.20 : 0.42;
+    double strokePush = deadOrDamp ? 1.95 : 1.85;
+    if (isPick)
+    {
+        contactWidth = 0.002;
+        fleshShape = 0.25;
+        strokePush = pushRatio;
+    }
+    else if (naturalHarmonic)
+    {
+        contactWidth = 0.006;
+        fleshShape = 0.55;
+        strokePush = 1.65;
+    }
+    else if (isThumb && !deadOrDamp)
+    {
         contactStiffness = 280.0;
+        contactWidth = 0.014;
+        fleshShape = 0.85;
+        strokePush = 1.45;
+    }
     else if (isSlap && !deadOrDamp)
     {
         contactStiffness = 4800.0;
         wrapScrapeScale = 0.85;
+        contactWidth = 0.008;
+        fleshShape = 0.30;
+        strokePush = 1.90;
     }
     if (isPop && !deadOrDamp)
     {
         contactStiffness = 9500.0;
         wrapScrapeScale = 1.60;
+        contactWidth = 0.004;
+        fleshShape = 0.10;
+        strokePush = 1.90;
     }
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
-                  pushRatio * force / (2.0 * impedance(s)), nextTiltOpposed(), heldShare,
-                  contactStiffness, wrapScrapeScale);
+                  strokePush * force / (2.0 * impedance(s)), nextTiltOpposed(), heldShare,
+                  contactStiffness, wrapScrapeScale, contactWidth, fleshShape);
     if (e.staccato && st.keyDown && !st.sustained)
     {
         const double holdSec = clamp(0.14 - 0.04 * (force / (2.0 * ordinaryForce)), 0.065, 0.14);

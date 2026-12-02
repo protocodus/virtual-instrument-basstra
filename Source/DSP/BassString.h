@@ -168,6 +168,9 @@ public:
     double fretMetres(double fret) const noexcept;
 
     void setTaps(const std::array<double, tapCount>& metresFromBridge) noexcept;
+    // Spatial magnetic aperture width around each pickup tap (metres); 0 uses
+    // idealized point sampling.
+    void setTapAperture(double apertureMetres) noexcept;
 
     // The string lifted off its fret under the finger: the flesh, of this
     // resistance in kg/s, ends it instead of the fret, which the neck then no
@@ -176,6 +179,8 @@ public:
     // The nut of an open string is a rigid termination too; false only
     // while the released string ends on the fingertip's flesh.
     bool onFret() const noexcept { return !lifted; }
+    bool isJoiningOpen() const noexcept { return openJoinPending; }
+    void finishOpenJoin() noexcept;
 
     // Unilateral passive fret-crown collision at `metresFromBridge` with
     // `clearanceMetres` toward the fingerboard (0 disables it).
@@ -220,7 +225,9 @@ public:
                double strokeMetresPerSecond = 0.0, bool opposedPlanes = false,
                double heldShare = 0.0,
                double contactStiffnessNewtonsPerMetre = contactStiffness,
-               double wrapScrapeScale = 1.0) noexcept;
+               double wrapScrapeScale = 1.0,
+               double contactWidthMetres = 0.0,
+               double fleshShape = 0.0) noexcept;
     // The spring between the hand and the string: fitted with the stroke
     // (BasstraPerformer's heldShare and pushRatio) to the attacks of two Strats
     // recorded direct. 400 and 1600 N/m leave the neck pickup's first swing
@@ -417,7 +424,6 @@ private:
     double openJoinTensionRatio = 1.0;
     void beginOpenJoin(double tensionRatio) noexcept;
     void stepOpenJoin() noexcept;
-    void finishOpenJoin() noexcept;
     // Unilateral fret-crown obstacle (disabled when obstacleClearance <= 0).
     double obstacleMetres = 0.272;
     double obstacleClearance = 0.0;
@@ -438,6 +444,10 @@ private:
 
     std::array<double, tapCount> tapMetres {};
     std::array<Tap, tapCount> taps {};
+    double tapApertureMetres = 0.0;
+    bool useTapAperture = false;
+    std::array<Tap, tapCount> apertureLeft {};
+    std::array<Tap, tapCount> apertureRight {};
 
     struct Damper
     {
@@ -460,7 +470,11 @@ private:
     // pick into both rails. It is high-passed far below any string's
     // fundamental so a finished release leaves nothing to carry.
     double pickMetres = 0.13;
+    double pickWidthMetres = 0.0;
+    bool usePickAperture = false;
     Tap pick {};
+    Tap pickLeft {};
+    Tap pickRight {};
     double force = 0.0;
     float topDrive = 1.0f; // the latest stroke's sense along the top, +-1
     double forceStart = 0.0;
@@ -478,6 +492,9 @@ private:
     double stickRelease = 0.0;
     double activeContactStiffness = contactStiffness;
     double activeWrapScrape = 1.0;
+    double activeFleshShape = 0.0;
+    std::array<float, tapCount> coilPickOverlap {};
+    void updatePickTaps() noexcept;
     void startRelease(double from, double to, double seconds) noexcept;
     std::array<double, 3> pickOverlap {};
     std::array<float, 3> injected {};

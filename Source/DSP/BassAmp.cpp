@@ -10,8 +10,8 @@ namespace math = protocodus::dsp::math;
 namespace rigs = protocodus::dsp::rigs;
 
 constexpr rigs::AmpStageConfig kStageConfig {
-    1.0,   // ampVoltsPerInput
-    0.182, // outputVoltsPerPascal (aligns Clean 115/810/410 & OD/Dist to DI -11 VU)
+    0.72,  // ampVoltsPerInput (matches 6.60 V DI reference at -11 VU)
+    0.270, // outputVoltsPerPascal (aligns Clean 115/810/410 & OD/Dist to DI -11 VU)
     true,  // useCabinetNormalization (1x15/8x10/4x10)
     0.0,   // warmSeconds (immediate fade-in from cold bypass)
     0.01,  // fadeSeconds (10 ms glitch-free bypass & mode crossfade)

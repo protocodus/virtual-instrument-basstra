@@ -75,7 +75,7 @@ constexpr double lowEVoltsPerMetrePerSecond = 1.0;
 // testPoleBalance), the poles take up the rest. Nothing here says which part
 // of the pickup or the stroke makes the difference, so it stands with the
 // poles, as one per string.
-constexpr double poleBalanceDb[BassString::stringCount] = {2.20, 0.0, -2.90, 0.70};
+constexpr double poleBalanceDb[BassString::stringCount] = {2.28, 0.0, -1.58, 2.85};
 
 double poleBalance(int stringIndex) noexcept
 {
@@ -119,7 +119,8 @@ double steelCoupling(int stringIndex) noexcept
 // stroke leans is not measured: a downstroke (positive force) leans toward
 // the poles here. The bass takes the guitar's share as a sibling's until a
 // bass recorded direct sets its own (README, Known gaps).
-constexpr double acrossShare = 0.58;
+constexpr double pickupApertureMetres = 0.0045;
+constexpr double acrossShare = 0.21;
 
 // What the coil hears of the string's swing along the top, against its swing
 // toward the poles, the stroke driving both as hard (BassString): the pole
@@ -249,7 +250,7 @@ std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 // testTunedAtTheOrdinaryStroke, which measured these).
 double BasstraEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {2.20, 1.22, 1.01, 1.57};
+    constexpr double flatCents[stringCount] = {2.67, 1.76, 1.42, 1.68};
     return std::pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
@@ -265,6 +266,7 @@ void BasstraEngine::prepare(double sampleRate) noexcept
         string.setIntonation(openMetres, setback);
         string.setRestPitch(restPitch(s) * masterTune);
         string.prepare(stringRate, s, controlPeriod * oversampling);
+        string.setTapAperture(pickupApertureMetres);
         string.setTaps({coilMetres(s)});
         steel[static_cast<size_t>(s)] = static_cast<float>(steelCoupling(s) * poleBalance(s));
         // Two loops of the open string slackened to a quarter of its
@@ -281,6 +283,16 @@ void BasstraEngine::prepare(double sampleRate) noexcept
     fixedBridge = BassBridge {};
     bridgeMoved = false;
     circuit.prepare(stringRate);
+    {
+        // Solid-body bass wood/body warmth coupling (~+3.19 dB below ~360 Hz
+        // relative to upper partials, keeping 41..196 Hz within <0.45 dB).
+        const double ap = std::tan(pi * 360.0 / stringRate);
+        const double az = std::tan(pi * 520.0 / stringRate);
+        const double invA0 = 1.0 / (1.0 + ap);
+        bodyB0 = (1.0 + az) * invA0;
+        bodyB1 = (az - 1.0) * invA0;
+        bodyA1 = (ap - 1.0) * invA0;
+    }
     neck.prepare(stringRate);
     for (int s = 0; s < stringCount; ++s)
         placeOnNeck(s);
@@ -318,6 +330,7 @@ void BasstraEngine::reset() noexcept
     }
     neck.reset();
     circuit.reset();
+    bodyX1 = bodyY1 = 0.0;
     jackHistory.fill(0.0f);
     jackWrite = 0;
     jackQuiet = halfbandHistory;
@@ -513,7 +526,7 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
     {
         const double obsFret = fret <= 15.0 ? 20.0 : std::min(20.0, fret + 2.0);
         const double obsMetres = fretMetres(stringIndex, obsFret);
-        const double relief = fret <= 0.0 ? 0.00030 : 0.00045;
+        const double relief = fret <= 0.0 ? 0.00038 : 0.00050;
         const double clearance = ((fret <= 0.0
             ? actionMetres(obsFret)
             : saddle * (obsMetres / speaking)) + relief) / 0.87;
@@ -534,13 +547,25 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
                         double releaseSeconds, double strokeMetresPerSecond,
                         bool opposedPlanes, double heldShare,
                         double contactStiffnessNewtonsPerMetre,
-                        double wrapScrapeScale) noexcept
+                        double wrapScrapeScale,
+                        double contactWidthMetres,
+                        double fleshShape) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
     BassString& string = strings[static_cast<size_t>(stringIndex)];
+    if (string.isJoiningOpen())
+    {
+        string.finishOpenJoin();
+        fixedBridge.setPress(stringIndex, 0.0);
+        string.setTuning(pending[static_cast<size_t>(stringIndex)].fret,
+                         fixedBridge.tensionRatio(stringIndex), false);
+        updateCoilGeometry(stringIndex);
+        placeOnNeck(stringIndex);
+    }
     string.pluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
-                 opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale);
+                 opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale,
+                 contactWidthMetres, fleshShape);
     // The rails leave out the deflected rest the pluck starts from, so the
     // coils, which read the string's distance from their poles, take it
     // here: the string under them already stands that far aside.
@@ -718,7 +743,11 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
 
 double BasstraEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
 {
-    return circuit.process(emf[0]);
+    const double x = circuit.process(emf[0]);
+    const double y = bodyB0 * x + bodyB1 * bodyX1 - bodyA1 * bodyY1;
+    bodyX1 = x;
+    bodyY1 = (x == 0.0 && scalarAbs(y) < 1e-15) ? 0.0 : y;
+    return bodyY1;
 }
 
 void BasstraEngine::process(float* jackVolts, int samples) noexcept

@@ -11,6 +11,12 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 0.5.0 — acoustic, pickup & bass amp realism overhaul
+
+- **Full, round fundamental & controlled upper harmonics (`BassString`, `BasstraEngine`, `BasstraPerformer`).** Added symmetric magnetic pickup aperture (`BassString::setTapAperture`, 4.5 mm on Precision split coil), distributed pluck contact width (`contactWidthMetres`) and smooth raised-cosine fingertip slip (`fleshShape`) in `BassString` + `BasstraPerformer`, plus a solid-body wood warmth shelf in `BasstraEngine::stepCircuit` and reduced single-coil flux asymmetry (`acrossShare` 0.58 → 0.21). Finger DI matches Yamaha BB604 & IDMT-SMT-Bass within ~1–2 dB in `35–110 Hz`, `110–300 Hz` and `300–1200 Hz` (`15–60 ms` envelope `+2.98 dB`, `H1 T60 ~15.45 s`) without velocity-115 shrill spiking.
+- **Natural Pick & fretted sustain.** Enabled roundwound wrap lowpass (`wrapLoss` 9–11 dB/s at 2.8 kHz), softened plectrum corner/wrap scrape, and rebalanced neck Modes 0 & 3 conductance plus `fretFingerLoss` (`1.17 → 1.04`) so Fleischer's four dead spots hold while fretted notes sustain naturally and Pick `3.5–16 kHz` drops ~17 dB down to `-59.7 dB` matching real bass recordings.
+- **Progressive fret rattle, `-11 VU` calibration & Electry `#134` fixes.** Softened unilateral fret-crown collision into a progressive cubic Hunt-Crossley curve, cancelled zero-lag `coilPickOverlap` self-injection when plucking directly over a pickup pole, guarded `isJoiningOpen()` plucks during open-join settling, updated `BasstraPerformer::voltsAtFullScale` to `6.60 V` (`-10.77 VU` typical, `-2.99 VU` loudest), and pinned `ProtocodusDSP 0.7.1` (`be28fc4`) with warmer bass cabs and low-mid amp voicing (`BassAmp` gain staging aligned cleanly).
+
 ### 0.4.0 — shared ProtocodusDSP amp/cab/room rig, no standalone FX
 
 - **Shared `ProtocodusDSP` amp rig (`BassAmp`).** Replaced the local amp, speaker load, cone radiation, room FDN, dual-mic and halfband code with a thin wrapper over `ProtocodusDSP::rigs::AmpStage` / `AmpRig` (`0.7.0`), keeping `TubeStudio`, `RockStack` and `SolidPunch` heads (`Clean`/`Overdrive`/`Distortion` with sub retention), `Cab115`/`Cab810`/`Cab410` enclosures, dual stereo mics and click-free automation aligned to `-11 VU`.
@@ -44,14 +50,13 @@ The engine is Electry's, rebuilt at bass scale: each block keeps Electry's struc
 - **Neck.** Three modes under the frets (39, 114 and 141 Hz) and a floor, with Fleischer's measured conductances by fret: notes over a dead spot lose their sustain, and every string hears the neck where it is fretted.
 - **Pickup and wiring.** The Precision's split coil, its halves 149 and 124 mm from the saddle as measured on three Precisions, two poles per string, read through a flux law against the string's distance from the poles. The coil (10.5 kOhm, 5.9 H, Fender's), its winding capacitance and loss, and 250 kOhm Volume and Tone pots drive the jack. Each string's level against the others matches bass 3's split coil.
 - **The player & amp.** The performer models 34-inch Simandl `1-2-4` to `1-2-3-4` fingering transitions, idle-string and floating-thumb muting, `i`/`m` alternation and descending raking, and calibrated finger, thumb, pick, slap, pop and staccato strikes. A stereo bass amp, speaker load/cabinet/room rig (`BassAmp`, wrapping `ProtocodusDSP::rigs::AmpStage`) sits behind the jack, bypassing bit-exactly to dry DI when off.
-- **Output.** The portfolio's shared stereo `OutputStage<2>` after the jack and amp (`outputGain` applied post-amp), a transparent limiter as insurance. The host takes 4.498 V at the jack as full scale, so ordinary playing reads −11 VU on Reason's meter, as Electry's does, and its attacks stay under the limiter.
+- **Output.** The portfolio's shared stereo `OutputStage<2>` after the jack and amp (`outputGain` applied post-amp), a transparent limiter as insurance. The host takes 6.60 V at the jack as full scale, so ordinary playing reads −11 VU on Reason's meter, as Electry's does, and its attacks stay under the limiter.
 
 ## Known gaps
 
 - **P bass only, presets & demos to come.** Future instruments and voices: the J, Active and Short basses, five strings (MIDI 17 solo reserved), fretless, flatwound string sets, factory presets and README audio demos (`audio` tier).
 - **Values borrowed from a sibling, the Stratocaster or a Jazz Bass, until a bass measures them:**
-  - the pickup's flux law (a Strat single coil's, Novak et al.);
-  - how much of the string's swing across and along the body the coil hears;
+  - the pickup's flux law (a Strat single coil's, Novak et al.) and calibrated across-axis share;
   - the coil's winding capacitance and loss (Fender's '62 reissue Jazz coils);
   - the finger's stretch past the fret;
   - the share of each round trip a fretted note loses;
@@ -60,13 +65,12 @@ The engine is Electry's, rebuilt at bass scale: each block keeps Electry's struc
   - the palm mute's fit, the slide and bend timing, vibrato, the fretting finger's noises and the scatter of every hand gesture (all fitted on IDMT-SMT-Guitar's Stratocaster);
   - the plucking hand's rest on a released open string (the Strat palm's lightest rest).
 - **Estimates, with their reasoning beside the code:**
-  - the wraps' size (0.53 to 0.17 mm);
+  - the wraps' size (0.53 to 0.17 mm) and roundwound wrap lowpass (9–11 dB/s at 2.8 kHz);
   - the strings' run behind the saddle and the nut;
   - the action at the 1st fret (0.6 mm);
   - the tone capacitor (0.047 uF);
   - the ordinary stroke's force (3.6 N);
   - the finger's brush as it releases a note (three times the Strat's).
-- **Open questions in the strings.** The wraps' own lowpass is left off until the sets' tops are read string by string, and the three basses disagree on how a fretted note's loss grows with its pitch.
 
 ## Build
 

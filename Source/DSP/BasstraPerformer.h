@@ -167,7 +167,8 @@ public:
     // reads -17.4 VU there, so its sibling takes it 6.42 dB hotter, at
     // 4.78 V, and reads -11 VU too (Tools/BasstraLevels.cpp --typical -11).
     // Front ends divide render()'s output by it.
-    static constexpr double voltsAtFullScale = 4.498;
+    // Scale updated for 0.5.0 DI body/fundamental calibration (-11 VU typical).
+    static constexpr double voltsAtFullScale = 6.60;
     // The highest sample the output limiter lets through, of the host's
     // full scale: -0.5 dBFS.
     static constexpr double outputCeiling = 0.9440608762859234;

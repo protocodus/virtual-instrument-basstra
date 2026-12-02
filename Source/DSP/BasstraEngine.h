@@ -77,7 +77,9 @@ public:
                double releaseSeconds, double strokeMetresPerSecond = 0.0,
                bool opposedPlanes = false, double heldShare = 0.0,
                double contactStiffnessNewtonsPerMetre = BassString::contactStiffness,
-               double wrapScrapeScale = 1.0) noexcept;
+               double wrapScrapeScale = 1.0,
+               double contactWidthMetres = 0.0,
+               double fleshShape = 0.0) noexcept;
 
     double fundamentalHz(int stringIndex) const noexcept;
     // Moving under a pickup, from its own stroke or another's through the
@@ -139,6 +141,8 @@ private:
     BassBridge fixedBridge;
     bool bridgeMoved = false;
     BassCircuit circuit;
+    double bodyB0 = 1.0, bodyB1 = 0.0, bodyA1 = 0.0;
+    double bodyX1 = 0.0, bodyY1 = 0.0;
     int phase = 0;
 
     // Under 64 kHz the bass runs at twice the host's rate (BasstraEngine.cpp)

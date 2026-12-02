@@ -50,10 +50,10 @@ constexpr double steelModulus = 207e9;
 // 0.17 mm, an estimate (README, Known gaps). A finger sliding at 0.5 m/s
 // rides over them at 0.9 to 2.9 kHz.
 constexpr BassString::Construction strings[BassString::stringCount] = {
-    {41.2034447, 3.3465e-2, 7.80e-5, 52.0, 6.6, 2240.0, 2.2, 0.0, true, 0.53e-3},  // E1 .105
-    {55.0000000, 2.2329e-2, 5.45e-5, 60.0, 7.2, 2240.0, 2.2, 0.0, true, 0.41e-3},  // A1 .085
-    {73.4161920, 1.3390e-2, 4.08e-5, 62.0, 6.9, 2240.0, 2.2, 0.0, true, 0.29e-3},  // D2 .065
-    {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.0, true, 0.17e-3},  // G2 .045
+    {41.2034447, 3.3465e-2, 7.80e-5, 58.0, 6.6, 2240.0, 2.0, 11.0, true, 0.53e-3},  // E1 .105
+    {55.0000000, 2.2329e-2, 5.45e-5, 66.0, 7.2, 2240.0, 2.0, 10.0, true, 0.41e-3},  // A1 .085
+    {73.4161920, 1.3390e-2, 4.08e-5, 68.0, 6.9, 2240.0, 2.0, 9.5, true, 0.29e-3},   // D2 .065
+    {97.9988590, 6.5982e-3, 3.08e-5, 48.0, 6.3, 2240.0, 2.1, 9.0, true, 0.17e-3},   // G2 .045
 };
 
 // A finger rubbing along a string (BassString::rub): the share of its
@@ -76,9 +76,9 @@ constexpr double landingShare = 0.55;
 // slip window so single-coil strumming, dead notes and palm-muted attacks keep
 // crisp celluloid attack bite without altering DC or fundamental energy.
 constexpr double pickBevelMetres = 0.00055;
-constexpr double pickWrapDepth = 0.24;
-constexpr double pickPlainScrapeDepth = 0.20;
-constexpr double pickEdgeClickDepth = 0.22;
+constexpr double pickWrapDepth = 0.18;
+constexpr double pickPlainScrapeDepth = 0.15;
+constexpr double pickEdgeClickDepth = 0.14;
 constexpr double pickScrapeRefSeconds = 0.00075;
 
 double clamp(double value, double low, double high) noexcept
@@ -147,7 +147,7 @@ const double BassString::plainPerSecondShare = 0.36;
 // Strat read through its middle coil (dataset2, the fret runs) agrees in
 // direction on four of six strings. Each fretted trip's loss takes the
 // median factor; the open strings keep theirs.
-const double BassString::fretFingerLoss = 1.17;
+const double BassString::fretFingerLoss = 1.04;
 
 // The neck is not rigid under the fret. Fleischer drove a Precision copy's
 // neck at each fret square to the fingerboard and read its conductance from
@@ -194,26 +194,24 @@ const std::array<BassNeck::Resonance, BassNeck::modeCount> BassNeck::resonances 
     {39.0, 5.0},
     {114.0, 18.0},
     {141.0, 12.0},
-    {100.0, 0.5},
+    {72.0, 1.3},
 }};
 
 namespace
 {
 constexpr int measuredFrets = 20; // the nut and frets 1 to 19
 // s/kg, by mode (BassNeck::resonances) and fret.
-// Nut and lower-fret bending coupling (modes 1 & 2, 114 and 141 Hz) accounts
-// for headstock/nut bearing stiffness and fretting-hand neck damping so
-// partials near 114/141 Hz keep Fleischer's dead-spot loss without pulling
-// excessively out of tune.
+// Retains Fleischer's four neck dead spots while allowing non-dead-spot frets
+// on a 34"-scale solid-body bass to sustain naturally without excessive drain.
 constexpr double neckConductance[BassNeck::modeCount][measuredFrets] = {
-    {0.002, 0.002, 0.005, 0.008, 0.011, 0.014, 0.016, 0.017, 0.017, 0.016,
-     0.013, 0.011, 0.0085, 0.008, 0.007, 0.0065, 0.006, 0.005, 0.0045, 0.004},
-    {0.0060, 0.0060, 0.0060, 0.0081, 0.006, 0.004, 0.002, 0.001, 0.0, 0.0,
-     0.0, 0.0, 0.0, 0.0025, 0.0035, 0.0038, 0.0033, 0.003, 0.003, 0.0032},
-    {0.0065, 0.0070, 0.0078, 0.0113, 0.0124, 0.0118, 0.007, 0.004, 0.0043, 0.001,
-     0.0, 0.0, 0.0, 0.001, 0.0018, 0.0029, 0.003, 0.0028, 0.0027, 0.0025},
-    {0.0002, 0.0015, 0.0015, 0.0015, 0.002, 0.002, 0.0035, 0.0035, 0.0035, 0.0015,
-     0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003},
+    {0.0019, 0.0010, 0.0012, 0.0015, 0.0022, 0.0032, 0.0050, 0.0125, 0.0045, 0.0028,
+     0.0018, 0.0012, 0.0008, 0.0007, 0.0006, 0.0005, 0.0005, 0.0004, 0.0004, 0.0004},
+    {0.0008, 0.0020, 0.0035, 0.0118, 0.0045, 0.0022, 0.0010, 0.0005, 0.0, 0.0,
+     0.0, 0.0, 0.0, 0.0010, 0.0018, 0.0020, 0.0016, 0.0014, 0.0012, 0.0012},
+    {0.0010, 0.0022, 0.0045, 0.0118, 0.0110, 0.0116, 0.0032, 0.0012, 0.0015, 0.0004,
+     0.0, 0.0, 0.0, 0.0004, 0.0008, 0.0014, 0.0016, 0.0014, 0.0012, 0.0010},
+    {0.0001, 0.0002, 0.0003, 0.0004, 0.0023, 0.0017, 0.0014, 0.0038, 0.0008, 0.0002,
+     0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001},
 };
 } // namespace
 
@@ -419,6 +417,10 @@ void BassString::reset() noexcept
     stickRelease = 0.0;
     activeContactStiffness = contactStiffness;
     activeWrapScrape = 1.0;
+    activeFleshShape = 0.0;
+    pickWidthMetres = 0.0;
+    usePickAperture = false;
+    coilPickOverlap.fill(0.0f);
     forceHeld = blockedForce = 0.0;
     topBlockedForce = pendingTopForce = 0.0;
     topDrive = 1.0f;
@@ -909,9 +911,76 @@ double BassString::lastUsablePosition() const noexcept
     return (read < target ? read : target) - 3.0;
 }
 
+void BassString::updatePickTaps() noexcept
+{
+    const double usable = std::max(1.0, lastUsablePosition());
+    const double center = clamp(positionSamples(pickMetres), 1.0, usable);
+    pick = tapAt(center);
+    const double half = 0.5 * positionSamples(pickWidthMetres);
+    const double span = std::min({half, center - 1.0, usable - center});
+    usePickAperture = span > 0.25;
+    if (usePickAperture)
+    {
+        pickLeft = tapAt(clamp(center - span, 1.0, usable));
+        pickRight = tapAt(clamp(center + span, 1.0, usable));
+    }
+    auto tapCorrelation = [](const Tap& dst, const Tap& src, int m) -> double {
+        const int shift = dst.base - src.base - m;
+        double sum = 0.0;
+        for (int i = 0; i < 4; ++i)
+        {
+            const int j = i + shift;
+            if (j >= 0 && j < 4)
+                sum += dst.weight[i] * src.weight[j];
+        }
+        return sum;
+    };
+    // An injection m samples old sits m samples on along both rails, where the
+    // pick's read weighs it by the weights' correlation at lag m.
+    for (int m = 1; m <= 3; ++m)
+    {
+        if (!usePickAperture)
+        {
+            pickOverlap[static_cast<size_t>(m - 1)] = tapCorrelation(pick, pick, m);
+        }
+        else
+        {
+            pickOverlap[static_cast<size_t>(m - 1)] = 0.50 * tapCorrelation(pick, pick, m)
+                + 0.25 * (tapCorrelation(pick, pickLeft, m) + tapCorrelation(pick, pickRight, m));
+        }
+    }
+    // Zero-lag spatial overlap between this pluck's distributed injection and
+    // each pickup tap, so stationary force steps cannot leak directly into
+    // pickup velocity integration when pluck and pickup sit within +-3 samples.
+    auto pickAtTap = [&](const Tap& dst) -> double {
+        if (!usePickAperture)
+            return tapCorrelation(dst, pick, 0);
+        return 0.50 * tapCorrelation(dst, pick, 0)
+            + 0.25 * (tapCorrelation(dst, pickLeft, 0) + tapCorrelation(dst, pickRight, 0));
+    };
+    for (int k = 0; k < tapCount; ++k)
+    {
+        const size_t idx = static_cast<size_t>(k);
+        double overlap = pickAtTap(taps[idx]);
+        if (useTapAperture)
+            overlap = 0.50 * overlap + 0.25 * (pickAtTap(apertureLeft[idx]) + pickAtTap(apertureRight[idx]));
+        coilPickOverlap[idx] = static_cast<float>(2.0 * overlap);
+    }
+}
+
+void BassString::setTapAperture(double apertureMetres) noexcept
+{
+    tapApertureMetres = apertureMetres > 0.0 ? apertureMetres : 0.0;
+    if (tuned)
+        setTaps(tapMetres);
+}
+
 void BassString::setTaps(const std::array<double, tapCount>& metresFromBridge) noexcept
 {
     tapMetres = metresFromBridge;
+    const double usable = std::max(1.0, lastUsablePosition());
+    const double half = 0.5 * positionSamples(tapApertureMetres);
+    useTapAperture = false;
     // The lumped end filters consume some propagation delay. At the highest
     // frets the neck coil can lie beyond the stored rail even while it is
     // physically before the fret. Keep the read inside the live string;
@@ -919,24 +988,28 @@ void BassString::setTaps(const std::array<double, tapCount>& metresFromBridge) n
     // not an unchecked read or arbitrary rescaling of every physical port.
     // See Docs/validation/strat-model-audit-2026-11-09.md.
     for (int k = 0; k < tapCount; ++k)
-        taps[static_cast<size_t>(k)] = tapAt(
-            clamp(positionSamples(tapMetres[static_cast<size_t>(k)]), 1.0,
-                  lastUsablePosition()));
-    pick = tapAt(clamp(positionSamples(pickMetres), 1.0, lastUsablePosition()));
-    fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, lastUsablePosition()));
     {
-        const double at = clamp(positionSamples(obstacleMetres), 1.0, lastUsablePosition());
+        const double center = clamp(positionSamples(tapMetres[static_cast<size_t>(k)]), 1.0, usable);
+        taps[static_cast<size_t>(k)] = tapAt(center);
+        const double span = std::min({half, center - 1.0, usable - center});
+        if (span > 0.25)
+        {
+            useTapAperture = true;
+            apertureLeft[static_cast<size_t>(k)] = tapAt(clamp(center - span, 1.0, usable));
+            apertureRight[static_cast<size_t>(k)] = tapAt(clamp(center + span, 1.0, usable));
+        }
+        else
+        {
+            apertureLeft[static_cast<size_t>(k)] = taps[static_cast<size_t>(k)];
+            apertureRight[static_cast<size_t>(k)] = taps[static_cast<size_t>(k)];
+        }
+    }
+    updatePickTaps();
+    fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, usable));
+    {
+        const double at = clamp(positionSamples(obstacleMetres), 1.0, usable);
         obstaclePosition = static_cast<int>(at);
         obstacleNext = static_cast<float>(at - obstaclePosition);
-    }
-    // An injection m samples old sits m samples on along both rails, where the
-    // pick's read weighs it by the weights' correlation at lag m.
-    for (int m = 1; m <= 3; ++m)
-    {
-        double sum = 0.0;
-        for (int j = m; j < 4; ++j)
-            sum += pick.weight[j] * pick.weight[j - m];
-        pickOverlap[static_cast<size_t>(m - 1)] = sum;
     }
 }
 
@@ -1247,7 +1320,9 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
                         double releaseSeconds, double strokeMetresPerSecond,
                         bool opposedPlanes, double heldShare,
                         double contactStiffnessNewtonsPerMetre,
-                        double wrapScrapeScale) noexcept
+                        double wrapScrapeScale,
+                        double contactWidthMetres,
+                        double fleshShape) noexcept
 {
     if (openJoinPending)
         finishOpenJoin();
@@ -1255,6 +1330,8 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
         ? contactStiffnessNewtonsPerMetre
         : contactStiffness;
     activeWrapScrape = wrapScrapeScale > 0.0 ? wrapScrapeScale : 0.0;
+    pickWidthMetres = contactWidthMetres > 0.0 ? contactWidthMetres : 0.0;
+    activeFleshShape = clamp(fleshShape, 0.0, 1.0);
     // A release or a contact still running completes first; re-centre the
     // reference on forceEnd so heldShare offsets do not accumulate across
     // strokes while keeping (force - forceHeld) continuous.
@@ -1267,16 +1344,7 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     stretchCountdown = recountCountdown = 0;
     stickRemaining = 0;
     pickMetres = metresFromBridge;
-    pick = tapAt(clamp(positionSamples(pickMetres), 1.0, lastUsablePosition()));
-    // An injection m samples old sits m samples on along both rails, where the
-    // pick's read weighs it by the weights' correlation at lag m.
-    for (int m = 1; m <= 3; ++m)
-    {
-        double sum = 0.0;
-        for (int j = m; j < 4; ++j)
-            sum += pick.weight[j] * pick.weight[j - m];
-        pickOverlap[static_cast<size_t>(m - 1)] = sum;
-    }
+    updatePickTaps();
     if (obstacleClearance > 0.0)
     {
         const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
@@ -2048,7 +2116,9 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         // electric library hold 71 to 79.
         ++releasePosition;
         const double u = clamp(releasePosition * releaseRate, 0.0, 1.0);
-        double shape = 1.0 - std::cos(0.5 * pi * u);
+        const double pickCurve = 1.0 - std::cos(0.5 * pi * u);
+        const double fleshCurve = 0.5 * (1.0 - std::cos(pi * u));
+        double shape = (1.0 - activeFleshShape) * pickCurve + activeFleshShape * fleshCurve;
         if (stickRelease > 0.0 && activeWrapScrape > 0.0)
         {
             // Keep the plectrum edge snap and wound wrap-ridge scrape in the
@@ -2097,10 +2167,20 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
     injected = {v, injected[0], injected[1]};
     // The stroke drives both planes as hard, the top in its own sense;
     // BasstraEngine weighs what the pickup hears of each.
+    auto injectPick = [&](Plane& plane, float val) noexcept {
+        if (!usePickAperture)
+        {
+            inject(plane, pick, val);
+            return;
+        }
+        inject(plane, pick, 0.50f * val);
+        inject(plane, pickLeft, 0.25f * val);
+        inject(plane, pickRight, 0.25f * val);
+    };
     if (v != 0.0f)
-        inject(poles, pick, v);
+        injectPick(poles, v);
     if (topVelocity != 0.0f)
-        inject(top, pick, topVelocity);
+        injectPick(top, topVelocity);
     if (fingerActive)
     {
         // The finger presses mostly toward the poles and stirs a smaller share
@@ -2129,8 +2209,9 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         if (obstacleDisp > static_cast<float>(obstacleClearance) && vObs > 0.0f)
         {
             const double pen = static_cast<double>(obstacleDisp) - obstacleClearance;
-            const double ratio = clamp(pen / (0.16 * obstacleClearance), 0.0, 1.0);
-            const float dv = static_cast<float>(-0.95 * ratio * static_cast<double>(vObs));
+            const double ratio = clamp(pen / (0.28 * obstacleClearance), 0.0, 1.0);
+            const double smooth = ratio * ratio * (3.0 - 2.0 * ratio);
+            const float dv = static_cast<float>(-0.72 * smooth * static_cast<double>(vObs));
             const float dv0 = w0 * dv;
             const float dv1 = w1 * dv;
             poles.right[r0] += dv0;
@@ -2154,8 +2235,22 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
 
     for (int k = 0; k < tapCount; ++k)
     {
-        const Tap& tap = taps[static_cast<size_t>(k)];
-        readPickupPair(tap, towardPoles[static_cast<size_t>(k)], alongTop[static_cast<size_t>(k)]);
+        const size_t idx = static_cast<size_t>(k);
+        if (!useTapAperture)
+        {
+            readPickupPair(taps[idx], towardPoles[idx], alongTop[idx]);
+        }
+        else
+        {
+            float pC = 0.0f, tC = 0.0f, pL = 0.0f, tL = 0.0f, pR = 0.0f, tR = 0.0f;
+            readPickupPair(taps[idx], pC, tC);
+            readPickupPair(apertureLeft[idx], pL, tL);
+            readPickupPair(apertureRight[idx], pR, tR);
+            towardPoles[idx] = 0.50f * pC + 0.25f * (pL + pR);
+            alongTop[idx] = 0.50f * tC + 0.25f * (tL + tR);
+        }
+        towardPoles[idx] -= coilPickOverlap[idx] * v;
+        alongTop[idx] -= coilPickOverlap[idx] * topVelocity;
     }
 
     write = (write + 1) & railMask;

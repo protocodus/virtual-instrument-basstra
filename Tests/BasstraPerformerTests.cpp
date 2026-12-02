@@ -2945,6 +2945,36 @@ void testNewKeyswitches030()
     check(!popCheck->isPopping(), "key 15 noteOff clears isPopping()");
 }
 
+void testRealism050()
+{
+    // 1. Velocity 40 -> 115 stays authoritative in the fundamental band and grows
+    // cleanly without high-frequency corner fizz explosions.
+    auto renderVel = [](int vel, bool pick) {
+        auto p = makePerformer();
+        if (pick)
+            p->noteOn(0, BasstraPerformer::pickDownKey, 1);
+        p->noteOn(0, 33, vel);
+        return render(*p, 0.80);
+    };
+    const auto y40 = renderVel(40, false);
+    const auto y115 = renderVel(115, false);
+    const double lo40 = levelBetween(y40, 0.0, 0.70, 35.0, 110.0);
+    const double lo115 = levelBetween(y115, 0.0, 0.70, 35.0, 110.0);
+    const double hi40 = levelBetween(y40, 0.0, 0.70, 1200.0, 3500.0);
+    const double hi115 = levelBetween(y115, 0.0, 0.70, 1200.0, 3500.0);
+    std::printf("0.5.0 finger velocity 40->115: 35-110 %+.1f dB, rel 1.2-3.5k shift %+.1f dB\n",
+                lo115 - lo40, (hi115 - lo115) - (hi40 - lo40));
+    check(lo115 - lo40 > 7.5, "higher finger velocity drives more fundamental power");
+    check((hi115 - lo115) - (hi40 - lo40) < 12.0, "vel 115 does not explode upper fizz");
+
+    // 2. Picked stroke keeps >3.5 kHz free of harsh glassy fizz.
+    const auto yPick = renderVel(77, true);
+    const double pickBody = levelBetween(yPick, 0.0, 0.70, 35.0, 1200.0);
+    const double pickFizz = levelBetween(yPick, 0.0, 0.70, 3500.0, 16000.0);
+    std::printf("0.5.0 pick 3.5-16k vs body: %.1f dB\n", pickFizz - pickBody);
+    check(pickFizz - pickBody < -48.0, "pick stroke avoids excess >3.5 kHz glassy fizz");
+}
+
 } // namespace
 
 int main()
@@ -2996,6 +3026,7 @@ int main()
     testReleaseRealismAndFretRattle();
     testSimandlAndRightHandTechnique();
     testNewKeyswitches030();
+    testRealism050();
     if (failures == 0)
         std::printf("BasstraPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;
