@@ -220,6 +220,81 @@ void testBassFxAndGlitchFreeSwitching()
     }
     std::printf("Glitch-free mode/cab/bypass max sample delta = %.4f V\n", maxJump);
     check(maxJump < 0.8f, "amp/cab/fx switching introduces no hard step glitches");
+
+    // EQ / contour / mic-while-switching / room-wake automation smoothness
+    BassAmp amp;
+    amp.prepare(kRate);
+    BassAmpSettings ampS;
+    ampS.on = true;
+    ampS.model = BassAmpModel::TubeStudio;
+    ampS.channel = BassAmpChannel::Clean;
+    ampS.cabinet = BassCabinetModel::Cab115;
+    ampS.room = 0.7;
+    ampS.mics[0] = {true, 5, 0.0, 0.04, 0.0};
+    ampS.mics[1] = {true, 7, 0.08, 0.25, 0.2};
+    amp.setSettings(ampS);
+
+    std::vector<float> bufL(4800), bufR(4800);
+    // Warm up room FDN and reflection delay lines with loud signal
+    for (int i = 0; i < 4800; ++i)
+        bufL[static_cast<size_t>(i)] = static_cast<float>(0.4 * std::sin(2.0 * kPi * 110.0 * i / kRate));
+    amp.process(bufL.data(), bufL.data(), bufR.data(), 4800);
+
+    // Silence input and drop room to 0 for 0.2 s so any stale FDN state would stay frozen if not cleared
+    std::vector<float> zeros(4800, 0.0f);
+    ampS.room = 0.0;
+    amp.setSettings(ampS);
+    amp.process(zeros.data(), bufL.data(), bufR.data(), 4800);
+    amp.process(zeros.data(), bufL.data(), bufR.data(), 4800);
+
+    // Wake room back up under silent input: must stay silent (< -80 dBV), zero stale reverb burst
+    ampS.room = 0.85;
+    amp.setSettings(ampS);
+    amp.process(zeros.data(), bufL.data(), bufR.data(), 4800);
+    double wakePeak = 0.0;
+    for (float v : bufL)
+        wakePeak = std::max(wakePeak, static_cast<double>(std::abs(v)));
+    std::printf("Room wake under silence peak = %.6f V\n", wakePeak);
+    check(wakePeak < 1.0e-4, "BassAmp room wake clears stale FDN/reflection state");
+
+    // Abrupt EQ automation during sustained note must stay click-free
+    ampS.bass = 0.0;
+    ampS.middle = 1.0;
+    ampS.treble = 0.0;
+    ampS.contour = 0.0;
+    amp.setSettings(ampS);
+    for (int i = 0; i < 4800; ++i)
+        bufL[static_cast<size_t>(i)] = static_cast<float>(0.3 * std::sin(2.0 * kPi * 98.0 * i / kRate));
+    amp.process(bufL.data(), bufL.data(), bufR.data(), 4800);
+    float eqPrev2 = bufL[4798];
+    float eqPrev = bufL[4799];
+    ampS.bass = 1.0;
+    ampS.middle = 0.0;
+    ampS.treble = 1.0;
+    ampS.contour = 1.0;
+    amp.setSettings(ampS);
+    float eqMaxJump = 0.0f;
+    float eqMaxSecondDiff = 0.0f;
+    for (int i = 0; i < 4800; ++i)
+    {
+        const float in = static_cast<float>(0.3 * std::sin(2.0 * kPi * 98.0 * (4800 + i) / kRate));
+        float outL = 0.0f, outR = 0.0f;
+        amp.process(&in, &outL, &outR, 1);
+        eqMaxJump = std::max(eqMaxJump, std::abs(outL - eqPrev));
+        eqMaxSecondDiff = std::max(eqMaxSecondDiff, std::abs(outL - 2.0f * eqPrev + eqPrev2));
+        eqPrev2 = eqPrev;
+        eqPrev = outL;
+    }
+    // Also queue a model switch + concurrent mic type/position change while keeping same cabinet
+    ampS.model = BassAmpModel::RockStack;
+    ampS.mics[0] = {true, 6, 0.12, 0.30, 0.5};
+    amp.setSettings(ampS);
+    amp.process(zeros.data(), bufL.data(), bufR.data(), 4800);
+    std::printf("EQ step max sample delta = %.4f V, 2nd diff = %.4f V\n", eqMaxJump, eqMaxSecondDiff);
+    check(eqMaxJump < 0.12f && eqMaxSecondDiff < 0.025f, "EQ and contour automation stays click-free");
+    for (int i = 0; i < 4800; ++i)
+        check(std::isfinite(bufL[static_cast<size_t>(i)]) && std::isfinite(bufR[static_cast<size_t>(i)]),
+              "mic update during model switch without cabinet change stays finite");
 }
 
 } // namespace

@@ -128,8 +128,11 @@ private:
     };
 
     void updateAmpFilters() noexcept;
+    void updateToneFilters() noexcept;
     void updateSpeakerLoad() noexcept;
     void prepareRoom() noexcept;
+    void applyMicChanges(const BassAmpSettings& prev) noexcept;
+    double micSeparation() const noexcept;
     void aimMicrophone(int side) noexcept;
     void wakeMicrophone(int side) noexcept;
     double hearMicrophone(int side, double diffuse) noexcept;
@@ -154,6 +157,11 @@ private:
     double gainSmooth = 0.5;
     double masterSmooth = 0.5;
     double roomSmooth = 0.25;
+    double bassSmooth = 0.5;
+    double middleSmooth = 0.5;
+    double trebleSmooth = 0.5;
+    double contourSmooth = 0.5;
+    bool eqMoving = false;
     double controlStep = 0.0;
     double ampOutGain = 1.0;
     double chDriveBase = 1.0;

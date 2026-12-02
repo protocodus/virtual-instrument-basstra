@@ -262,6 +262,11 @@ void BassAmp::prepare(double sampleRate) noexcept
     gainSmooth = activeSettings.gain;
     masterSmooth = activeSettings.master;
     roomSmooth = activeSettings.room;
+    bassSmooth = activeSettings.bass;
+    middleSmooth = activeSettings.middle;
+    trebleSmooth = activeSettings.treble;
+    contourSmooth = activeSettings.contour;
+    eqMoving = false;
     fade = 1.0;
     switching = false;
     hold = 0;
@@ -270,6 +275,14 @@ void BassAmp::prepare(double sampleRate) noexcept
     updateAmpFilters();
     prepareRoom();
     reset();
+}
+
+static bool smoothTowards(double& val, double target, double step) noexcept
+{
+    val += step * (target - val);
+    if (protocodus::dsp::math::Abs(target - val) <= 1.0e-5)
+        val = target;
+    return val != target;
 }
 
 void BassAmp::reset() noexcept
@@ -305,10 +318,22 @@ void BassAmp::setSettings(const BassAmpSettings& s) noexcept
     if (clean.on && bypassed)
     {
         // Waking from cold bypass: apply target topology immediately while muted
+        const BassAmpSettings prev = activeSettings;
         activeSettings = clean;
+        gainSmooth = clean.gain;
+        masterSmooth = clean.master;
+        roomSmooth = clean.room;
+        bassSmooth = clean.bass;
+        middleSmooth = clean.middle;
+        trebleSmooth = clean.treble;
+        contourSmooth = clean.contour;
+        eqMoving = false;
         updateSpeakerLoad();
         updateAmpFilters();
-        prepareRoom();
+        if (clean.cabinet != prev.cabinet)
+            prepareRoom();
+        else
+            applyMicChanges(prev);
         reset();
         bypassed = false;
         return;
@@ -320,41 +345,32 @@ void BassAmp::setSettings(const BassAmpSettings& s) noexcept
     }
     else if (!switching)
     {
-        const bool cabChanged = clean.cabinet != activeSettings.cabinet;
-        const bool modelChanged = clean.model != activeSettings.model || clean.channel != activeSettings.channel;
-        const bool eqChanged = clean.bass != activeSettings.bass || clean.middle != activeSettings.middle
-            || clean.treble != activeSettings.treble || clean.contour != activeSettings.contour;
-        bool micChanged = false;
-        for (int side = 0; side < 2; ++side)
-        {
-            const auto& a = activeSettings.mics[static_cast<size_t>(side)];
-            const auto& b = clean.mics[static_cast<size_t>(side)];
-            if (!(a == b))
-            {
-                micChanged = true;
-                if (b.type != a.type)
-                    mics[side].Prepare(*rigs::kMicrophoneList[b.type], hostRate);
-            }
-        }
+        const BassAmpSettings prev = activeSettings;
+        const bool cabChanged = clean.cabinet != prev.cabinet;
+        const bool modelChanged = clean.model != prev.model || clean.channel != prev.channel;
+        const bool eqChanged = clean.bass != bassSmooth || clean.middle != middleSmooth
+            || clean.treble != trebleSmooth || clean.contour != contourSmooth;
+
         activeSettings = clean;
         if (cabChanged || modelChanged)
             updateSpeakerLoad();
-        if (modelChanged || eqChanged)
+        if (modelChanged)
+        {
+            bassSmooth = clean.bass;
+            middleSmooth = clean.middle;
+            trebleSmooth = clean.treble;
+            contourSmooth = clean.contour;
+            eqMoving = false;
             updateAmpFilters();
+        }
+        else if (eqChanged)
+        {
+            eqMoving = true;
+        }
         if (cabChanged)
             prepareRoom();
-        else if (micChanged)
-        {
-            for (int side = 0; side < 2; ++side)
-                aimMicrophone(side);
-            const auto g = geomOf(activeSettings.cabinet);
-            const auto& m0 = activeSettings.mics[0];
-            const auto& m1 = activeSettings.mics[1];
-            const double dx = (-m0.position) - (m1.position);
-            const double dy = m0.distance - m1.distance;
-            roomField.SetSeparation(math::Sqrt(dx * dx + dy * dy + 1e-6));
-            (void)g;
-        }
+        else
+            applyMicChanges(prev);
     }
 }
 
@@ -377,6 +393,36 @@ void BassAmp::updateSpeakerLoad() noexcept
     loadVelocityPerVolt = load.velocityPerVolt;
 }
 
+void BassAmp::updateToneFilters() noexcept
+{
+    const double bDb = (bassSmooth - 0.5) * 16.0;
+    const double mDb = (middleSmooth - 0.5) * 14.0;
+    const double tDb = (trebleSmooth - 0.5) * 16.0;
+    const double c = contourSmooth - 0.5; // -0.5 .. +0.5
+
+    if (activeSettings.model == BassAmpModel::TubeStudio)
+    {
+        bassFilter = filters::Design(filters::Shape::Peak, 65.0, 0.55, bDb, hostRate);
+        midFilter = filters::Design(filters::Shape::Peak, 420.0, 0.85, mDb, hostRate);
+        trebleFilter = filters::Design(filters::Shape::HighShelf, 1200.0, 0.65, tDb, hostRate);
+    }
+    else if (activeSettings.model == BassAmpModel::RockStack)
+    {
+        bassFilter = filters::Design(filters::Shape::Peak, 80.0, 0.6, bDb, hostRate);
+        midFilter = filters::Design(filters::Shape::Peak, 540.0, 1.0, mDb + 1.2, hostRate);
+        trebleFilter = filters::Design(filters::Shape::HighShelf, 1500.0, 0.7, tDb, hostRate);
+    }
+    else
+    {
+        bassFilter = filters::Design(filters::Shape::Peak, 75.0, 0.65, bDb, hostRate);
+        midFilter = filters::Design(filters::Shape::Peak, 500.0, 0.9, mDb, hostRate);
+        trebleFilter = filters::Design(filters::Shape::HighShelf, 1800.0, 0.7, tDb, hostRate);
+    }
+
+    contourMid = filters::Design(filters::Shape::Peak, 400.0, 0.75, -10.0 * c, hostRate);
+    contourHigh = filters::Design(filters::Shape::HighShelf, 2200.0, 0.7, 6.0 * c, hostRate);
+}
+
 void BassAmp::updateAmpFilters() noexcept
 {
     // Tighten ultra-sub rumble cleanly without losing low E (41.2 Hz) or sub B (30.9 Hz)
@@ -384,38 +430,23 @@ void BassAmp::updateAmpFilters() noexcept
     dcBlock = filters::Design(filters::Shape::HighPass, 10.0, 0.707, 0.0, hostRate);
     subSplitLp = filters::Design(filters::Shape::LowPass, 115.0, 0.707, 0.0, ampRate);
 
-    const double bDb = (activeSettings.bass - 0.5) * 16.0;
-    const double mDb = (activeSettings.middle - 0.5) * 14.0;
-    const double tDb = (activeSettings.treble - 0.5) * 16.0;
-    const double c = activeSettings.contour - 0.5; // -0.5 .. +0.5
-
     if (activeSettings.model == BassAmpModel::TubeStudio)
     {
         preEmphasis = filters::Design(filters::Shape::Peak, 180.0, 0.7, 1.5, ampRate);
-        bassFilter = filters::Design(filters::Shape::Peak, 65.0, 0.55, bDb, hostRate);
-        midFilter = filters::Design(filters::Shape::Peak, 420.0, 0.85, mDb, hostRate);
-        trebleFilter = filters::Design(filters::Shape::HighShelf, 1200.0, 0.65, tDb, hostRate);
         ampOutGain = 1.0;
     }
     else if (activeSettings.model == BassAmpModel::RockStack)
     {
         preEmphasis = filters::Design(filters::Shape::Peak, 680.0, 0.9, 2.5, ampRate);
-        bassFilter = filters::Design(filters::Shape::Peak, 80.0, 0.6, bDb, hostRate);
-        midFilter = filters::Design(filters::Shape::Peak, 540.0, 1.0, mDb + 1.2, hostRate);
-        trebleFilter = filters::Design(filters::Shape::HighShelf, 1500.0, 0.7, tDb, hostRate);
         ampOutGain = 1.08;
     }
     else
     {
         preEmphasis = filters::Design(filters::Shape::HighShelf, 1400.0, 0.7, 1.0, ampRate);
-        bassFilter = filters::Design(filters::Shape::Peak, 75.0, 0.65, bDb, hostRate);
-        midFilter = filters::Design(filters::Shape::Peak, 500.0, 0.9, mDb, hostRate);
-        trebleFilter = filters::Design(filters::Shape::HighShelf, 1800.0, 0.7, tDb, hostRate);
         ampOutGain = 0.95;
     }
 
-    contourMid = filters::Design(filters::Shape::Peak, 400.0, 0.75, -10.0 * c, hostRate);
-    contourHigh = filters::Design(filters::Shape::HighShelf, 2200.0, 0.7, 6.0 * c, hostRate);
+    updateToneFilters();
 
     if (activeSettings.channel == BassAmpChannel::Clean)
     {
@@ -452,6 +483,34 @@ void BassAmp::updateAmpFilters() noexcept
     }
 }
 
+double BassAmp::micSeparation() const noexcept
+{
+    const auto& m0 = activeSettings.mics[0];
+    const auto& m1 = activeSettings.mics[1];
+    const double dx = (-m0.position) - m1.position;
+    const double dy = m0.distance - m1.distance;
+    return math::Sqrt(dx * dx + dy * dy + 1e-6);
+}
+
+void BassAmp::applyMicChanges(const BassAmpSettings& prev) noexcept
+{
+    bool micChanged = false;
+    for (int side = 0; side < 2; ++side)
+    {
+        const auto& a = prev.mics[static_cast<size_t>(side)];
+        const auto& b = activeSettings.mics[static_cast<size_t>(side)];
+        if (!(a == b))
+        {
+            micChanged = true;
+            if (b.type != a.type)
+                mics[side].Prepare(*rigs::kMicrophoneList[b.type], hostRate);
+            aimMicrophone(side);
+        }
+    }
+    if (micChanged)
+        roomField.SetSeparation(micSeparation());
+}
+
 void BassAmp::prepareRoom() noexcept
 {
     const auto& drv = driverOf(activeSettings.cabinet);
@@ -459,12 +518,7 @@ void BassAmp::prepareRoom() noexcept
     cone.Prepare(cn, drv, hostRate);
     for (int side = 0; side < 2; ++side)
         aimMicrophone(side);
-    const auto& m0 = activeSettings.mics[0];
-    const auto& m1 = activeSettings.mics[1];
-    const double dx = -m0.position - m1.position;
-    const double dy = m0.distance - m1.distance;
-    const double sep = math::Sqrt(dx * dx + dy * dy);
-    roomField.SetSeparation(sep);
+    roomField.SetSeparation(micSeparation());
 
     // Calibrated so Clean / 50% knobs on all cabs matches nominal DI level (-11 VU).
     if (activeSettings.cabinet == BassCabinetModel::Cab115)
@@ -611,7 +665,7 @@ void BassAmp::process(const float* in, float* left, float* right, int samples) n
     {
         for (int i = 0; i < samples; ++i)
         {
-            const float v = in[i];
+            const float v = math::IsFinite(in[i]) ? in[i] : 0.0f;
             left[i] = v;
             right[i] = v;
         }
@@ -620,10 +674,19 @@ void BassAmp::process(const float* in, float* left, float* right, int samples) n
 
     for (int i = 0; i < samples; ++i)
     {
-        // Smooth controls
-        gainSmooth += controlStep * (targetSettings.gain - gainSmooth);
-        masterSmooth += controlStep * (targetSettings.master - masterSmooth);
-        roomSmooth += controlStep * (targetSettings.room - roomSmooth);
+        // Smooth controls and wake room cleanly without stale frozen state
+        smoothTowards(gainSmooth, targetSettings.gain, controlStep);
+        smoothTowards(masterSmooth, targetSettings.master, controlStep);
+        const bool roomWaking = roomSmooth == 0.0 && targetSettings.room > 0.0;
+        smoothTowards(roomSmooth, targetSettings.room, controlStep);
+        if (roomWaking)
+        {
+            roomField.Clear();
+            for (int side = 0; side < 2; ++side)
+                for (int n = 0; n < arrivalCount[side]; ++n)
+                    if (arrivals[side][n].reflection)
+                        arrivals[side][n].path.Clear();
+        }
 
         // Smooth bypass crossfade
         if (bypassMix < targetBypass)
@@ -634,7 +697,7 @@ void BassAmp::process(const float* in, float* left, float* right, int samples) n
         if (bypassMix == 0.0 && targetBypass == 0.0)
         {
             bypassed = true;
-            const float v = in[i];
+            const float v = math::IsFinite(in[i]) ? in[i] : 0.0f;
             left[i] = v;
             right[i] = v;
             continue;
@@ -646,12 +709,20 @@ void BassAmp::process(const float* in, float* left, float* right, int samples) n
             fade = math::Max(0.0, fade - fadeStep);
             if (fade == 0.0)
             {
-                const bool cabChanged = targetSettings.cabinet != activeSettings.cabinet;
+                const BassAmpSettings prev = activeSettings;
+                const bool cabChanged = targetSettings.cabinet != prev.cabinet;
                 activeSettings = targetSettings;
+                bassSmooth = activeSettings.bass;
+                middleSmooth = activeSettings.middle;
+                trebleSmooth = activeSettings.treble;
+                contourSmooth = activeSettings.contour;
+                eqMoving = false;
                 updateSpeakerLoad();
                 updateAmpFilters();
                 if (cabChanged)
                     prepareRoom();
+                else
+                    applyMicChanges(prev);
                 reset();
                 switching = false;
                 hold = static_cast<int>(0.025 * hostRate);
@@ -666,7 +737,17 @@ void BassAmp::process(const float* in, float* left, float* right, int samples) n
             fade = math::Min(1.0, fade + fadeStep);
         }
 
-        const double dry = static_cast<double>(in[i]);
+        if (eqMoving)
+        {
+            const bool mb = smoothTowards(bassSmooth, activeSettings.bass, controlStep);
+            const bool mm = smoothTowards(middleSmooth, activeSettings.middle, controlStep);
+            const bool mt = smoothTowards(trebleSmooth, activeSettings.treble, controlStep);
+            const bool mc = smoothTowards(contourSmooth, activeSettings.contour, controlStep);
+            updateToneFilters();
+            eqMoving = mb || mm || mt || mc;
+        }
+
+        const double dry = static_cast<double>(math::IsFinite(in[i]) ? in[i] : 0.0f);
         double vAmp = 0.0;
         if (oversample2x)
         {

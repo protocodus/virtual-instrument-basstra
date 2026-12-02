@@ -3,11 +3,23 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <vector>
 
 namespace
 {
 using namespace basstra;
+
+double threadCpuSeconds() noexcept
+{
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+    timespec ts {};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
+        return static_cast<double>(ts.tv_sec) + 1.0e-9 * static_cast<double>(ts.tv_nsec);
+#endif
+    return 1.0e-9 * static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 
 double measurePercentCpu(const BasstraControls& controls, const char* label)
 {
@@ -27,7 +39,8 @@ double measurePercentCpu(const BasstraControls& controls, const char* label)
     p.render(left.data(), right.data(), block);
 
     double checksum = 0.0;
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto w0 = std::chrono::steady_clock::now();
+    const double t0 = threadCpuSeconds();
     for (int b = 0; b < totalBlocks; ++b)
     {
         if (b % 48 == 0)
@@ -40,11 +53,13 @@ double measurePercentCpu(const BasstraControls& controls, const char* label)
         p.render(left.data(), right.data(), block);
         checksum += left[0] + right[block - 1];
     }
-    const auto t1 = std::chrono::steady_clock::now();
-    const double elapsed = std::chrono::duration<double>(t1 - t0).count();
+    const double t1 = threadCpuSeconds();
+    const auto w1 = std::chrono::steady_clock::now();
+    const double elapsed = t1 - t0;
+    const double wall = std::chrono::duration<double>(w1 - w0).count();
     const double pct = 100.0 * elapsed / static_cast<double>(totalSeconds);
-    std::printf("%-32s %.3f s / %d s = %.2f%% of one core (chk=%.3e)\n",
-                label, elapsed, totalSeconds, pct, checksum);
+    std::printf("%-32s %.3f s cpu (%.3f s wall) / %d s = %.2f%% of one core (chk=%.3e)\n",
+                label, elapsed, wall, totalSeconds, pct, checksum);
     return pct;
 }
 

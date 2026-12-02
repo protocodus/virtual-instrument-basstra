@@ -52,18 +52,17 @@ struct BasstraControls
 //     to the note), Slide in (slid up into the note from below), Vibrato (a
 //     fretted note the hand rocks as channel pressure's median player does)
 //     and Half bend (struck a semitone low);
-//   10 latches plucking with the fingers, the default; 12 and 13 latch the
+//   9 latches Staccato (shorter plucked decay, freed when switching style);
+//   10 latches Finger (the default); 11 latches Thumb; 12 and 13 latch the
 //     pick, Downstrokes and Alternate strokes (down from rest, alternating
-//     while the hand keeps moving);
+//     while the hand keeps moving); 14 latches Slap; 15 held switches to Pop;
 //   16, held, lays both hands across the strings: it stops what rings, and
 //     strokes under it are muted;
 //   18 to 21 solo the E to the G string while held. While any string is
 //     soloed, every note goes to a soloed string that can play it, a free
 //     one first; only a note none of them can reach, or a chord's notes
 //     beyond them, go to the other strings, as they would without the solo.
-//   9 (Staccato), 11 (Thumb), 14 (Slap), 15 (Pop) and 17 (the B string's
-//     solo) are kept for what the plan brings later (Docs/plans) and do
-//     nothing yet.
+//   17 and 22 are reserved unused slots at the ends of the keyswitch map.
 // reset() starts the sound and the held keys again (Damp and the solos) and
 // keeps what the keyswitches latched.
 // On channel 1 the pitch wheel pulls the most recently plucked fretted
