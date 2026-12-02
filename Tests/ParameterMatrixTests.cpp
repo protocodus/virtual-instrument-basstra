@@ -42,11 +42,17 @@ enum ParamIndex : std::size_t
     kMic0Pos,
     kMic0Dist,
     kMic0Angle,
+    kMic0Vol,
+    kMic0Pan,
+    kMic0Phase,
     kMic1On,
     kMic1Type,
     kMic1Pos,
     kMic1Dist,
     kMic1Angle,
+    kMic1Vol,
+    kMic1Pan,
+    kMic1Phase,
     kParamCount
 };
 
@@ -103,11 +109,17 @@ public:
             {"mic0Pos", 0, 0.0f},
             {"mic0Dist", 0, normRange(0.03, 0.01, 1.0)},
             {"mic0Angle", 0, 0.0f},
+            {"mic0Vol", 0, normRange(0.0, -24.0, 6.0)},
+            {"mic0Pan", 0, normRange(0.0, -1.0, 1.0)},
+            {"mic0Phase", 2, 0.0f},
             {"mic1On", 2, 0.0f},
             {"mic1Type", 8, fromDiscrete(6, 8)},
             {"mic1Pos", 0, normRange(0.04, 0.0, 0.15)},
             {"mic1Dist", 0, normRange(0.12, 0.01, 1.0)},
             {"mic1Angle", 0, 0.0f},
+            {"mic1Vol", 0, normRange(0.0, -24.0, 6.0)},
+            {"mic1Pan", 0, normRange(0.0, -1.0, 1.0)},
+            {"mic1Phase", 2, 0.0f},
         };
     }
 
@@ -170,11 +182,17 @@ public:
             case kMic0Pos: return normRange(controls.amp.mics[0].position, 0.0, 0.15);
             case kMic0Dist: return normRange(controls.amp.mics[0].distance, 0.01, 1.0);
             case kMic0Angle: return normRange(controls.amp.mics[0].angle, 0.0, 0.5 * kPi);
+            case kMic0Vol: return normRange(20.0 * std::log10(std::max(controls.amp.mics[0].volume, 1.0e-4)), -24.0, 6.0);
+            case kMic0Pan: return normRange(controls.amp.mics[0].pan, -1.0, 1.0);
+            case kMic0Phase: return controls.amp.mics[0].phaseInvert ? 1.0f : 0.0f;
             case kMic1On: return controls.amp.mics[1].on ? 1.0f : 0.0f;
             case kMic1Type: return fromDiscrete(controls.amp.mics[1].type, 8);
             case kMic1Pos: return normRange(controls.amp.mics[1].position, 0.0, 0.15);
             case kMic1Dist: return normRange(controls.amp.mics[1].distance, 0.01, 1.0);
             case kMic1Angle: return normRange(controls.amp.mics[1].angle, 0.0, 0.5 * kPi);
+            case kMic1Vol: return normRange(20.0 * std::log10(std::max(controls.amp.mics[1].volume, 1.0e-4)), -24.0, 6.0);
+            case kMic1Pan: return normRange(controls.amp.mics[1].pan, -1.0, 1.0);
+            case kMic1Phase: return controls.amp.mics[1].phaseInvert ? 1.0f : 0.0f;
             default: return 0.0f;
         }
     }
@@ -208,11 +226,17 @@ public:
             case kMic0Pos: controls.amp.mics[0].position = fromRange(n, 0.0, 0.15); break;
             case kMic0Dist: controls.amp.mics[0].distance = fromRange(n, 0.01, 1.0); break;
             case kMic0Angle: controls.amp.mics[0].angle = fromRange(n, 0.0, 0.5 * kPi); break;
+            case kMic0Vol: controls.amp.mics[0].volume = std::pow(10.0, fromRange(n, -24.0, 6.0) / 20.0); break;
+            case kMic0Pan: controls.amp.mics[0].pan = fromRange(n, -1.0, 1.0); break;
+            case kMic0Phase: controls.amp.mics[0].phaseInvert = n >= 0.5f; break;
             case kMic1On: controls.amp.mics[1].on = n >= 0.5f; break;
             case kMic1Type: controls.amp.mics[1].type = toDiscrete(n, 8); break;
             case kMic1Pos: controls.amp.mics[1].position = fromRange(n, 0.0, 0.15); break;
             case kMic1Dist: controls.amp.mics[1].distance = fromRange(n, 0.01, 1.0); break;
             case kMic1Angle: controls.amp.mics[1].angle = fromRange(n, 0.0, 0.5 * kPi); break;
+            case kMic1Vol: controls.amp.mics[1].volume = std::pow(10.0, fromRange(n, -24.0, 6.0) / 20.0); break;
+            case kMic1Pan: controls.amp.mics[1].pan = fromRange(n, -1.0, 1.0); break;
+            case kMic1Phase: controls.amp.mics[1].phaseInvert = n >= 0.5f; break;
             default: break;
         }
         applyControls();
@@ -343,6 +367,9 @@ public:
             case kMic0Pos:
             case kMic0Dist:
             case kMic0Angle:
+            case kMic0Vol:
+            case kMic0Pan:
+            case kMic0Phase:
             case kMic1On:
                 r.with = {{kAmpOn, 1.0f}};
                 return r;
@@ -353,6 +380,9 @@ public:
             case kMic1Pos:
             case kMic1Dist:
             case kMic1Angle:
+            case kMic1Vol:
+            case kMic1Pan:
+            case kMic1Phase:
                 r.with = {{kAmpOn, 1.0f}, {kMic1On, 1.0f}};
                 return r;
             default:

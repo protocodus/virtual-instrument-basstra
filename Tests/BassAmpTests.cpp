@@ -100,8 +100,8 @@ void testAmpModelsChannelsCabinetsAndMics()
         c.amp.model = static_cast<BassAmpModel>(m);
         c.amp.channel = BassAmpChannel::Clean;
         c.amp.cabinet = static_cast<BassCabinetModel>(m);
-        c.amp.mics[0] = {true, 5, 0.0, 0.03, 0.0};
-        c.amp.mics[1] = {true, 7, 0.05, 0.14, 0.15};
+        c.amp.mics[0] = {true, 5, 0.0, 0.03, 0.0, 1.0, -1.0, false};
+        c.amp.mics[1] = {true, 7, 0.05, 0.14, 0.15, 1.0, 1.0, false};
         p.setControls(c);
         p.noteOn(0, 28, 105);
         std::vector<float> L(24000), R(24000);
@@ -351,7 +351,56 @@ void testGainStagingAndOutputPlacement()
                 cleanVu, cleanPeak, odVu, odPeak, distVu, distPeak);
     check(cleanVu > -14.0 && cleanVu < -7.5, "Clean Studio stays near nominal -11 VU");
     check(odVu > -13.0 && odVu < -3.0 && odPeak <= -0.4, "RockStack Overdrive stays musical without slamming limiter");
-    check(distVu > -14.0 && distVu < -3.0 && distPeak <= -0.4, "Distortion channel stays calibrated without slamming limiter");
+    // Distortion stays calibrated without slamming limiter (note: single-mic
+    // center pan = 0.0 applies -3.01 dB constant-power law on 0.5*(L+R)).
+    check(distVu > -16.5 && distVu < -3.0 && distPeak <= -0.4, "Distortion channel stays calibrated without slamming limiter");
+}
+
+void testMicVolumePanAndPhase()
+{
+    const auto renderStereo = [&](const std::array<BassMicPlacement, 2>& mics,
+                                  std::vector<float>& L, std::vector<float>& R) {
+        BasstraPerformer p;
+        p.prepare(kRate);
+        auto c = p.controls();
+        c.amp.on = true;
+        c.amp.room = 0.0;
+        c.amp.mics = mics;
+        p.setControls(c);
+        L.resize(24000);
+        R.resize(24000);
+        // Settle past the 10 ms amp-on dry-to-wet bypass crossfade before playing.
+        p.render(L.data(), R.data(), 960);
+        p.noteOn(0, 33, 100);
+        p.render(L.data(), R.data(), 24000);
+    };
+
+    std::vector<float> cL, cR, lL, lR, hL, hR, nL, nR;
+    renderStereo({{{true, 5, 0.0, 0.03, 0.0, 1.0, 0.0, false},
+                   {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}}}, cL, cR);
+    bool centeredMono = true;
+    for (int i = 0; i < 24000; ++i)
+        centeredMono = centeredMono && std::abs(cL[static_cast<size_t>(i)] - cR[static_cast<size_t>(i)]) < 1e-6f;
+    check(centeredMono && rmsDb(cL, 2000, 20000) > -40.0, "centered single mic feeds L and R identically");
+
+    renderStereo({{{true, 5, 0.0, 0.03, 0.0, 1.0, -1.0, false},
+                   {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}}}, lL, lR);
+    double rightLeak = 0.0;
+    for (float v : lR)
+        rightLeak = std::max(rightLeak, static_cast<double>(std::abs(v)));
+    check(rmsDb(lL, 2000, 20000) > -40.0 && rightLeak == 0.0, "hard-left mic pan leaves right silent");
+
+    renderStereo({{{true, 5, 0.0, 0.03, 0.0, 0.5, -1.0, false},
+                   {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}}}, hL, hR);
+    const double deltaDb = rmsDb(hL, 2000, 20000) - rmsDb(lL, 2000, 20000);
+    check(std::abs(deltaDb - (-6.0206)) < 0.15, "mic volume 0.5 drops level by 6 dB");
+
+    renderStereo({{{true, 5, 0.0, 0.03, 0.0, 1.0, 0.0, false},
+                   {true, 5, 0.0, 0.03, 0.0, 1.0, 0.0, true}}}, nL, nR);
+    double peakNull = 0.0;
+    for (size_t i = 2000; i < 24000; ++i)
+        peakNull = std::max(peakNull, static_cast<double>(std::abs(nL[i])));
+    check(peakNull < 1e-4, "phase-inverted twin centered mics cancel out");
 }
 
 } // namespace
@@ -362,6 +411,7 @@ int main()
     testAmpModelsChannelsCabinetsAndMics();
     testGlitchFreeSwitchingAndRoomWake();
     testGainStagingAndOutputPlacement();
+    testMicVolumePanAndPhase();
     if (failures == 0)
         std::printf("Basstra.BassAmp: all checks passed\n");
     return failures == 0 ? 0 : 1;

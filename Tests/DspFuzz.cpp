@@ -74,8 +74,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 c.amp.mics[0].on = (in.Byte() & 1u) != 0;
                 c.amp.mics[0].type = static_cast<int>(in.Pick(12));
                 c.amp.mics[0].distance = static_cast<double>(in.Scalar());
+                c.amp.mics[0].volume = static_cast<double>(in.Scalar());
+                c.amp.mics[0].pan = static_cast<double>(in.Scalar());
+                c.amp.mics[0].phaseInvert = (in.Byte() & 2u) != 0;
                 c.amp.mics[1].on = (in.Byte() & 1u) != 0;
                 c.amp.mics[1].type = static_cast<int>(in.Pick(12));
+                c.amp.mics[1].volume = static_cast<double>(in.Scalar());
+                c.amp.mics[1].pan = static_cast<double>(in.Scalar());
+                c.amp.mics[1].phaseInvert = (in.Byte() & 4u) != 0;
                 performer.setControls(c);
                 break;
             case 6: // Re-prepare at valid random rate

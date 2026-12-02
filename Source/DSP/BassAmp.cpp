@@ -81,7 +81,7 @@ rigs::AmpStageSettings toStageSettings(const BassAmpSettings& s) noexcept
     for (std::size_t side = 0; side < 2; ++side)
     {
         const auto& m = s.mics[side];
-        out.mics[side] = {m.on, m.type, m.position, m.distance, m.angle};
+        out.mics[side] = {m.on, m.type, m.position, m.distance, m.angle, m.volume, m.pan, m.phaseInvert};
     }
     return out;
 }
@@ -103,7 +103,7 @@ BassAmpSettings fromStageSettings(const rigs::AmpStageSettings& s) noexcept
     for (std::size_t side = 0; side < 2; ++side)
     {
         const auto& m = s.mics[side];
-        out.mics[side] = {m.on, m.type, m.position, m.distance, m.angle};
+        out.mics[side] = {m.on, m.type, m.position, m.distance, m.angle, m.volume, m.pan, m.phaseInvert};
     }
     return out;
 }

@@ -31,15 +31,19 @@ enum class BassCabinetModel : int
 struct BassMicPlacement
 {
     bool on = true;
-    int type = 5;           // 0..7 in ProtocodusDSP::rigs::kMicrophoneList
-    double position = 0.0;  // metres off-axis from cone centre (0..0.15)
-    double distance = 0.03; // metres from grille (0.01..1.0)
-    double angle = 0.0;     // radians toward cone axis (0..pi/2)
+    int type = 5;             // 0..7 in ProtocodusDSP::rigs::kMicrophoneList
+    double position = 0.0;    // metres off-axis from cone centre (0..0.15)
+    double distance = 0.03;   // metres from grille (0.01..1.0)
+    double angle = 0.0;       // radians toward cone axis (0..pi/2)
+    double volume = 1.0;      // linear gain (0..2, 1.0 = 0 dB unity)
+    double pan = 0.0;         // stereo pan (-1 hard L .. 0 centre .. +1 hard R)
+    bool phaseInvert = false; // true inverts polarity (-1x)
 
     bool operator==(const BassMicPlacement& o) const noexcept
     {
         return on == o.on && type == o.type && position == o.position
-            && distance == o.distance && angle == o.angle;
+            && distance == o.distance && angle == o.angle
+            && volume == o.volume && pan == o.pan && phaseInvert == o.phaseInvert;
     }
 };
 
@@ -57,8 +61,8 @@ struct BassAmpSettings
     double master = 0.5;  // 0..1
     double room = 0.25;   // 0..1 studio living-room ambience
     std::array<BassMicPlacement, 2> mics {{
-        {true, 5, 0.0, 0.03, 0.0},
-        {false, 6, 0.04, 0.12, 0.0}
+        {true, 5, 0.0, 0.03, 0.0, 1.0, 0.0, false},
+        {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}
     }};
 
     bool operator==(const BassAmpSettings& o) const noexcept
