@@ -217,8 +217,10 @@ void BassFx::process(float* left, float* right, int samples) noexcept
 
             if (env > 1.0e-6f)
             {
-                // Reference nominal bass level ~ 0.12 (around -18 dBFS RMS / -11 VU).
-                const double levelDb = math::GainToDecibels(static_cast<double>(env));
+                // Sidechain receives volts (BasstraPerformer::voltsAtFullScale = 4.498 V);
+                // normalize to host full scale before threshold comparison.
+                constexpr double kFullScaleVolts = 4.498;
+                const double levelDb = math::GainToDecibels(static_cast<double>(env) / kFullScaleVolts);
                 const double threshDb = -16.0 - 14.0 * static_cast<double>(compAmount);
                 const double ratio = 2.5 + 3.5 * static_cast<double>(compAmount)
                                    + 2.5 * static_cast<double>(fetBlend * compAmount);
@@ -238,7 +240,7 @@ void BassFx::process(float* left, float* right, int samples) noexcept
                         grDb = slope * over;
                     }
                 }
-                const double makeupDb = static_cast<double>(compAmount) * (2.5 + 1.5 * static_cast<double>(fetBlend));
+                const double makeupDb = static_cast<double>(compAmount) * (3.0 + 1.5 * static_cast<double>(fetBlend));
                 const double gain = math::DecibelsToGain(makeupDb - grDb);
                 xL *= gain;
                 xR *= gain;

@@ -455,6 +455,7 @@ void BassAmp::updateAmpFilters() noexcept
         chSubShare = 0.0;
         chAsym = 0.08;
         chS2Drive = 0.9;
+        chLevel = 1.0;
     }
     else if (activeSettings.channel == BassAmpChannel::Overdrive)
     {
@@ -463,6 +464,7 @@ void BassAmp::updateAmpFilters() noexcept
         chSubShare = 0.25;
         chAsym = 0.16;
         chS2Drive = 1.4;
+        chLevel = 0.38;
     }
     else
     {
@@ -471,6 +473,7 @@ void BassAmp::updateAmpFilters() noexcept
         chSubShare = 0.35;
         chAsym = 0.22;
         chS2Drive = 1.4;
+        chLevel = 0.26;
     }
     if (activeSettings.model == BassAmpModel::SolidPunch)
     {
@@ -524,9 +527,9 @@ void BassAmp::prepareRoom() noexcept
     if (activeSettings.cabinet == BassCabinetModel::Cab115)
         outputNormalize = 5.6;
     else if (activeSettings.cabinet == BassCabinetModel::Cab810)
-        outputNormalize = 11.4;
+        outputNormalize = 9.4;
     else
-        outputNormalize = 13.0;
+        outputNormalize = 10.6;
 }
 
 void BassAmp::aimMicrophone(int side) noexcept
@@ -645,6 +648,7 @@ double BassAmp::stepPreampSample(double volts) noexcept
         const double lowSub = subSplitLp.Process(clean);
         pre = s2 * (1.0 - 0.55 * chSubShare) + chSubShare * lowSub * 1.4;
     }
+    pre *= chLevel;
 
     // Power-amp stage nonlinearity with dynamic B+ sag
     const double masterDrive = (0.35 + 2.6 * masterSmooth * masterSmooth) * ampOutGain;

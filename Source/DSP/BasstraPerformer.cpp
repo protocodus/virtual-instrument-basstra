@@ -2598,18 +2598,17 @@ void BasstraPerformer::render(float* left, float* right, int samples) noexcept
         const int n = static_cast<int>(chunk);
         float dry[kMaxChunk];
         guitar->process(dry, n);
-        const float outGain = static_cast<float>(outputGain);
-        for (int i = 0; i < n; ++i)
-            dry[i] *= outGain;
         float* outL = left + done;
         float* outR = right + done;
         amp->process(dry, outL, outR, n);
         fx->process(outL, outR, n);
+        const float outGain = static_cast<float>(outputGain);
         for (int i = 0; i < n; ++i)
         {
             // The limiter runs on every sample, silence included, so its
             // delay line stays one look-ahead long.
-            std::array<float, 2> frame {outL[i] * jackToLimiter, outR[i] * jackToLimiter};
+            std::array<float, 2> frame {outL[i] * outGain * jackToLimiter,
+                                        outR[i] * outGain * jackToLimiter};
             limiter.Process(frame);
             outL[i] = frame[0] / jackToLimiter;
             outR[i] = frame[1] / jackToLimiter;

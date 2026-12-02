@@ -169,6 +169,7 @@ private:
     double chAsym = 0.08;
     double chS2Drive = 0.9;
     double chSubShare = 0.0;
+    double chLevel = 1.0;
     double chSagCoeffScale = 0.18;
     double sagEnv = 0.0;
     double sagAttack = 0.0;
