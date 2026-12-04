@@ -11,6 +11,7 @@
 #include <complex>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace
@@ -323,10 +324,15 @@ void testWraps()
 {
     const double rate = 48000.0;
     double worst = 0.0;
+    // Every wound string is read, whether or not its wraps carry a loss of
+    // their own: with wrapLoss off (BassString.cpp) the measured top, t60High,
+    // is the whole of it, and a string must still fall between its eighth
+    // harmonic's and its top's. Skipping the strings without one left this
+    // check reading nothing.
     for (int s = 0; s < BassString::stringCount; ++s)
     {
         const auto& spec = BassString::construction(s);
-        if (spec.wrapLoss <= 0.0)
+        if (!spec.wound)
             continue;
         auto string = makeString(rate, s, 0);
         string->pluck(lightNewtons, pickMetres, 0.0002);
@@ -602,41 +608,87 @@ void testFingerForceDoesNotFollowThePick()
         }
 }
 
+// The same sum over Fleischer's Action Bass as he measured it, the reading
+// the instrument's neck is drawn from (BassString.cpp).
+std::complex<double> actionBassAdmittance(double f, double fret)
+{
+    const std::complex<double> s(0.0, 2.0 * pi * f);
+    std::complex<double> y = 0.0;
+    for (int k = 0; k < BassNeck::actionBassModes; ++k)
+    {
+        const auto& mode = BassNeck::actionBass[static_cast<size_t>(k)];
+        const double w = 2.0 * pi * mode.hz;
+        const double band = w / mode.q;
+        y += BassNeck::actionBassReading(k, fret) * band * s / (s * s + band * s + w * w);
+    }
+    return y;
+}
+
 void testNeckConductance()
 {
     // Fleischer's conductance at the frets the strings play (Part II, Figs.
     // 69 to 72, ms/kg, read to a digit): the E at the 7th fret 4 at 61.5 Hz,
     // the A at the 5th 2 at 73.5 Hz and far more at its 147 Hz second
     // partial, the D at the 4th 2 at 92.5 Hz, the G at the 3rd 9 at
-    // 116.5 Hz; at the 12th fret all four under 0.5. The neck's table is read
-    // off his landscape along the centre line (BassString.cpp), not off these
-    // points, so it meets them within a quarter.
+    // 116.5 Hz; at the 12th fret all four under 0.5. The Action Bass's table
+    // is read off his landscape along the centre line (BassString.cpp), not
+    // off these points, so it meets them within a quarter.
+    //
+    // Basstra's neck is a stiffer custom-shop neck drawn from that reading
+    // (BassString.cpp): it yields at every one of those dead spots less than
+    // the copy did, so none of them goes dead, but it still yields, keeping
+    // the wood's coupling (testNeck): at least a tenth of the copy's at each,
+    // and at the first bending, which it keeps, at least half.
     struct Point { int string; double fret, hz, fleischer; };
-    double worst = 0.0;
+    double worst = 0.0, highest = 0.0, lowest = 1e9;
+    bool firstBendingKept = true;
     for (const Point p : {Point {0, 7, 61.5, 4.0}, Point {1, 5, 73.5, 2.0}, Point {2, 4, 92.5, 2.0},
-                          Point {3, 3, 116.5, 9.0}})
+                          Point {3, 3, 116.5, 9.0}, Point {1, 5, 147.0, 0.0}})
     {
+        const double reading = 1000.0 * actionBassAdmittance(p.hz, p.fret).real();
         const double g = 1000.0 * neckAdmittance(p.hz, p.fret).real();
-        std::printf("neck: string %d fret %.0f at %.1f Hz %.1f ms/kg, Fleischer %.0f\n", p.string,
-                    p.fret, p.hz, g, p.fleischer);
-        worst = std::max(worst, std::abs(g / p.fleischer - 1.0));
+        std::printf("neck: string %d fret %.0f at %.1f Hz, Action Bass %.1f ms/kg (Fleischer %s), "
+                    "this neck %.1f\n", p.string, p.fret, p.hz, reading,
+                    p.fleischer > 0.0 ? std::to_string(static_cast<int>(p.fleischer)).c_str() : "far more",
+                    g);
+        if (p.fleischer > 0.0)
+            worst = std::max(worst, std::abs(reading / p.fleischer - 1.0));
+        highest = std::max(highest, g / reading);
+        lowest = std::min(lowest, g / reading);
+        if (p.hz < 70.0)
+            firstBendingKept = firstBendingKept && g > 0.5 * reading;
     }
-    check(worst < 0.25, "the neck yields at the dead spots as Fleischer measured");
-    const double second = 1000.0 * neckAdmittance(147.0, 5.0).real();
-    const double first = 1000.0 * neckAdmittance(73.5, 5.0).real();
-    std::printf("neck: the A at the 5th fret %.1f ms/kg at 147 Hz\n", second);
-    check(second > 2.0 * first, "the A's second partial at the 5th fret meets the neck far more");
+    check(worst < 0.25, "the Action Bass's reading yields at the dead spots as Fleischer measured");
+    const double second = 1000.0 * actionBassAdmittance(147.0, 5.0).real();
+    const double first = 1000.0 * actionBassAdmittance(73.5, 5.0).real();
+    check(second > 2.0 * first, "on the Action Bass the A's second partial at the 5th fret meets the neck far more");
+    std::printf("neck: this neck yields %.2f to %.2f of the Action Bass's at its dead spots\n", lowest, highest);
+    check(highest < 1.0, "the stiffer neck yields less than the copy at each of its dead spots");
+    check(lowest > 0.1 && firstBendingKept, "the stiffer neck still couples to the strings");
     double twelfth = 0.0;
     for (int s = 0; s < BassString::stringCount; ++s)
         twelfth = std::max(twelfth, 1000.0 * neckAdmittance(equalTempered(openNotes[s] + 12), 12.0).real());
     std::printf("neck: at the 12th fret %.2f ms/kg at most\n", twelfth);
     check(twelfth < 0.5, "the neck holds still under the 12th fret's notes");
+
+    // Its third bending (BassString.cpp) stands where the Zenodo 21701071
+    // Precisions put it: their 12th fret's 3rd partials decay in 2.2 to
+    // 5.5 s, the D's at 440 Hz among them, while the G's 2nd partial there,
+    // 392 Hz, keeps 7.9 and 13.8 s. The neck takes the D's partial at least
+    // four times as hard; at 367 Hz and Q 3 it took the G's harder.
+    const double d3 = 1000.0 * neckAdmittance(3.0 * equalTempered(openNotes[2] + 12), 12.0).real();
+    const double g2 = 1000.0 * neckAdmittance(2.0 * equalTempered(openNotes[3] + 12), 12.0).real();
+    std::printf("neck: at the 12th fret the D's 3rd partial meets %.2f ms/kg, the G's 2nd %.2f\n", d3, g2);
+    check(d3 > 4.0 * g2, "the third bending takes the 12th fret's 3rd partials and spares the G's 2nd");
 }
 
 void testNeck()
 {
-    // Partials at the dead spots: what the poles' swing loses over the
-    // top's is what the string equation gives a fret that yields.
+    // Partials at the Action Bass's dead spots: what the poles' swing loses
+    // over the top's is what the string equation gives a fret that yields.
+    // The custom-shop neck no longer makes them dead (testNeckConductance),
+    // but the wood still takes at least 1.5 dB/s of each there: the coupling
+    // is kept, not removed.
     const double rate = 48000.0;
     struct Case { int string, fret, n; };
     double worst = 0.0, least = 1e9;
@@ -670,7 +722,7 @@ void testNeck()
         worst = e > worst ? e : worst;
         least = theory < least ? theory : least;
     }
-    check(least > 1.5 * 1.5, "the neck's resonance takes a dead note's sustain");
+    check(least > 1.5 * 1.5, "the neck still takes a share of sustain at the copy's dead spots");
     check(worst < 0.05, "the fret yields as the string equation says");
 }
 
@@ -1199,6 +1251,115 @@ void testNearSaddleMidpointDashpot()
     // limiter; it did not establish that a string met a physical crown.
 }
 
+// A string's swing at 2.5 to 6 kHz, the P-bass benchmark's wrap band
+// (bench_pbass_dry.py): its power, dB, and its share of all of it, dB. Two
+// passes of an RBJ band-pass at the band's geometric centre, its warping
+// under 0.2 dB at the strings' lowest rate, 88.2 kHz.
+struct WrapBand
+{
+    double level, share;
+};
+
+WrapBand wrapBand(const std::vector<float>& x, double rate)
+{
+    const double w0 = 2.0 * pi * std::sqrt(2500.0 * 6000.0) / rate;
+    const double q = std::sqrt(2500.0 * 6000.0) / (6000.0 - 2500.0);
+    const double alpha = std::sin(w0) / (2.0 * q);
+    const double a0 = 1.0 + alpha;
+    const double b0 = alpha / a0, b2 = -alpha / a0;
+    const double a1 = -2.0 * std::cos(w0) / a0, a2 = (1.0 - alpha) / a0;
+    double band = 0.0, total = 0.0;
+    double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0, z1 = 0.0, z2 = 0.0, u1 = 0.0, u2 = 0.0;
+    for (const float v : x)
+    {
+        const double y = b0 * v + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1;
+        x1 = v;
+        y2 = y1;
+        y1 = y;
+        const double z = b0 * y + b2 * u2 - a1 * z1 - a2 * z2;
+        u2 = u1;
+        u1 = y;
+        z2 = z1;
+        z1 = z;
+        band += z * z;
+        total += static_cast<double>(v) * v;
+    }
+    const double n = static_cast<double>(x.size());
+    return {10.0 * std::log10(band / n + 1e-30), 10.0 * std::log10((band + 1e-30) / (total + 1e-30))};
+}
+
+void testFretCrownRateInvariance()
+{
+    // A fretted string swung into the crown of a higher fret, at the rates
+    // the strings run at for every host rate (88.2 kHz for 44.1, 96 for 48
+    // and 96, 192 for 192), from a stroke that only reaches the crown to
+    // strokes that drive into it, read over the first touches (150 ms).
+    // Where the crown sat on the rails and how its force started both moved
+    // with the rate until 0.7.0 (BassString::leave): the G at the 12th fret
+    // read up to 7.7 dB apart in this band between rates, and jumped 14 dB
+    // between strokes 8 MIDI velocities apart (the P-bass benchmark's
+    // sample-rate sweep, 2026-12-03).
+    const double rates[] = {88200.0, 96000.0, 192000.0};
+    struct Case
+    {
+        int string;
+        double fret;
+    };
+    // The strokes step by 6.6 % in force, what 8 MIDI velocities give a
+    // hard stroke (BasstraPerformer's velocity law at v100 to v127).
+    constexpr int strokes = 9;
+    for (const Case c : {Case {3, 12.0}, Case {0, 5.0}, Case {1, 0.0}})
+    {
+        WrapBand band[3][strokes] {};
+        for (int r = 0; r < 3; ++r)
+        {
+            for (int k = 0; k < strokes; ++k)
+            {
+                const double rate = rates[r];
+                auto string = makeString(rate, c.string, c.fret);
+                const double crown = string->fretMetres(20.0);
+                // The crown stands where a stroke of 2 N holds the string,
+                // which the release's swing carries past it.
+                string->setFretObstacle(crown, string->restingDeflection(2.0, crown));
+                string->pluck(1.6 * std::pow(1.066, k), pickMetres, 0.0006);
+                band[r][k] = wrapBand(run(*string, rate, 0.15), rate);
+            }
+        }
+        double worstRate = 0.0, worstStep = 0.0, worstFall = 0.0, leastRise = 1e9;
+        for (int r = 0; r < 3; ++r)
+            leastRise = std::min(leastRise, band[r][strokes - 1].level - band[r][0].level);
+        for (int k = 0; k < strokes; ++k)
+        {
+            for (int r = 1; r < 3; ++r)
+                worstRate = std::max({worstRate, std::abs(band[r][k].share - band[0][k].share),
+                                      std::abs(band[r][k].level - band[0][k].level)});
+            for (int r = 0; r < 3 && k > 0; ++r)
+            {
+                worstStep = std::max(worstStep, band[r][k].level - band[r][k - 1].level);
+                worstFall = std::max(worstFall, band[r][k - 1].level - band[r][k].level);
+            }
+        }
+        std::printf("crown: string %d fret %.0f at 96 kHz, 2.5-6 kHz by stroke:", c.string, c.fret);
+        for (int k = 0; k < strokes; ++k)
+            std::printf(" %.1f", band[1][k].level);
+        std::printf(" dB, share");
+        for (int k = 0; k < strokes; ++k)
+            std::printf(" %.1f", band[1][k].share);
+        std::printf(" dB; across rates %.2f dB at most, steps up to %.2f dB, falls up to %.2f dB, "
+                    "hardest over lightest %.2f dB at least\n", worstRate, worstStep, worstFall, leastRise);
+        check(worstRate <= 1.0, "the crown sounds alike at every string rate");
+        check(worstStep <= 6.0, "a stroke 8 velocities harder brings the crown in by at most 6 dB");
+        check(leastRise > 0.0, "the hardest stroke sounds the crown more than the lightest");
+        // A string driven into the crown rattles on it, touching it more than
+        // once a period, and where each touch lands moves with the stroke:
+        // a stroke can sound the band up to 2.5 dB under a lighter one, at
+        // every rate alike, as the G's 2nd and 7th strokes here do. That is
+        // the rattle's own, not a step of the contact; a deeper dip is.
+        check(worstFall <= 3.0, "a harder stroke does not sound the crown much less");
+    }
+}
+
 void testBareStringPolarity()
 {
     // The bare string and yielding neck are symmetric about rest; tension
@@ -1332,6 +1493,7 @@ int main()
     testTuningAndStiffness(44100.0);
     testTuningAndStiffness(48000.0);
     testTuningAndStiffness(96000.0);
+    testTuningAndStiffness(192000.0);
     testDecay();
     testWraps();
     testRub();
@@ -1357,6 +1519,7 @@ int main()
     testZeroHertzBleedAndRepeatedPlucks();
     testNearSaddleMidpointDashpot();
     testBareStringPolarity();
+    testFretCrownRateInvariance();
     testResetBitExactness();
     testPalmTuning();
     testPickApertureAndFleshCurve();

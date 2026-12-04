@@ -166,9 +166,17 @@ public:
     // -11 VU on Reason's meter, as its owner asked (2026-11-25). The bass's
     // reads -17.4 VU there, so its sibling takes it 6.42 dB hotter, at
     // 4.78 V, and reads -11 VU too (Tools/BasstraLevels.cpp --typical -11).
-    // Front ends divide render()'s output by it.
-    // Scale updated for 0.5.0 DI body/fundamental calibration (-11 VU typical).
-    static constexpr double voltsAtFullScale = 6.60;
+    // Front ends divide render()'s output by it. Re-read at each change of the
+    // engine's level: 0.8.0's finger and stiffer neck left the jack 2.2 dB
+    // quieter, -13.2 VU at 0.7.0's 4.10 V, so it takes 3.17 V, where typical
+    // playing reads -11.0 VU and the loudest -2.3 VU, out of the red, its
+    // attacks peaking at -3.1 dBFS, 2.6 dB under the limiter. Then the finger
+    // began to pluck at its whole force rather than strike (BasstraPerformer.cpp,
+    // fingerHeldShare) and the jack ran 2.9 dB hotter, -8.11 VU at 3.17 V, so
+    // it takes 4.42 V, where typical playing reads -11.0 VU, peaking at
+    // -3.2 dBFS, and the loudest -2.0 VU, peaking at -1.4 dBFS, 0.9 dB under
+    // the limiter.
+    static constexpr double voltsAtFullScale = 4.42;
     // The highest sample the output limiter lets through, of the host's
     // full scale: -0.5 dBFS.
     static constexpr double outputCeiling = 0.9440608762859234;
@@ -268,6 +276,7 @@ private:
         bool raked = false;
         bool pop = false;
         bool staccato = false;
+        bool landing = false;  // strike: the fretting finger lands with the pick
     };
 
     // MIDI held back by the lookahead, in arrival order.
@@ -345,6 +354,10 @@ private:
     double rubForce(int stringIndex, double newtons) noexcept;
     void pressForAttack(int stringIndex, double force) noexcept;
     std::uint32_t playerHand = 0xA511E9B3u;
+    // Each stroke's own touch after the first (BasstraPerformer.cpp,
+    // strokeGrain): its release, grip, push and fingertip grain.
+    static constexpr std::uint32_t grainSeed = 0x27D4EB2Fu;
+    std::uint32_t grain = grainSeed;
     // The palm as the Palm mute key, the mod wheel and this stroke's
     // pressure off the Palm control (palmOffset) put it.
     void applyPalm() noexcept;

@@ -19,7 +19,7 @@ namespace basstra
 class BassNeck
 {
 public:
-    static constexpr int modeCount = 4;
+    static constexpr int modeCount = 5;
     static constexpr int stringSlots = 4;
 
     struct Resonance
@@ -27,7 +27,15 @@ public:
         double hz;
         double q;
     };
+    // The instrument's neck: the first bending, the second bending's pair,
+    // the floor and the third bending (BassString.cpp).
     static const std::array<Resonance, modeCount> resonances;
+    // Fleischer's Action Bass as he measured it, the first four modes'
+    // reading the neck above is drawn from: resonances and peak conductance
+    // by fret, s/kg.
+    static constexpr int actionBassModes = 4;
+    static const std::array<Resonance, actionBassModes> actionBass;
+    static double actionBassReading(int mode, double fret) noexcept;
     // Mode k's conductance at its peak where `fret` stops a string, s/kg:
     // the nut at 0 and below, fractional frets between theirs.
     static double conductance(int mode, double fret) noexcept;
@@ -174,8 +182,13 @@ public:
 
     // The string lifted off its fret under the finger: the flesh, of this
     // resistance in kg/s, ends it instead of the fret, which the neck then no
-    // longer feels, until the string is put back on a fret (0).
-    void setFingerEnd(double kilogramsPerSecond) noexcept;
+    // longer feels, until the string is put back on a fret (0). With a
+    // chatter height the finger lets the string up off the fret it leaves
+    // only that far over chatterSeconds, its unloading fingertip still
+    // holding the end, which meets the fret's crown whenever it swings back
+    // past it (BassString.cpp, leave).
+    void setFingerEnd(double kilogramsPerSecond, double chatterMetres = 0.0,
+                      double chatterSeconds = 0.0) noexcept;
     // The nut of an open string is a rigid termination too; false only
     // while the released string ends on the fingertip's flesh.
     bool onFret() const noexcept { return !lifted; }
@@ -183,10 +196,50 @@ public:
     void finishOpenJoin() noexcept;
 
     // Unilateral passive fret-crown collision at `metresFromBridge` with
-    // `clearanceMetres` toward the fingerboard (0 disables it).
+    // `clearanceMetres` toward the fingerboard (0 disables it): past the
+    // clearance by p the frets push back as F = K p^2 (1 + lambda v), Hunt
+    // and Crossley's law with exponent 2, and never pull. K is taken for the
+    // low E and scaled by each string's wave impedance. A K of 0 takes
+    // crownRowStiffness, a negative lambda crownHuntCrossley.
     void setFretObstacle(double metresFromBridge, double clearanceMetres,
-                         double stiffnessNewtonsPerMetre = 28000.0,
-                         double dampingKgPerSecond = 2.0) noexcept;
+                         double stiffnessNewtonsPerSquareMetre = 0.0,
+                         double huntCrossleySecondsPerMetre = -1.0) noexcept;
+    // The one crown here stands for the row of frets past the fretting
+    // finger, N/m^2. Until 0.8.0 it pushed as one crown, linearly, with
+    // 28 kN/m: the string relaxed against it in 2Z / k, 80 us on the G to
+    // 170 us on the E, and its first graze already stopped the arriving
+    // swing's corner. Set up low enough to touch at a medium stroke
+    // (BasstraEngine::updateCoilGeometry), that crown took a note's 2.5 to
+    // 6 kHz up 11 to 15 dB within 8 MIDI velocities of its first touch and
+    // the G's 5th fret to 16 dB under the whole note, a sitar's, against
+    // the 6 dB an 8-velocity step may bring (the P-bass benchmark's
+    // sample-rate sweep, 2026-12-03). A row of frets does not meet the string
+    // at once: under the neck's relief and the frets' levelling the swing
+    // that passes the first crown meets the next, so the push grows faster
+    // than the penetration, as Hunt and Crossley's law with an exponent over
+    // 1 does. With exponent 2 and this K, scaled by the impedance so that
+    // every string's touch relaxes alike (2Z / K p, 3 ms at 1 mm to 30 ms at
+    // 0.1), the first touch is a graze and the frets' kiss grows by at most
+    // 5.6 dB in 2.5 to 6 kHz and 5.7 dB in 0.8 to 2.5 kHz over any 8
+    // velocities from 40 to 127 at the benchmark's five places, alike within
+    // 0.3 dB at 44.1, 48, 96 and 192 kHz; 2.0e6 took the G's 12th fret's
+    // 0.8 to 2.5 kHz up 6.3 dB. The string first touches at velocity 76 to
+    // 89 open and on frets 3 to 10, 71 and 63 at the G's 12th and 15th, is
+    // kissed for 40 to 80 ms at 90 (the G high up 300 to 420) and 70 to
+    // 430 ms at 100. The exponent and K are voiced to the owner's direction
+    // (2026-12-03: a clean stroke to velocity 65, the frets kissed from 75
+    // and a growl from 105), not measured: an estimate (README, Known gaps).
+    static constexpr double crownRowStiffness = 1.6e6;
+    // Where the row's stiffness is read from at a first graze, so that a
+    // touch of no depth still relaxes (K times 9 um, 14 N/m on the E).
+    static constexpr double crownGrazeMetres = 9e-6;
+    // Hunt and Crossley's lambda for a steel string on a nickel-silver crown,
+    // s/m: lambda = 3 (1 - e) / (2 v) for a restitution e at an impact speed
+    // v (Hunt and Crossley, "Coefficient of restitution interpreted as
+    // damping in vibroimpact", J. Appl. Mech. 42(2), 1975). Steel on steel
+    // rebounds with e near 0.8 at the 0.1 to 0.5 m/s a string meets a crown;
+    // at 0.3 m/s that is 1.0 s/m. An estimate (README, Known gaps).
+    static constexpr double crownHuntCrossley = 1.0;
 
     // The fretting finger's own force on the string where it touches it,
     // toward the poles: rubbing, the fingertip sliding along the string at
@@ -227,7 +280,8 @@ public:
                double contactStiffnessNewtonsPerMetre = contactStiffness,
                double wrapScrapeScale = 1.0,
                double contactWidthMetres = 0.0,
-               double fleshShape = 0.0) noexcept;
+               double fleshShape = 0.0,
+               double fleshGrainScale = 0.0) noexcept;
     // The spring between the hand and the string: fitted with the stroke
     // (BasstraPerformer's heldShare and pushRatio) to the attacks of two Strats
     // recorded direct. 400 and 1600 N/m leave the neck pickup's first swing
@@ -417,23 +471,55 @@ private:
     float fingerReflectionStep = 0.0f;
     int fingerRampRemaining = 0;
     int liftRampSamples = 40;
+    int fretLeaveRampSamples = 66;
     int damperRampSamples = 48;
     bool openJoinPending = false;
     int openJoinWaitRemaining = 0;
     int openJoinDrainRemaining = 0;
+    // The lifting finger's chatter (setFingerEnd): how far the end has
+    // swung toward the fret it leaves and how fast it moved last sample, how
+    // high it is let up yet, the lift's
+    // length in samples (the fingertip unloads over it), the crown's
+    // stiffness under the end, T / crownToFingertip, N/m, and the force it
+    // held the end with as the lift ended (the most it yields from after).
+    // A press that cuts the lift short keeps them until the end is the
+    // fret's again (setFingerEnd).
+    bool chattering = false;
+    double chatterDisp = 0.0;
+    double chatterVelocity = 0.0;
+    double chatterLift = 0.0;
+    double chatterLiftStep = 0.0;
+    int chatterRemaining = 0;
+    int chatterLength = 1;
+    double chatterPulpStart = 1.0;
+    double chatterCrownStiffness = 0.0;
+    double chatterCrownHold = 0.0;
     double openJoinTensionRatio = 1.0;
     void beginOpenJoin(double tensionRatio) noexcept;
     void stepOpenJoin() noexcept;
     // Unilateral fret-crown obstacle (disabled when obstacleClearance <= 0).
     double obstacleMetres = 0.272;
     double obstacleClearance = 0.0;
-    double obstacleStiffness = 28000.0;
-    double obstacleDamping = 2.0;
+    // The crown between the rails' points obstaclePosition and the next,
+    // obstacleFraction of the way (placeObstacle), and the velocity it sent
+    // there last sample, which comes back through the other point.
+    double obstacleFraction = 0.0;
+    double obstacleEcho = 0.0;
+    void placeObstacle() noexcept;
+    double obstacleStiffness = crownRowStiffness;
+    double obstacleHuntCrossley = crownHuntCrossley;
     int obstaclePosition = 1;
-    float obstacleNext = 0.0f;
-    float obstacleDisp = 0.0f;
-    float obstacleLeak = 1.0f;
-    float obstacleInvRate = 1.0f / 48000.0f;
+    // In double: it sums micrometres a sample at up to 192 kHz against a
+    // clearance of millimetres, and a float's rounding there reaches the
+    // tens of micrometres a grazing touch goes into the crown.
+    double obstacleDisp = 0.0;
+    double obstacleLeak = 1.0;
+    // The pressing finger's travel (press), as the straight line it moves
+    // the string's rest to: its share at the crown, and how far that line
+    // stands there now, leaking as obstacleDisp does.
+    double obstacleLineShare = 0.0;
+    double pressLine = 0.0;
+    double obstacleInvRate = 1.0 / 48000.0;
     // The yielding fret's phase delay at the fundamental, samples: the loop
     // takes it out so a fretted note stays in tune, and the plane along the
     // top, whose fret does not yield, puts it back.
@@ -473,8 +559,12 @@ private:
     double pickWidthMetres = 0.0;
     bool usePickAperture = false;
     Tap pick {};
-    Tap pickLeft {};
-    Tap pickRight {};
+    // A contact of some width (updatePickTaps): a raised cosine read at
+    // pickSpreadCount points, its weights summing to one.
+    static constexpr int maxPickSpread = 9;
+    std::array<Tap, maxPickSpread> pickSpread {};
+    std::array<float, maxPickSpread> pickSpreadWeight {};
+    int pickSpreadCount = 0;
     double force = 0.0;
     float topDrive = 1.0f; // the latest stroke's sense along the top, +-1
     double forceStart = 0.0;
@@ -482,6 +572,13 @@ private:
     int releaseLength = 0;
     int releasePosition = 0;
     double releaseRate = 1.0;
+    // How much of its first sample the release had already run: the tip
+    // slips within a sample, not at its end.
+    double releaseLead = 0.0;
+    // The pick edge's wrap ripple over this release, and its mean under the
+    // release's swell, taken out so that the ripple adds no net push.
+    double releaseWraps = 0.0;
+    double releaseWrapMean = 0.0;
     // While the pick carries the string: its speed, the force the string
     // slips at, the force before the contact, and the release to follow.
     int stickRemaining = 0;
@@ -493,6 +590,7 @@ private:
     double activeContactStiffness = contactStiffness;
     double activeWrapScrape = 1.0;
     double activeFleshShape = 0.0;
+    double activeFleshGrain = 0.0;
     std::array<float, tapCount> coilPickOverlap {};
     void updatePickTaps() noexcept;
     void startRelease(double from, double to, double seconds) noexcept;
@@ -524,8 +622,10 @@ private:
     double rubPhase = 0.0;
     static constexpr std::uint32_t rubNoiseSeed = 0x2545F491u;
     std::uint32_t rubNoise = rubNoiseSeed; // xorshift32
-    float rubRough = 0.0f;
+    float rubRough = 0.0f, rubRoughNext = 0.0f;
+    double roughClock = 0.0, roughStep = 1.0;
     float rubbing() noexcept;
+    float nextRough(float last) noexcept;
     double pressDepth = 0.0;
     double pressLanding = 0.0;
     int pressPosition = 0, pressLength = 0;

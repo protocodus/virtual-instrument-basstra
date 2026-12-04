@@ -40,7 +40,8 @@ public:
     void setExtraFretPress(int stringIndex, double metres) noexcept;
     // The fretting finger lets the string up off its fret: until the next
     // setFret the flesh, of this resistance in kg/s, ends the string there.
-    void liftFromFret(int stringIndex, double kilogramsPerSecond) noexcept;
+    void liftFromFret(int stringIndex, double kilogramsPerSecond, double chatterMetres = 0.0,
+                      double chatterSeconds = 0.0) noexcept;
     // How far a fretting finger stretches a string (BasstraEngine.cpp has the
     // measurement).
     static const double fretPressMetres;
@@ -79,7 +80,8 @@ public:
                double contactStiffnessNewtonsPerMetre = BassString::contactStiffness,
                double wrapScrapeScale = 1.0,
                double contactWidthMetres = 0.0,
-               double fleshShape = 0.0) noexcept;
+               double fleshShape = 0.0,
+               double fleshGrainScale = 0.0) noexcept;
 
     double fundamentalHz(int stringIndex) const noexcept;
     // Moving under a pickup, from its own stroke or another's through the
@@ -141,8 +143,6 @@ private:
     BassBridge fixedBridge;
     bool bridgeMoved = false;
     BassCircuit circuit;
-    double bodyB0 = 1.0, bodyB1 = 0.0, bodyA1 = 0.0;
-    double bodyX1 = 0.0, bodyY1 = 0.0;
     int phase = 0;
 
     // Under 64 kHz the bass runs at twice the host's rate (BasstraEngine.cpp)

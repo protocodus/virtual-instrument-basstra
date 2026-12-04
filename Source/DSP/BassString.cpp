@@ -40,9 +40,13 @@ constexpr double steelModulus = 207e9;
 // bass 3 reads 1 to 4 dB/s, its hum's harmonics standing over the strings'
 // partials; the dataset's other two basses, read the same way, lose 35, 31,
 // 22, 27 and 15 dB/s around 2.24 kHz on their A, D and G, and their median,
-// 27 dB/s, holds every string's top here. The wraps' own
-// lowpass (wrapLoss) is left off until the sets' tops are read string by
-// string (README, Known gaps).
+// 27 dB/s, holds every string's top here (60 / 27 = 2.2 s). Those are
+// whole wound strings' decays, the wraps' rubbing on the core included, so
+// the wraps' own lowpass (wrapLoss) stays off until the sets' tops are read
+// string by string (README, Known gaps). 0.5.0 set it to 9 to 11 dB/s at
+// 2.8 kHz on top of that measured top, counting the wraps twice, shortened
+// the top to 2.0 s and lengthened the fundamentals past Fleischer's; 0.7.0
+// restored the measured values.
 //
 // Wraps: a round wound bass string has a hexagonal core, one inner wrap and
 // the outer wrap a finger slides over. Taking both wraps alike, the outer
@@ -50,10 +54,10 @@ constexpr double steelModulus = 207e9;
 // 0.17 mm, an estimate (README, Known gaps). A finger sliding at 0.5 m/s
 // rides over them at 0.9 to 2.9 kHz.
 constexpr BassString::Construction strings[BassString::stringCount] = {
-    {41.2034447, 3.3465e-2, 7.80e-5, 58.0, 6.6, 2240.0, 2.0, 11.0, true, 0.53e-3},  // E1 .105
-    {55.0000000, 2.2329e-2, 5.45e-5, 66.0, 7.2, 2240.0, 2.0, 10.0, true, 0.41e-3},  // A1 .085
-    {73.4161920, 1.3390e-2, 4.08e-5, 68.0, 6.9, 2240.0, 2.0, 9.5, true, 0.29e-3},   // D2 .065
-    {97.9988590, 6.5982e-3, 3.08e-5, 48.0, 6.3, 2240.0, 2.1, 9.0, true, 0.17e-3},   // G2 .045
+    {41.2034447, 3.3465e-2, 7.80e-5, 52.0, 6.6, 2240.0, 2.2, 0.0, true, 0.53e-3},  // E1 .105
+    {55.0000000, 2.2329e-2, 5.45e-5, 60.0, 7.2, 2240.0, 2.2, 0.0, true, 0.41e-3},  // A1 .085
+    {73.4161920, 1.3390e-2, 4.08e-5, 62.0, 6.9, 2240.0, 2.2, 0.0, true, 0.29e-3},  // D2 .065
+    {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.0, true, 0.17e-3},  // G2 .045
 };
 
 // A finger rubbing along a string (BassString::rub): the share of its
@@ -64,6 +68,19 @@ constexpr double ridgeDepth = 0.04;
 constexpr double ridgeSpeed = 0.1;
 constexpr float roughness = 0.02f;
 constexpr double roughHz = 2000.0;
+// The skin's roughness is drawn on a clock of its own, roughClockRate, and
+// read between its draws at the string's rate, so that one finger brushes
+// the same roughness at every rate. Until 0.8.0 it drew afresh at each
+// sample: another waveform at each rate (its power per hertz falling as the
+// rate rose, 3.4 dB from the strings' 88.2 kHz at a 44.1 kHz host to 192),
+// and the loudest 4 ms of 1 to 8 kHz after a release, where it meets the
+// brush's ridges and the ringing note, moved with it: the E's 3rd fret at
+// velocity 80 held 0.6 s (Release noise 0.5) read 43.8, 44.0, 44.5 and 45.1
+// dB under its note at 44.1, 48, 96 and 192 kHz, and other seeds put the G's
+// 5th fret 1.2 dB apart. The clock is the strings' rate at 48 and 96 kHz
+// hosts (BasstraEngine oversamples under 64 kHz), where the roughness is
+// the noise it was fitted as, sample for sample.
+constexpr double roughClockRate = 96000.0;
 // A pressing finger meets its fret at this share of the speed a rigid
 // quarter-cosine stroke would: fitted in BasstraPerformer so the ticks sit at
 // the recordings' level.
@@ -75,11 +92,66 @@ constexpr double landingShare = 0.55;
 // strings get a subtle high-frequency plectrum edge snap across the same
 // slip window so single-coil strumming, dead notes and palm-muted attacks keep
 // crisp celluloid attack bite without altering DC or fundamental energy.
+// The ripple is taken zero-mean under its swell (startRelease) and the
+// edge's click, one cycle under a half sine over the release's first 0.65,
+// is zero-mean by its shape. Until 0.8.0's iteration 7 the click was taken
+// less 2/3 as well, the mean of its first half only: a net push of -0.42 of
+// its depth against the stroke that quickened the release's corner, and
+// with it (0.14 deep over the first half, the ripple 0.22) the clean
+// Precision DI's picked outro stood 1.6 dB under the recording's at 2.5 to
+// 6 kHz. Zero-mean at that depth it stood 3.2 under (with the press that
+// no longer drops the lifting fingertip's springs, BassString::
+// setFingerEnd). A deeper, longer click and a shallower ripple bring the
+// phrase's six bands within 2.0 dB of the recording's both as the P-bass
+// benchmark reads them (2.5 to 6 kHz 1.6 under, 6 to 16 kHz 2.0 over; 2.8
+// and 1.9 at the old depths) and over its first 12 s (2.0 under, 1.0 over),
+// and its third octaves from 630 Hz to 8 kHz within 3.3 dB. Voiced, an
+// estimate.
 constexpr double pickBevelMetres = 0.00055;
-constexpr double pickWrapDepth = 0.18;
+constexpr double pickWrapDepth = 0.12;
 constexpr double pickPlainScrapeDepth = 0.15;
-constexpr double pickEdgeClickDepth = 0.14;
+constexpr double pickEdgeClickDepth = 0.26;
+constexpr double pickEdgeClickSpan = 0.65;
 constexpr double pickScrapeRefSeconds = 0.00075;
+// A plucking fingertip on a round wound string. The pad leaves the string
+// rolling off it (BasstraPerformer's fingerTipSeconds) and its skin drags
+// along the string as it goes, the finger crossing the strings at a slant:
+// over about 1.3 mm, an estimate (README, Known gaps), it crosses 2.5 wraps
+// of the E's outer wrap to 7.6 of the G's (0.53 to 0.17 mm), a ripple at
+// 2 to 3 kHz on the E and 6 to 9 kHz on the G over the pad's 0.85 to 1.2 ms.
+// Its depth against the stroke's force is voiced: at 0.012 at an ordinary
+// stroke, scaled by BasstraPerformer, the finger's 2.5 to 6 kHz in its first
+// 15 ms rises up to 3 dB (the A's 5th fret at velocity 90: -40.7 to -37.9 dB
+// of the whole) and stays 4.7 dB under a picked note's there; at 0.04 it
+// stood over the pick's (the iteration-4 measure, 2026-12-03).
+constexpr double fleshSlipMetres = 0.0013;
+constexpr double fleshGrainDepth = 0.012;
+// The fingertip that lets a fretted string up (setFingerEnd, leave) is not
+// only flesh to rub against: its pulp, pressed onto the string, holds the
+// end where the finger is, a spring of stiffness that falls with the load
+// the finger takes off it. Pulp under the few newtons a bassist frets with
+// is several N/mm stiff, its force rising about exponentially with its
+// indentation so that its stiffness follows its load; 8 N/mm at the key
+// up, unloading in a straight line to nothing at the lift's end, is voiced
+// within that (an estimate, README Known gaps): 6 and 10 N/mm move the
+// loudest and quietest of the A, D and G's releases by under 1 dB.
+constexpr double liftPulpStiffness = 8000.0;
+// The end goes from the fret's hold to the lifting fingertip's over
+// fretLeaveSeconds, as the pad rolls its load off the fret. Over 1.8 ms
+// (liftRampSamples, still the press's and the open string's join) the
+// string's own 1 to 8 kHz at the end broke free at once: the G's 5th fret at
+// velocity 80 held 0.6 s (Release noise 0.5) stood 30.0 to 30.4 dB under its
+// note in the loudest 4 ms after the key up, 2 ms in, at the edge of the 30
+// to 40 the Fable 5.2 review asked. Over 3 ms it stands 33.0 to 33.3 under
+// at 44.1 to 192 kHz; the releases whose loudest 4 ms is the brush's, 10 to
+// 14 ms in, are unmoved. Voiced, an estimate (README, Known gaps).
+constexpr double fretLeaveSeconds = 0.003;
+// The fingertip rests on the string a few millimetres behind the fret it
+// leaves. An end pushed past the crown bends that length over it against
+// the tension, T / l (190 N over 5 mm, 38 kN/m on the G): the crown takes
+// the end within about 30 microseconds rather than in one sample, so the
+// end's velocity never steps. 3 to 8 mm read alike.
+constexpr double crownToFingertip = 0.005;
 
 double clamp(double value, double low, double high) noexcept
 {
@@ -145,8 +217,14 @@ const double BassString::plainPerSecondShare = 0.36;
 // 1.17 and 1.30 times what the model's do over 500 Hz to 4 kHz (medians over
 // strings and octaves by fret group, string by string 0.85 to 1.7). The
 // Strat read through its middle coil (dataset2, the fret runs) agrees in
-// direction on four of six strings. Each fretted trip's loss takes the
-// median factor; the open strings keep theirs.
+// direction on four of six strings. A Precision loses less there. The
+// Zenodo 21701071 dataset's two sessions lose their 800 Hz to 2.5 kHz band
+// 0.36 and 0.25 octaves faster in T60 at the 12th fret than at the open
+// string and the 5th (medians over the four strings); with the per-second
+// share above, the law puts the guitar's 1.17 near 0.5 and 1.04 near 0.4,
+// and this model at 1.04 reads 0.25 (the P-bass benchmark,
+// bench_pbass_dry.py, 2026-12-03, frets 0, 5 and 12 on every string). Each
+// fretted trip's loss takes 1.04; the open strings keep theirs.
 const double BassString::fretFingerLoss = 1.04;
 
 // The neck is not rigid under the fret. Fleischer drove a Precision copy's
@@ -164,8 +242,7 @@ const double BassString::fretFingerLoss = 1.04;
 // broad floor, centred at 100 Hz at Q 0.5. Each row below is a mode's peak
 // conductance at the nut and frets 1 to 19, read off those curves (Fig. 43
 // to the 12th fret, Fig. 30 above it); the 20th fret takes the 19th's. The
-// neck's modes above 275 Hz are not measured and not here (README, Known
-// gaps).
+// neck's modes above 275 Hz are not measured (README, Known gaps).
 //
 // Part II checks it at the frets the strings play (Figs. 69 to 72, the
 // conductance at each string's fingering points and partials, ms/kg): the E
@@ -190,34 +267,111 @@ const double BassString::fretFingerLoss = 1.04;
 // direction the neck was measured in, sees it. The centre line stands for
 // every string: the neck's twist, which would set the E and G sides apart,
 // is not measured.
-const std::array<BassNeck::Resonance, BassNeck::modeCount> BassNeck::resonances {{
+//
+// Basstra's neck is not the Action Bass's. A budget copy is what Fleischer
+// measured; Basstra models a well-made custom-shop Precision, its neck
+// quartersawn maple, stiffer, seated in a tight pocket, chosen as such necks
+// are for even sustain. No one has published that neck's conductance, so it
+// is Fleischer's landscape changed in the ways stiffness changes a beam, by
+// amounts that are estimates (README, Known gaps), set where the P-bass
+// benchmark (bench_pbass_dry.py, 2026-12-03, velocity 80, every string at
+// frets 0 to 20) finds few notes under 0.6 of their string's median T60: 9
+// against the copy's 25, none of them a fundamental. Six of them the neck
+// leaves there without its third bending (the E's and A's 19th-fret and the
+// G's 15th and 16th-fret 2nd partials, the strings' two planes beating
+// inside the benchmark's fit, and the A's 7th and 8th frets' 35 to 300 Hz).
+// With it (below) the G's 14th-fret 2nd partial, 440 Hz, reads 0.42 of the
+// line and the G's 15th 0.36 (0.48 without it), and the D's 20th-fret 2nd
+// partial and the A's 6th fret's 35 to 300 Hz come to 0.55 and 0.60:
+//  - Bending stiffness 1.5 times the copy's (an estimate for quartersawn
+//    stock against flatsawn, and a stiffer rod): a beam's bending modes rise
+//    as the root of its stiffness, so the second bending's pair moves from
+//    114 and 141 Hz to 139 and 172 Hz. The first bending, the neck rocking on
+//    its joint at 39 Hz, is set by the joint and the body and keeps its
+//    reading.
+//  - The pair stands at 0.32 of the copy's height (pairShare) at 0.6 of its
+//    Q: the dead spots it made on the G at the 3rd to 8th fret and the E
+//    and A above the 15th took a note's fundamental T60 under
+//    0.6 of its string's median; at this height the G's 5th keeps 8.7 s
+//    (4.9 on the copy), the E's 19th 9.0 s (5.1) and the A's 15th 11.1 s
+//    (6.0). The broad floor stands at half (floorShare).
+//  - From the 12th fret to the 16th, where the heel sits in its pocket, the
+//    pair and the floor fall to 0.07 of their reading (heelShare): a tight
+//    pocket holds the neck there.
+//  - The third bending, which Fleischer saw at 295 to 300 Hz and the curves
+//    stop short of, stands at 433 Hz. A neck held tight in its pocket bends
+//    as a beam clamped at one end, whose third bending stands (7.855 /
+//    4.694)^2 = 2.80 times its second (Euler-Bernoulli); over the second
+//    bending's pair (139 and 172 Hz, 154.6 Hz between them) that is 433 Hz.
+//    The copy's looser joint keeps its third at 2.3 times its pair (297 Hz
+//    over 114 and 141). The Zenodo 21701071 Precision sessions bound it from
+//    both sides: their fretted notes lose their 320 to 640 Hz partials 2.0
+//    and 1.9 times as fast at frets 10 to 12 as at the open string (medians
+//    over strings), a loss per reflection at the fret, as a note an octave
+//    up meets its fret twice as often (the strings alone gave 1.05), and
+//    their 12th fret's 3rd partials decay in 2.2 to 5.5 s; yet the G's 12th
+//    fret keeps its 2nd partial, 392 Hz, 7.9 and 13.8 s, so the mode stands
+//    above it: at 367 Hz and Q 3, the copy's 300 Hz raised as its pair is,
+//    that partial decayed in 3.3 s (9.7 without the mode) and the G's 19th
+//    and 20th frets' fundamentals 20 and 26 % sooner. Its Q, unmeasured, is
+//    the copy's broader second bending's (12, Fleischer's reading). Its
+//    height is fitted, not read: at 4.5 ms/kg the 12th fret's 3rd partials
+//    decay in 4.0 to 6.0 s (median 4.6; the D's 5.1, from 13.0 without the
+//    mode), the G's 12th-fret 2nd partial in 8.2 s and its 10th's in 9.6,
+//    and no fundamental on any string or fret loses 1 % (the P-bass
+//    benchmark, 2026-12-03, velocity 80, every fret). The open strings' own
+//    table already holds what the nut takes in that band (BassString's
+//    construction; their 320 to 640 Hz partials lose 8.8 dB/s against the
+//    sessions' 5.9 and 7.0), so it is not added at the nut; toward the heel
+//    it falls with the pair and the floor, to 0.07. Where a partial lands on
+//    it a note loses that partial as over any neck mode: the G's 14th
+//    fret's 2nd partial, 440 Hz, decays in 3.4 s.
+const std::array<BassNeck::Resonance, BassNeck::actionBassModes> BassNeck::actionBass {{
     {39.0, 5.0},
     {114.0, 18.0},
     {141.0, 12.0},
-    {72.0, 1.3},
+    {100.0, 0.5},
+}};
+
+const std::array<BassNeck::Resonance, BassNeck::modeCount> BassNeck::resonances {{
+    {39.0, 5.0},
+    {139.0, 10.8},
+    {172.0, 7.2},
+    {100.0, 0.5},
+    {433.0, 12.0},
 }};
 
 namespace
 {
 constexpr int measuredFrets = 20; // the nut and frets 1 to 19
-// s/kg, by mode (BassNeck::resonances) and fret.
-// Retains Fleischer's four neck dead spots while allowing non-dead-spot frets
-// on a 34"-scale solid-body bass to sustain naturally without excessive drain.
-constexpr double neckConductance[BassNeck::modeCount][measuredFrets] = {
-    {0.0019, 0.0010, 0.0012, 0.0015, 0.0022, 0.0032, 0.0050, 0.0125, 0.0045, 0.0028,
-     0.0018, 0.0012, 0.0008, 0.0007, 0.0006, 0.0005, 0.0005, 0.0004, 0.0004, 0.0004},
-    {0.0008, 0.0020, 0.0035, 0.0118, 0.0045, 0.0022, 0.0010, 0.0005, 0.0, 0.0,
-     0.0, 0.0, 0.0, 0.0010, 0.0018, 0.0020, 0.0016, 0.0014, 0.0012, 0.0012},
-    {0.0010, 0.0022, 0.0045, 0.0118, 0.0110, 0.0116, 0.0032, 0.0012, 0.0015, 0.0004,
-     0.0, 0.0, 0.0, 0.0004, 0.0008, 0.0014, 0.0016, 0.0014, 0.0012, 0.0010},
-    {0.0001, 0.0002, 0.0003, 0.0004, 0.0023, 0.0017, 0.0014, 0.0038, 0.0008, 0.0002,
-     0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001},
+// s/kg, by mode (BassNeck::actionBass) and fret, read off Fleischer's curves
+// as above. 0.5.0 replaced these with values no figure gives: it moved the
+// floor to 72 Hz at Q 1.3 and peaked it at the 7th fret, cut the first
+// bending at frets 6 to 9 to a third, and halved the second bending's pair
+// from the 13th fret up; 0.7.0 restored the reading. Read on the centre line,
+// the A's 7th fret (82 Hz) meets 3.6 ms/kg as the E's dead 7th (62 Hz) does,
+// where Fleischer's decays find it live: the twist that would tell them
+// apart is not measured (README, Known gaps).
+constexpr double actionBassConductance[BassNeck::actionBassModes][measuredFrets] = {
+    {0.002, 0.002, 0.005, 0.008, 0.011, 0.014, 0.016, 0.017, 0.017, 0.016,
+     0.013, 0.011, 0.0085, 0.008, 0.007, 0.0065, 0.006, 0.005, 0.0045, 0.004},
+    {0.0060, 0.0060, 0.0060, 0.0081, 0.006, 0.004, 0.002, 0.001, 0.0, 0.0,
+     0.0, 0.0, 0.0, 0.0025, 0.0035, 0.0038, 0.0033, 0.003, 0.003, 0.0032},
+    {0.0065, 0.0070, 0.0078, 0.0113, 0.0124, 0.0118, 0.007, 0.004, 0.0043, 0.001,
+     0.0, 0.0, 0.0, 0.001, 0.0018, 0.0029, 0.003, 0.0028, 0.0027, 0.0025},
+    {0.0002, 0.0015, 0.0015, 0.0015, 0.002, 0.002, 0.0035, 0.0035, 0.0035, 0.0015,
+     0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003},
 };
-} // namespace
+// The custom-shop neck against that reading (the estimates above).
+constexpr double pairShare = 0.32;
+constexpr double floorShare = 0.5;
+constexpr double heelShare = 0.07;
+constexpr double thirdBendingSiemens = 0.0045; // s/kg, frets 1 to 12
+constexpr double thirdBendingNutShare = 0.0;
+constexpr double thirdBendingHeelShare = heelShare;
 
-double BassNeck::conductance(int mode, double fret) noexcept
+double readRow(const double* row, double fret) noexcept
 {
-    const double* row = neckConductance[mode < 0 ? 0 : (mode >= modeCount ? modeCount - 1 : mode)];
     if (!(fret > 0.0))
         return row[0];
     if (fret >= measuredFrets - 1)
@@ -225,6 +379,45 @@ double BassNeck::conductance(int mode, double fret) noexcept
     const int below = static_cast<int>(fret);
     const double t = fret - below;
     return row[below] + t * (row[below + 1] - row[below]);
+}
+
+// 1 to the 12th fret, falling straight to `share` at the 16th.
+double towardHeel(double fret, double share) noexcept
+{
+    if (!(fret > 12.0))
+        return 1.0;
+    return fret >= 16.0 ? share : 1.0 + (share - 1.0) * (fret - 12.0) / 4.0;
+}
+} // namespace
+
+double BassNeck::actionBassReading(int mode, double fret) noexcept
+{
+    return readRow(actionBassConductance[mode < 0 ? 0 : (mode >= actionBassModes ? actionBassModes - 1 : mode)],
+                   fret);
+}
+
+double BassNeck::conductance(int mode, double fret) noexcept
+{
+    mode = mode < 0 ? 0 : (mode >= modeCount ? modeCount - 1 : mode);
+    switch (mode)
+    {
+    case 0:
+        return actionBassReading(0, fret);
+    case 1:
+    case 2:
+        return pairShare * towardHeel(fret, heelShare) * actionBassReading(mode, fret);
+    case 3:
+        return floorShare * towardHeel(fret, heelShare) * actionBassReading(3, fret);
+    default:
+    {
+        const double atFret = thirdBendingSiemens * towardHeel(fret, thirdBendingHeelShare);
+        if (!(fret > 0.0))
+            return thirdBendingNutShare * thirdBendingSiemens;
+        // From the nut to the 1st fret, a glide passes between them.
+        return fret < 1.0 ? thirdBendingSiemens * (thirdBendingNutShare + fret * (1.0 - thirdBendingNutShare))
+                          : atFret;
+    }
+    }
 }
 
 const BassString::Construction& BassString::construction(int stringIndex) noexcept
@@ -365,11 +558,13 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     constexpr double dcHz = 3.5;
     dcPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * dcHz / sampleRate));
     dcBleed = static_cast<float>(0.25 * 2.0 * pi * dcHz / sampleRate);
-    roughPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * roughHz / sampleRate));
+    roughPole = static_cast<float>(1.0 - std::exp(-2.0 * pi * roughHz / roughClockRate));
+    roughStep = roughClockRate / sampleRate;
     liftRampSamples = std::max(1, static_cast<int>(std::lround(0.0018 * sampleRate)));
+    fretLeaveRampSamples = std::max(1, static_cast<int>(std::lround(fretLeaveSeconds * sampleRate)));
     damperRampSamples = std::max(1, static_cast<int>(std::lround(0.0018 * sampleRate)));
-    obstacleLeak = static_cast<float>(1.0 - 2.0 * pi * 5.0 / sampleRate);
-    obstacleInvRate = static_cast<float>(1.0 / sampleRate);
+    obstacleLeak = 1.0 - 2.0 * pi * 5.0 / sampleRate;
+    obstacleInvRate = 1.0 / sampleRate;
 
     tuned = false;
     designedStiffness = -1.0;
@@ -401,7 +596,8 @@ void BassString::settle() noexcept
     injected.fill(0.0f);
     stretch = stretchStep = 0.0;
     historySquares = 0.0;
-    obstacleDisp = 0.0f;
+    obstacleDisp = 0.0;
+    obstacleEcho = 0.0;
 }
 
 void BassString::reset() noexcept
@@ -413,6 +609,7 @@ void BassString::reset() noexcept
     skipped = -1;
     force = forceStart = forceEnd = 0.0;
     releaseLength = releasePosition = 0;
+    releaseLead = 0.0;
     stickRemaining = 0;
     stickRelease = 0.0;
     activeContactStiffness = contactStiffness;
@@ -420,6 +617,7 @@ void BassString::reset() noexcept
     activeFleshShape = 0.0;
     pickWidthMetres = 0.0;
     usePickAperture = false;
+    pickSpreadCount = 0;
     coilPickOverlap.fill(0.0f);
     forceHeld = blockedForce = 0.0;
     topBlockedForce = pendingTopForce = 0.0;
@@ -444,13 +642,77 @@ void BassString::reset() noexcept
     rubPhase = 0.0;
     rubNoise = rubNoiseSeed;
     rubRough = 0.0f;
+    rubRoughNext = nextRough(0.0f);
+    roughClock = 0.0;
     pressPosition = pressLength = 0;
+    chattering = false;
+    chatterDisp = chatterLift = chatterLiftStep = chatterVelocity = chatterCrownHold = 0.0;
+    chatterRemaining = 0;
+    chatterPulpStart = 1.0;
+    pressLine = 0.0;
 }
 
-void BassString::setFingerEnd(double kilogramsPerSecond) noexcept
+void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
+                              double chatterSeconds) noexcept
 {
     const double z = characteristicImpedance;
+    const bool wasChattering = chattering;
+    const int prevRemaining = chatterRemaining, prevLength = chatterLength;
+    const double prevPulpStart = chatterPulpStart;
     lifted = kilogramsPerSecond > 0.0;
+    const bool immediate = !tuned || (!isDriven() && historySquares <= 1e-15);
+    if (lifted)
+    {
+        // Without a chatter height (Release noise 0) the flesh alone ends
+        // the string, as the IDMT-SMT-Bass release tails were fitted
+        // (BasstraPerformer's releaseFingerResistance): holding it with the
+        // pulp there too took the G's 5th fret's 50 ms tail from 36.3 to
+        // 42.5 dB under its note, further from the recordings' 26.
+        chattering = chatterMetres > 0.0 && chatterSeconds > 0.0;
+        chatterRemaining = chattering ? std::max(1, static_cast<int>(std::ceil(chatterSeconds * sampleRate))) : 0;
+        chatterLength = std::max(1, chatterRemaining);
+        if (chattering && wasChattering && !immediate)
+        {
+            // Lifted again while the end still swings on the springs (a
+            // press that cut the last lift short is still ramping back):
+            // the end goes on from where it is, let up monotonically, with
+            // the pulp's stiffness share continuous (non-increasing) so no
+            // spring restarts or gains energy about a displaced end.
+            chatterPulpStart = (prevRemaining > 0 && prevLength > 0)
+                ? prevPulpStart * static_cast<double>(prevRemaining) / prevLength
+                : 0.0;
+            chatterLiftStep = std::max(0.0, chatterMetres - chatterLift) / chatterRemaining;
+        }
+        else
+        {
+            chatterPulpStart = 1.0;
+            chatterDisp = chatterLift = chatterVelocity = 0.0;
+            chatterLiftStep = chattering ? chatterMetres / chatterRemaining : 0.0;
+        }
+    }
+    else
+    {
+        // A press that cuts the lift short (BasstraEngine::setFret) brings
+        // the end back to the fret over liftRampSamples. The pulp and the
+        // crown hold it meanwhile as they did (leave()), their hold fading
+        // with the end's mobility, (1 + r) / 2Z, to nothing as r returns to
+        // -1; the lift stops where it is. Dropping them at the key-down, as
+        // until 0.8.0's iteration 7, stepped what leaves the end by F / (Z +
+        // R), up to 1.4 m/s on the G's 5th fret re-plucked 2 ms after its key
+        // up: the second note's first 15 ms of 2.5 to 12 kHz stood 8 to 19 dB
+        // over a fresh pluck's (the D's 3rd and the G's 5th, 2 to 10 ms
+        // gaps, velocities 70 and 100).
+        chattering = wasChattering && !immediate;
+        chatterLiftStep = 0.0;
+        if (!chattering)
+        {
+            chatterPulpStart = 1.0;
+            chatterDisp = chatterLift = chatterVelocity = 0.0;
+            chatterRemaining = 0;
+        }
+    }
+    // T = Z c, c = sampleRate / samplesPerMetre.
+    chatterCrownStiffness = z * sampleRate / samplesPerMetre / crownToFingertip;
     if (!lifted)
     {
         openJoinPending = false;
@@ -468,7 +730,7 @@ void BassString::setFingerEnd(double kilogramsPerSecond) noexcept
     else if (nextTarget != fingerReflectionTarget)
     {
         fingerReflectionTarget = nextTarget;
-        fingerRampRemaining = liftRampSamples;
+        fingerRampRemaining = lifted ? fretLeaveRampSamples : liftRampSamples;
         fingerReflectionStep = (fingerReflectionTarget - fingerReflection) / static_cast<float>(fingerRampRemaining);
     }
     placeOnOwnNeck();
@@ -520,6 +782,7 @@ void BassString::finishOpenJoin() noexcept
     openJoinWaitRemaining = 0;
     openJoinDrainRemaining = 0;
     lifted = false;
+    chattering = false;
     fingerEnd = 0.0f;
     fingerReflection = fingerReflectionTarget = -1.0f;
     fingerReflectionStep = 0.0f;
@@ -530,18 +793,33 @@ void BassString::finishOpenJoin() noexcept
 }
 
 void BassString::setFretObstacle(double metresFromBridge, double clearanceMetres,
-                                 double stiffnessNewtonsPerMetre, double dampingKgPerSecond) noexcept
+                                 double stiffnessNewtonsPerSquareMetre,
+                                 double huntCrossleySecondsPerMetre) noexcept
 {
     obstacleMetres = metresFromBridge;
     obstacleClearance = clearanceMetres > 0.0 ? clearanceMetres : 0.0;
-    obstacleStiffness = stiffnessNewtonsPerMetre > 0.0 ? stiffnessNewtonsPerMetre : 28000.0;
-    obstacleDamping = dampingKgPerSecond >= 0.0 ? dampingKgPerSecond : 2.0;
+    // The row's push is each string's own: a lighter string, of smaller
+    // wave impedance, meets it in proportion more softly, so that every
+    // string's touch relaxes in the same time (crownRowStiffness).
+    const double impedanceShare = spec
+        ? (spec->kilogramsPerMetre * spec->openHz) / (strings[0].kilogramsPerMetre * strings[0].openHz)
+        : 1.0;
+    obstacleStiffness = (stiffnessNewtonsPerSquareMetre > 0.0 ? stiffnessNewtonsPerSquareMetre
+                                                              : crownRowStiffness) * impedanceShare;
+    obstacleHuntCrossley = huntCrossleySecondsPerMetre >= 0.0 ? huntCrossleySecondsPerMetre : crownHuntCrossley;
     if (tuned)
-    {
-        const double at = clamp(positionSamples(obstacleMetres), 1.0, lastUsablePosition());
-        obstaclePosition = static_cast<int>(at);
-        obstacleNext = static_cast<float>(at - obstaclePosition);
-    }
+        placeObstacle();
+}
+
+void BassString::placeObstacle() noexcept
+{
+    // The crown stands at its fret, between two of the rails' points
+    // (process).
+    const double at = clamp(positionSamples(obstacleMetres), 1.0, std::max(1.0, lastUsablePosition() - 1.0));
+    obstaclePosition = static_cast<int>(std::floor(at));
+    obstacleFraction = at - obstaclePosition;
+    const double speaking = fretMetres(fret);
+    obstacleLineShare = speaking > 0.0 ? clamp(obstacleMetres / speaking, 0.0, 1.0) : 0.0;
 }
 
 void BassString::designLoss(double share) noexcept
@@ -697,7 +975,12 @@ void BassString::designDispersion(double stiffnessNow, double f0) noexcept
         }
         return sum;
     };
-    double low = -0.95, high = 0.0;
+    // The search reaches -0.995: at a 192 kHz string rate the E's and the
+    // A's best coefficients lie past the -0.95 it stopped at until 0.7.0,
+    // which left their partials 9.4 cents off where 88.2 and 96 kHz hold
+    // 8.27, and changed how their swing's peaks meet a fret's crown (2 to 4
+    // dB at 2.5 to 6 kHz). Every rate under that finds its optimum inside.
+    double low = -0.995, high = 0.0;
     constexpr double golden = 0.6180339887498949;
     double x1 = high - golden * (high - low), x2 = low + golden * (high - low);
     double e1 = error(x1), e2 = error(x2);
@@ -916,13 +1199,42 @@ void BassString::updatePickTaps() noexcept
     const double usable = std::max(1.0, lastUsablePosition());
     const double center = clamp(positionSamples(pickMetres), 1.0, usable);
     pick = tapAt(center);
-    const double half = 0.5 * positionSamples(pickWidthMetres);
+    // A contact of some width presses the string along a raised cosine whose
+    // width at half height is the contact's, so it reaches a width either
+    // side of its middle. Until 0.8.0 it was read at three points, its middle
+    // and half a width either side (1/4, 1/2, 1/4): that is the same raised
+    // cosine sampled at three, which nulls where the wavelength is the width
+    // but comes back to unity at half of it, and on the low E an 8 mm pad
+    // left a notch at 9 kHz and a lobe at 18 (the P-bass benchmark's Fable 5.2
+    // review, 2026-12-03). Sampled at n points inside it, (k + 1) / (n + 1) of
+    // the way across, it keeps the continuous window's first n - 1 nulls
+    // and comes back only where the wavelength is the points' spacing. n is
+    // the least odd number from 5 whose spacing is within two of the
+    // string's samples, so that image lies at or past the string's Nyquist,
+    // and at most 9, where it lies past 29 kHz on the low E for a 12 mm
+    // thumb (44 kHz for an 8 mm fingertip). A contact under half a sample
+    // wide at half height is a point, as before.
+    const double half = positionSamples(pickWidthMetres);
     const double span = std::min({half, center - 1.0, usable - center});
-    usePickAperture = span > 0.25;
+    usePickAperture = span > 0.5;
+    pickSpreadCount = 0;
     if (usePickAperture)
     {
-        pickLeft = tapAt(clamp(center - span, 1.0, usable));
-        pickRight = tapAt(clamp(center + span, 1.0, usable));
+        int n = 5;
+        while (n < maxPickSpread && 2.0 * span / (n + 1) > 2.0)
+            n += 2;
+        double sum = 0.0;
+        for (int k = 0; k < n; ++k)
+        {
+            const double u = (k + 1.0) / (n + 1.0);
+            pickSpread[static_cast<size_t>(k)] = tapAt(clamp(center + (2.0 * u - 1.0) * span, 1.0, usable));
+            const double w = 0.5 * (1.0 - std::cos(2.0 * pi * u));
+            pickSpreadWeight[static_cast<size_t>(k)] = static_cast<float>(w);
+            sum += w;
+        }
+        for (int k = 0; k < n; ++k)
+            pickSpreadWeight[static_cast<size_t>(k)] = static_cast<float>(pickSpreadWeight[static_cast<size_t>(k)] / sum);
+        pickSpreadCount = n;
     }
     auto tapCorrelation = [](const Tap& dst, const Tap& src, int m) -> double {
         const int shift = dst.base - src.base - m;
@@ -937,27 +1249,20 @@ void BassString::updatePickTaps() noexcept
     };
     // An injection m samples old sits m samples on along both rails, where the
     // pick's read weighs it by the weights' correlation at lag m.
-    for (int m = 1; m <= 3; ++m)
-    {
+    auto spreadCorrelation = [&](const Tap& dst, int m) -> double {
         if (!usePickAperture)
-        {
-            pickOverlap[static_cast<size_t>(m - 1)] = tapCorrelation(pick, pick, m);
-        }
-        else
-        {
-            pickOverlap[static_cast<size_t>(m - 1)] = 0.50 * tapCorrelation(pick, pick, m)
-                + 0.25 * (tapCorrelation(pick, pickLeft, m) + tapCorrelation(pick, pickRight, m));
-        }
-    }
+            return tapCorrelation(dst, pick, m);
+        double sum = 0.0;
+        for (int k = 0; k < pickSpreadCount; ++k)
+            sum += pickSpreadWeight[static_cast<size_t>(k)] * tapCorrelation(dst, pickSpread[static_cast<size_t>(k)], m);
+        return sum;
+    };
+    for (int m = 1; m <= 3; ++m)
+        pickOverlap[static_cast<size_t>(m - 1)] = spreadCorrelation(pick, m);
     // Zero-lag spatial overlap between this pluck's distributed injection and
     // each pickup tap, so stationary force steps cannot leak directly into
     // pickup velocity integration when pluck and pickup sit within +-3 samples.
-    auto pickAtTap = [&](const Tap& dst) -> double {
-        if (!usePickAperture)
-            return tapCorrelation(dst, pick, 0);
-        return 0.50 * tapCorrelation(dst, pick, 0)
-            + 0.25 * (tapCorrelation(dst, pickLeft, 0) + tapCorrelation(dst, pickRight, 0));
-    };
+    auto pickAtTap = [&](const Tap& dst) -> double { return spreadCorrelation(dst, 0); };
     for (int k = 0; k < tapCount; ++k)
     {
         const size_t idx = static_cast<size_t>(k);
@@ -1006,11 +1311,7 @@ void BassString::setTaps(const std::array<double, tapCount>& metresFromBridge) n
     }
     updatePickTaps();
     fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, usable));
-    {
-        const double at = clamp(positionSamples(obstacleMetres), 1.0, usable);
-        obstaclePosition = static_cast<int>(at);
-        obstacleNext = static_cast<float>(at - obstaclePosition);
-    }
+    placeObstacle();
 }
 
 void BassString::setDamper(int damper, double metresFromBridge, double kilogramsPerSecond,
@@ -1322,7 +1623,8 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
                         double contactStiffnessNewtonsPerMetre,
                         double wrapScrapeScale,
                         double contactWidthMetres,
-                        double fleshShape) noexcept
+                        double fleshShape,
+                        double fleshGrainScale) noexcept
 {
     if (openJoinPending)
         finishOpenJoin();
@@ -1332,6 +1634,7 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     activeWrapScrape = wrapScrapeScale > 0.0 ? wrapScrapeScale : 0.0;
     pickWidthMetres = contactWidthMetres > 0.0 ? contactWidthMetres : 0.0;
     activeFleshShape = clamp(fleshShape, 0.0, 1.0);
+    activeFleshGrain = fleshGrainScale > 0.0 ? fleshGrainScale : 0.0;
     // A release or a contact still running completes first; re-centre the
     // reference on forceEnd so heldShare offsets do not accumulate across
     // strokes while keeping (force - forceHeld) continuous.
@@ -1348,7 +1651,7 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     if (obstacleClearance > 0.0)
     {
         const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
-        obstacleDisp += static_cast<float>(restingDeflection(held, obstacleMetres));
+        obstacleDisp += restingDeflection(held, obstacleMetres);
     }
     if (strokeMetresPerSecond > 0.0 && forceNewtons != 0.0)
     {
@@ -1393,6 +1696,34 @@ void BassString::startRelease(double from, double to, double seconds) noexcept
     releaseLength = samples > 1.0 ? static_cast<int>(std::ceil(samples)) : 1;
     releaseRate = samples > 1.0 ? 1.0 / samples : 1.0;
     releasePosition = 0;
+    releaseLead = 0.0;
+    // The edge's ripple over the wraps it skims, sin(pi u) sin(2 pi w u^2)
+    // over w wraps, is not zero-mean over the one to seven wraps a bass's
+    // bevel crosses: its mean under the swell is 0.36 of the swell's on the
+    // E's 1.04 wraps, 0.12 on the G's 3.2. That mean is a push the edge does
+    // not give: it slowed the release's corner, and the clean Precision
+    // DI's picked outro (bench_pbass_dry.py, 2026-12-03) lost 2.5 to 3.2
+    // kHz as the ripple deepened (its 3.2 kHz third octave 1.2 dB under the
+    // recording without the ripple, 2.9 under 0.22 deep). Taken out,
+    // the ripple adds its 4 to 8 kHz and leaves the corner as it was.
+    releaseWraps = 0.0;
+    releaseWrapMean = 0.0;
+    if (spec != nullptr && spec->wrapMetres > 0.0)
+    {
+        const double palmStretch = clamp((static_cast<double>(releaseLength) / sampleRate) / pickScrapeRefSeconds,
+                                         1.0, 3.5);
+        releaseWraps = (pickBevelMetres / spec->wrapMetres) * palmStretch;
+        constexpr int points = 64;
+        double ripple = 0.0, swell = 0.0;
+        for (int i = 0; i < points; ++i)
+        {
+            const double u = (i + 0.5) / points;
+            const double s = std::sin(pi * u);
+            ripple += s * std::sin(2.0 * pi * releaseWraps * u * u);
+            swell += s;
+        }
+        releaseWrapMean = ripple / swell;
+    }
 }
 
 void BassString::rub(double metresFromBridge, double speed, double newtons) noexcept
@@ -1486,13 +1817,27 @@ float BassString::rubbing() noexcept
         else
             f += static_cast<float>(sawTerm);
     }
+    // The roughness on its own clock (roughClockRate): rubRough is its draw
+    // at or before now, rubRoughNext the one after.
+    roughClock += roughStep;
+    while (roughClock >= 1.0)
+    {
+        roughClock -= 1.0;
+        rubRough = rubRoughNext;
+        rubRoughNext = nextRough(rubRoughNext);
+    }
+    const float rough = rubRough + static_cast<float>(roughClock) * (rubRoughNext - rubRough);
+    f += roughness * speed / (speed + ridgeSpeed) * rough;
+    return rubNewtons * f;
+}
+
+float BassString::nextRough(float last) noexcept
+{
     rubNoise ^= rubNoise << 13;
     rubNoise ^= rubNoise >> 17;
     rubNoise ^= rubNoise << 5;
     const float white = static_cast<float>(static_cast<std::int32_t>(rubNoise)) * (1.0f / 2147483648.0f);
-    rubRough += roughPole * (white - rubRough);
-    f += roughness * speed / (speed + ridgeSpeed) * rubRough;
-    return rubNewtons * f;
+    return last + roughPole * (white - last);
 }
 
 float BassString::readRight(const Plane& plane, const Tap& tap) const noexcept
@@ -2071,7 +2416,128 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             * (pressLanding * std::sin(0.5 * pi * u) + (1.0 - pressLanding) * std::sin(pi * u)));
     }
     const float neckShare = onFret() ? -fingerReflection : 0.0f;
-    leaveFret(poles, neckShare * (neckVelocity + fretMotion) + fingerReflection * arrivingAtNeck);
+    float endOut = fingerReflection * arrivingAtNeck;
+    if (chattering)
+    {
+        // The lifting finger lets the string up off its fret over the lift
+        // (setFingerEnd). Until it is clear, three things hold the end:
+        // the flesh's resistance R (with the string's Z, the end moves at
+        // (1 + r) times what arrives, r = (Z - R) / (Z + R)); the
+        // fingertip's pulp, a spring about where the finger is
+        // (liftPulpStiffness), unloading to nothing over the lift; and,
+        // once the end swings toward the board by more than it has been
+        // let up, the fret's crown, which takes it through the few
+        // millimetres of string between the crown and the fingertip
+        // (crownToFingertip). x is how far the end has swung toward the
+        // board, L how far it has been let up:
+        //
+        //   dx/dt = (1 + r) a - kp x / (Z + R) - kc (x - L)+ / (Z + R),
+        //
+        // with a what arrives, (1 + r) / 2Z = 1 / (Z + R). Each sample
+        // solves it for the end's velocity now by the trapezoidal rule (a
+        // wave digital spring), on whichever side of the crown that puts the
+        // end, or with the end resting on the crown when neither side holds.
+        // The end's velocity never steps, and the springs are integrated
+        // without delay: holding what arrives over the sample instead, and
+        // sending the sample's mean velocity, lags the springs half a sample,
+        // a negative resistance of k dt / 2 (0.09 kg/s at 44.1 kHz against
+        // the G's 0.16 of flesh), and the E's 3rd fret read 1.3 dB louder at
+        // 44.1 kHz than at 192. All three are passive: the pulp's spring
+        // gives back no more than it took and loses its stored energy as it
+        // unloads.
+        //
+        // Until 0.8.0 only the flesh held the end, and the fret stopped it
+        // rigidly for the sample it touched. On the G the lifting flesh
+        // (0.16 kg/s, BasstraPerformer's releaseLiftScale) leaves the end
+        // nearly free, r = +0.75 on Z = 1.12 kg/s: the end swung 1.5 mm
+        // either side and, whatever it was let up (0.15 to 3 mm), came back
+        // onto the fret at up to 1.2 m/s, a step of that size in what leaves
+        // the end. The G's 3rd fret at velocity 90 stood 18.3 dB under its
+        // note in the loudest 4 ms of 1 to 8 kHz after the key up, the 5th
+        // at velocity 80 22.6 (the Fable 5.2 review asked 30 to 40). Stopping
+        // the end exactly where it meets the fret within the sample took the
+        // A's 5th fret from 28.5 to 33.3 dB under and left the G at 18.6 to
+        // 32.0; a yielding crown alone (T / l, l 2 to 15 mm) moved the G by
+        // under 3.5 dB. The unloading pulp bounds the swing: held by it, the
+        // D's and G's releases at frets 3, 5, 7, 9 and 12 (velocity 80 held
+        // 0.6 s and 90 held 0.8 s, Release noise 0.5) read 32.8 to 39.3 dB
+        // under their notes at 48 and 192 kHz (32.1 to 39.6 across all frets
+        // 3 to 12; the 5th frets at 44.1 and 96 too), the A's 38.0 to 42.6
+        // (38.1 to 43.3 across 3 to 12; its quietest do not chatter: they are
+        // brush's and the flesh's alone) and the E's 3rd fret 44.8 to 44.9,
+        // with the end let go over fretLeaveSeconds.
+        const double half = 0.5 * obstacleInvRate;
+        const double mobility = (1.0 + static_cast<double>(fingerReflection))
+            / (2.0 * characteristicImpedance);
+        const double free = (1.0 + static_cast<double>(fingerReflection)) * static_cast<double>(arrivingAtNeck);
+        const double pulp = liftPulpStiffness * mobility * chatterPulpStart
+            * static_cast<double>(std::max(0, chatterRemaining)) / chatterLength;
+        const double crown = chatterCrownStiffness * mobility;
+        const double lift = chatterLift;
+        // x now = base + half v now (the trapezoidal rule).
+        const double base = (chatterDisp > lift ? chatterDisp : chatterDisp * obstacleLeak)
+            + half * chatterVelocity;
+        double v = (free - pulp * base) / (1.0 + pulp * half);
+        double x = base + half * v;
+        if (x > lift)
+        {
+            v = (free - pulp * base - crown * (base - lift)) / (1.0 + (pulp + crown) * half);
+            x = base + half * v;
+            if (x < lift)
+            {
+                // Pressed against the crown by less than it would push back:
+                // it rests on it.
+                x = lift;
+                v = (lift - base) / half;
+            }
+            else if (chatterRemaining <= 0 && lifted)
+            {
+                // The lift is over with the end still on the crown: the
+                // fingertip yields rather than hold it there, the crown
+                // pushing with no more than it held at the lift's end, that
+                // falling to nothing over liftRampSamples. Where the crown
+                // would push harder the end goes on with the yielding force
+                // and the lift follows it (a slider, which only dissipates).
+                // Dropping it in one sample, as until 0.8.0's iteration 7,
+                // stepped what left the end by up to 1.5 N / (Z + R); holding
+                // it as a spring instead caught ends that met the crown in
+                // the lift's last samples (the G's 5th fret at velocity 110,
+                // 0.6 m/s): a fresh collision 6.5 dB over the step.
+                const double cap = chatterCrownHold
+                    * std::max(0.0, 1.0 + static_cast<double>(chatterRemaining) / liftRampSamples);
+                if (chatterCrownStiffness * (x - lift) > cap)
+                {
+                    v = (free - pulp * base - mobility * cap) / (1.0 + pulp * half);
+                    x = base + half * v;
+                    chatterLift = x - cap / chatterCrownStiffness;
+                }
+            }
+        }
+        endOut = static_cast<float>(v) - arrivingAtNeck;
+        chatterDisp = x;
+        chatterVelocity = v;
+        if (!lifted)
+        {
+            // Pressed again (setFingerEnd): held until the end is the
+            // fret's, mobility 0, where what leaves it is -a either way.
+            if (fingerRampRemaining == 0)
+                chattering = false;
+        }
+        else
+        {
+            // The pulp is unloaded at the lift's end; an end still pressed
+            // on the crown then is let go of as above, the lift still
+            // rising, until it is clear or the crown's yielding force is
+            // nothing (it dropped its force in one sample until 0.8.0's
+            // iteration 7: the G's 3rd fret at velocity 127, 1.5 N).
+            if (--chatterRemaining == 0)
+                chatterCrownHold = chatterCrownStiffness * std::max(0.0, x - lift);
+            chatterLift = std::max(chatterLift, lift) + chatterLiftStep;
+            if (chatterRemaining <= 0 && (x <= lift || chatterRemaining < -liftRampSamples))
+                chattering = false;
+        }
+    }
+    leaveFret(poles, neckShare * (neckVelocity + fretMotion) + endOut);
 
     if (stickRemaining > 0)
     {
@@ -2082,21 +2548,41 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             - 2.0 * (pickOverlap[0] * injected[0] + pickOverlap[1] * injected[1]
                      + pickOverlap[2] * injected[2]);
         // The hand reaches the string through a spring, its grip and the
-        // pick's bend: f' = k (v - arriving - f / 2Z), stepped implicitly.
-        // The string takes f less what the DC blocker below holds back, so
-        // the spring is told how far the string really moved.
+        // pick's bend: f' = k (v - arriving - f / 2Z), solved exactly over
+        // the sample with the arriving waves held, f relaxing toward 2Z (v -
+        // arriving) at the rate k / 2Z. The string takes f less what the DC
+        // blocker below holds back, so the spring is told how far the string
+        // really moved.
+        //
+        // The tip slips the moment within the sample its force reaches the
+        // limit, and its release has run from then (releaseLead). Until
+        // 0.8.0 the spring was stepped by backward Euler and the release
+        // began at the sample's end, half a sample late on average: each a
+        // first-order error in the sample's length, which left a dug-in
+        // finger's swing 0.4 % wider at a 96 kHz string rate than at 192 or
+        // 384 (the G at the 12th fret, under the 20th fret's crown), where
+        // the two together now agree within 0.01 %. The crown 2 mm off
+        // takes that 0.4 % as half a MIDI velocity of buzz
+        // (BasstraPerformerTests' testCrownOnsetAcrossRates).
         const double g = activeContactStiffness / sampleRate;
         const double twoZ = 2.0 * characteristicImpedance;
         const double heldBack = forceHeld - blockCoefficient * blockedForce - stickBase;
-        contact = (contact + g * (stickSpeed - arriving + heldBack / twoZ)) / (1.0 + g / twoZ);
+        const double settled = twoZ * (stickSpeed - arriving) + heldBack;
+        const double contactBefore = contact;
+        contact = settled + (contact - settled) * std::exp(-g / twoZ);
         if (contact * stickLimit < 0.0)
             contact = 0.0; // the string is moving ahead of the pick
         force = stickBase + contact;
-        if (scalarAbs(contact) >= scalarAbs(stickLimit) || --stickRemaining == 0)
+        const bool slips = scalarAbs(contact) >= scalarAbs(stickLimit);
+        if (slips || --stickRemaining == 0)
         {
             stickRemaining = 0;
-            force = stickBase + (scalarAbs(contact) >= scalarAbs(stickLimit) ? stickLimit : contact);
+            force = stickBase + (slips ? stickLimit : contact);
             startRelease(force, stickBase, stickRelease);
+            if (slips && scalarAbs(contact) > scalarAbs(contactBefore))
+                releaseLead = clamp((scalarAbs(contact) - scalarAbs(stickLimit))
+                                        / (scalarAbs(contact) - scalarAbs(contactBefore)),
+                                    0.0, 1.0);
         }
     }
     else if (releasePosition < releaseLength)
@@ -2115,7 +2601,7 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         // to 65, the raised cosine 79; the '62 reference and a clean
         // electric library hold 71 to 79.
         ++releasePosition;
-        const double u = clamp(releasePosition * releaseRate, 0.0, 1.0);
+        const double u = clamp((releasePosition + releaseLead) * releaseRate, 0.0, 1.0);
         const double pickCurve = 1.0 - std::cos(0.5 * pi * u);
         const double fleshCurve = 0.5 * (1.0 - std::cos(pi * u));
         double shape = (1.0 - activeFleshShape) * pickCurve + activeFleshShape * fleshCurve;
@@ -2128,24 +2614,38 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             const double palmStretch = spec->wrapMetres > 0.0
                 ? clamp((static_cast<double>(releaseLength) / sampleRate) / pickScrapeRefSeconds, 1.0, 3.5)
                 : 1.0;
-            const double clickEnd = 0.50 / palmStretch;
+            const double clickEnd = pickEdgeClickSpan / palmStretch;
             const double stretchGain = std::sqrt(palmStretch);
             if (u < clickEnd)
             {
                 const double uc = u / clickEnd;
+                // sin(2 pi uc) sin(pi uc) integrates to nothing over the
+                // click's span, uc 0 to 1: it pushes nothing on average, as
+                // the wraps' ripple less its mean below.
                 shape += activeWrapScrape * pickEdgeClickDepth * stretchGain
                     * std::sin(2.0 * pi * uc) * std::sin(pi * uc);
             }
             if (spec->wrapMetres > 0.0)
             {
-                const double wraps = (pickBevelMetres / spec->wrapMetres) * palmStretch;
-                shape += activeWrapScrape * pickWrapDepth * stretchGain
-                    * std::sin(pi * u) * std::sin(2.0 * pi * wraps * u * u);
+                // releaseWraps and its mean, from startRelease.
+                shape += activeWrapScrape * pickWrapDepth * stretchGain * std::sin(pi * u)
+                    * (std::sin(2.0 * pi * releaseWraps * u * u) - releaseWrapMean);
             }
             else
             {
                 shape += activeWrapScrape * pickPlainScrapeDepth * std::sin(pi * u) * std::sin(2.0 * pi * 3.0 * u);
             }
+        }
+        if (stickRelease > 0.0 && activeFleshGrain > 0.0 && spec->wrapMetres > 0.0)
+        {
+            // A fingertip rolling off a round wound string drags its skin
+            // over the wraps it lies across as it goes (fleshSlipMetres),
+            // each catching the pad a little: a rounder, darker ripple
+            // than the pick's edge (pickWrapDepth), swelling and fading
+            // with the pad's release and zero at both its ends.
+            const double ridges = fleshSlipMetres / spec->wrapMetres;
+            const double swell = std::sin(pi * u);
+            shape += activeFleshGrain * fleshGrainDepth * swell * swell * std::sin(2.0 * pi * ridges * u);
         }
         force = forceStart + (forceEnd - forceStart) * shape;
     }
@@ -2173,9 +2673,8 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             inject(plane, pick, val);
             return;
         }
-        inject(plane, pick, 0.50f * val);
-        inject(plane, pickLeft, 0.25f * val);
-        inject(plane, pickRight, 0.25f * val);
+        for (int k = 0; k < pickSpreadCount; ++k)
+            inject(plane, pickSpread[static_cast<size_t>(k)], pickSpreadWeight[static_cast<size_t>(k)] * val);
     };
     if (v != 0.0f)
         injectPick(poles, v);
@@ -2197,33 +2696,105 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
 
     if (obstacleClearance > 0.0)
     {
-        const size_t r0 = static_cast<size_t>((write - obstaclePosition) & railMask);
-        const size_t l0 = static_cast<size_t>((write + leftOffset + obstaclePosition) & railMask);
+        // The waves arriving at the crown give the string's free velocity
+        // there, v, and its displacement toward the board integrates it.
+        // Past the clearance the frets push back by Hunt and Crossley's
+        // law, F = k p + c p' with k = K p and c = lambda k p
+        // (crownRowStiffness), and never pull: stiffness and damping grow
+        // with the penetration p, so the force rises from nothing as the
+        // string reaches the row. A point force on a string meets 2Z, so in
+        // contact p' = v - F / 2Z and p relaxes toward 2Z v / k at the rate
+        // k / (2Z + c). That is solved exactly over the sample with v, k and
+        // c held, k and c read at the sample's mean penetration, from the
+        // moment within it the string reaches the row to the moment it
+        // leaves, and the string is sent the velocity the row took, -F / 2Z
+        // both ways, as what the sample lost against its free path. 0.8.0's
+        // single crown relaxed in 2Z / k, 20 to 35 us, two to seven of the
+        // strings' samples: 0.7.0 stepped it with
+        // backward Euler from the sample boundaries, and with a fixed
+        // dashpot that pushed c v the moment it touched, so a grazing touch
+        // read differently at every rate, by up to 7.7 dB at 2.5 to 6 kHz,
+        // and stepped in by 14 dB between strokes 8 velocities apart (the
+        // P-bass benchmark's sample-rate sweep, 2026-12-03).
+        //
+        // The crown stands at its fret, between two of the rails' points:
+        // the string's velocity there is read between them, and its force
+        // goes into both in the same shares, as a force at that place does.
+        // What it sent into one point reaches the other a sample later, 2 w0
+        // w1 of it, a wave a force at a point never meets again; it is taken
+        // out of what is read. 0.7.0 shared it so and left that echo in. On
+        // the nearer point alone the crown stands up to half a sample (0.9
+        // mm on the G at an 88.2 kHz string rate) from its fret, and at the
+        // 12th fret under the 20th fret's crown the swing changes 0.4 % a
+        // millimetre, and how long it stays past the clearance with it: the
+        // rate moved the onset of the buzz by half a MIDI velocity and its
+        // 2.5 to 6 kHz by up to 1 dB once in. Here the rates agree within
+        // 0.2 dB at every velocity (the P-bass benchmark's sample-rate sweep,
+        // 2026-12-03).
+        const size_t r = static_cast<size_t>((write - obstaclePosition) & railMask);
+        const size_t l = static_cast<size_t>((write + leftOffset + obstaclePosition) & railMask);
         const size_t r1 = static_cast<size_t>((write - obstaclePosition - 1) & railMask);
         const size_t l1 = static_cast<size_t>((write + leftOffset + obstaclePosition + 1) & railMask);
-        const float w0 = 1.0f - obstacleNext;
-        const float w1 = obstacleNext;
-        const float vObs = w0 * (poles.right[r0] + poles.left[l0])
-                         + w1 * (poles.right[r1] + poles.left[l1]);
-        obstacleDisp = obstacleDisp * obstacleLeak + vObs * obstacleInvRate;
-        if (obstacleDisp > static_cast<float>(obstacleClearance) && vObs > 0.0f)
+        const double w1 = obstacleFraction, w0 = 1.0 - w1;
+        const double v = w0 * static_cast<double>(poles.right[r] + poles.left[l])
+            + w1 * static_cast<double>(poles.right[r1] + poles.left[l1])
+            - 2.0 * w0 * w1 * obstacleEcho;
+        const double dt = obstacleInvRate;
+        // A pressing finger takes the string's end down onto its fret
+        // (press): the string then rests on the line from that crown to the
+        // saddle, which the clearance is measured from, so what its travel
+        // moves the crown's point is not a swing toward the frets.
+        pressLine = pressLine * obstacleLeak + static_cast<double>(fretMotion) * dt * obstacleLineShare;
+        const double start = obstacleDisp * obstacleLeak - obstacleClearance - pressLine;
+        const double free = start + v * dt;
+        float dv = 0.0f;
+        double end = free;
+        if (free > 0.0)
         {
-            const double pen = static_cast<double>(obstacleDisp) - obstacleClearance;
-            const double ratio = clamp(pen / (0.28 * obstacleClearance), 0.0, 1.0);
-            const double smooth = ratio * ratio * (3.0 - 2.0 * ratio);
-            const float dv = static_cast<float>(-0.72 * smooth * static_cast<double>(vObs));
-            const float dv0 = w0 * dv;
-            const float dv1 = w1 * dv;
-            poles.right[r0] += dv0;
-            poles.left[l0] += dv0;
-            poles.right[r1] += dv1;
-            poles.left[l1] += dv1;
-            const float topDv0 = 0.25f * dv0;
-            const float topDv1 = 0.25f * dv1;
-            top.right[r0] += topDv0;
-            top.left[l0] += topDv0;
-            top.right[r1] += topDv1;
-            top.left[l1] += topDv1;
+            // Into the crown this sample: from the start, or from the moment
+            // the free path reaches it (v > 0 there, as start <= 0 < free).
+            const double touch = start > 0.0 ? 0.0 : -start / v;
+            const double from = start > 0.0 ? start : 0.0;
+            const double span = dt - touch;
+            const double twoZ = 2.0 * characteristicImpedance;
+            // The row's stiffness at a penetration p is K p (setFretObstacle),
+            // read from 9 um so that a first graze still relaxes.
+            const auto stiff = [&](double p) { return obstacleStiffness * std::max(p, crownGrazeMetres); };
+            const auto relax = [&](double k, double c) {
+                const double rest = twoZ * v / k;
+                return rest + (from - rest) * std::exp(-k * span / (twoZ + c));
+            };
+            // The stiffness and the damping at the sample's mean
+            // penetration, read once more.
+            double k = stiff(from);
+            end = relax(k, obstacleHuntCrossley * k * from);
+            const double mean = 0.5 * (from + std::max(end, 0.0));
+            k = stiff(mean);
+            const double c = obstacleHuntCrossley * k * mean;
+            end = relax(k, c);
+            if (end < 0.0)
+            {
+                // It left the crown within the sample (only as v < 0, rest
+                // < 0 < from): back to the free path from the moment it did,
+                // which the relaxation just solved, at its damping, reaches.
+                const double rest = twoZ * v / k;
+                const double away = (twoZ + c) / k * std::log((from - rest) / -rest);
+                end = v * std::max(span - away, 0.0);
+            }
+            if (end < free)
+                dv = static_cast<float>((end - free) / dt);
+            else
+                end = free;
+        }
+        obstacleDisp = end + obstacleClearance + pressLine;
+        obstacleEcho = dv;
+        if (dv != 0.0f)
+        {
+            const float near = static_cast<float>(w0) * dv, far = static_cast<float>(w1) * dv;
+            poles.right[r] += near;
+            poles.left[l] += near;
+            poles.right[r1] += far;
+            poles.left[l1] += far;
         }
     }
 

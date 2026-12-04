@@ -127,6 +127,98 @@ constexpr double heavyThickness = 1.0e-3;
 // 0.2 to 0.3 dB further off.
 constexpr double heldShare = 0.5;
 constexpr double pushRatio = 2.0;
+// A pick at one velocity balanced with a finger. Since the finger plucks at
+// its whole force (fingerHeldShare) and the pick still holds half before it
+// slips (heldShare, the stroke's shape above), the picked note stood 3.6 dB
+// under the finger's by RMS over its first 0.5 s on the open E at velocity
+// 80 and 2.2 dB on the A's 5th fret (the Fable 5.2 review: -3.75 and -2.29;
+// 0.7.0 had the pick 1.0 dB over), its peaks 2.3 and 4.5 dB over. The hand
+// drives the pick's stroke this much harder than the finger's at one
+// velocity, a level balance (voiced, an estimate: no recording here plays one
+// note both ways at one force): from velocity 40 to 100 the pick then stands
+// -1.2 to -0.4 dB from the finger on the open E and -0.2 to +1.1 on the A's
+// 5th fret at every rate. At 127, where the finger's swing meets the frets,
+// it stands 1.6 to 1.9 dB over, and its open E's peak, 3 dB over full scale
+// unlimited, meets the output limiter (1.4 dB over at 1.0).
+constexpr double pickForceShare = 1.28;
+
+// A bassist's plucking finger, on the Precision recorded direct. Until
+// 0.8.0 it pulled the string through 500 N/m (0.5.0 440), a fingertip's
+// pulp under a newton: the pulp is compliant under 1 N and stiffens fast above it
+// (Serina, Mote and Rempel, J. Biomech. 30(10), 1997), and fingertip
+// contact measures 0.2 to 7.7 N/mm over the places and forces tried, while
+// the ordinary stroke here pulls with 3.6 N. At 500 N/m the push before the
+// slip took 9 ms on the E, so the first 15 ms after an onset held the push
+// and not the release: the Zenodo 21701071 Precisions' crest over those
+// 15 ms (peak over RMS, 12 notes, strings 1 to 4 at frets 0, 5 and 12, the
+// sessions' medians 8.5 and 10.1 dB) read 7.0 here, the open E 5.8. The
+// grip is the whole finger's, pulp and joints in series, and is held at
+// one stiffness: the pulp's own stiffening with force is in the pad's
+// release (releaseSeconds). Fitted on those notes at the benchmark's
+// velocity 80 together with the share of the slip force the finger already
+// holds when it settles on the string, which the Strat's pick put at 0.5
+// (above): 2 kN/m and 0.4 read a crest of 8.8 dB (open E, A, D 8.6, 9.5,
+// 10.1) and an 800 Hz to 2.5 kHz share of -33.3 dB, inside the sessions'
+// -36.5 to -30.0; 3 kN/m pushed that share to -27.6, out of the span, and
+// 0.5 left the open E at 8.2.
+//
+// That fit read the crest from the detected onset, which on a recording
+// falls in the finger's slow pull: the first pulse comes 8.8, 15.5 and
+// 11.2 ms later (open E; Zenodo's Eksternal II and I, and the PBF sample),
+// so the quiet pull sets the crest high, and 2 kN/m with 0.4 held met it by
+// making the stroke a strike: a 1.1 ms shove of 0.6 F, the push's 2F at the
+// string reaching the slip force before any reflection returns (4.8 ms from
+// 170 mm on the E), then the release of -F. An impulse is 6 dB an octave
+// brighter than a step; the open E's 7th and 8th partials stood -2.1 and
+// +0.2 dB on its fundamental over the first 100 ms at velocity 80, where a
+// string plucked at 170 mm and read at 149 gives -11.4 and -8.4 and the
+// recordings -13.7/-6.6, -22.9/-16.2 and -24.1/-32.9 (the P-bass
+// benchmark's Fable 5.2 review, 2026-12-03). A finger moves at 0.2 to
+// 0.6 m/s, under the string's own release speed F / 2Z (0.76 m/s on the E
+// at 3.6 N): the stroke is quasi-static, and the string stands at the
+// whole force when the pad lets it go. Since 0.8.0 the finger and the
+// thumb hold it all (fingerHeldShare 1, BassString::pluck's step of -F),
+// so the grip, the push and their grains and splits do not reach them (the
+// string slips on the stroke's first sample); the index and middle differ,
+// and each stroke from the last, in the release and the place instead
+// (strokeGrain, fingerSplit). Read from the first pulse, the open E's crest
+// at velocity 80 is 8.4 dB against the recordings' 9.0, 9.4 and 6.8, its
+// 7th and 8th partials -9.0 and -8.1 dB on the fundamental, and the
+// fundamental's share of the first ten partials -7.5 dB (Zenodo -8.9 and
+// -9.8, the PBF sample -3.4; -10.3 struck).
+constexpr double fingerGripStiffness = 2000.0;
+constexpr double fingerHeldShare = 1.0;
+
+// A pick's edge skimming a bass's wraps. Its depth was fitted on a Strat,
+// whose wound strings' outer wraps the 0.55 mm bevel crosses two to four
+// of; a bass's outer wraps, 0.53 to 0.17 mm, it crosses one to three, half
+// to three quarters as many. The scrape is the attack's: Sound On Sound's
+// clean Precision DI plays its outro with a pick, and over the P-bass
+// benchmark's transcription of it (bench_pbass_dry.py, 2026-12-03), played
+// on this model's alternate medium pick, the frames within 30 ms of each
+// onset hold 6 to 16 kHz 6.3 dB under the recording's at 0.2 of the Strat's
+// depth, 0.4 under at 0.75 and 1.7 over at the Strat's own. At 0.75 the
+// phrase's 6 to 16 kHz stands 1.5 dB under the recording's (0.2 left it
+// 7.3 under), its 6.3 to 10 kHz third octaves within 2 dB, and each note
+// read over 0.7 s from its onset holds 3.5 to 16 kHz 41.2 dB under its own
+// 35 Hz to 1.2 kHz (median over the 35 notes; quartiles -44.3 and -40.2),
+// inside the recording's own quartiles (-51.4 and -39.3, median -43.2).
+// A fifth, read on per-note medians alone, left the phrase's top 7 dB
+// dark. What it lacks between the attacks, 2.6 dB of
+// 6 to 16 kHz and 3 to 4 dB of 2.5 to 6 kHz, is the string's and the
+// pickup's, not the edge's (README, Known gaps).
+//
+// Part of what filled it was the fretting hand's chatter as each note let
+// go (chatterLiftMetres): tamed, it left the phrase's 5 kHz third octave
+// 4.3 dB under the recording's (2.1 before) with the pick at the finger's
+// level, 4.8 with it balanced (pickForceShare), past the 4.2 the Fable 5.2
+// review allows from 630 Hz to 8 kHz; at 0.85 and 0.95 of the Strat's
+// depth 4.7 and 4.2. At the Strat's own the span holds within 4.0 dB, and
+// with the edge's click and wrap ripple pushing nothing on average
+// (BassString's pickEdgeClickDepth, pickWrapDepth) within 3.3, the
+// phrase's six bands within 2.0 dB of the recording's (the benchmark's
+// 2.5 to 6 kHz 1.6 under, 6 to 16 kHz 2.0 over). Voiced, an estimate.
+constexpr double bassScrapeShare = 1.0;
 
 // No two strokes are alike: the hand lands a little nearer the bridge or
 // further from it, and pushes a little harder or softer. On the Strat
@@ -144,6 +236,45 @@ constexpr double pushRatio = 2.0;
 constexpr double pickScatterMetres = 0.006;
 
 constexpr double forceScatter = 0.10;
+
+// Nor does a stroke touch the string alike twice: the pad leaves it a little
+// sooner or later, the grip and the push toward the board vary, and the
+// skin meets the wraps differently (BassString.cpp, fleshGrainDepth). Until
+// 0.8.0 only the place and the force scattered (above), and eight repeated
+// eighths on the open E read 0.85 dB of spread in their 800 Hz to 2.5 kHz
+// share (SD over notes 2 to 8, the first 200 ms of each, 120 bpm, velocity
+// 90), the owner's "too clean" (2026-12-03). Every stroke after the first
+// since a reset now takes its release time, grip and push each times
+// exp(s z), z a standard normal draw of its own (the grain stream, so the
+// streams above draw as before), and its fingertip grain times exp(0.22 z),
+// about a quarter either way; Player noise widens every s by up to twice.
+// No recording isolates these: they are voiced within the release fits
+// above (0.85 to 1.3 ms for the pad within 2.3 dB) and the pick fits'
+// neighbours (400 to 1600 N/m within 0.5 dB), an estimate (README, Known
+// gaps). A finger or thumb holding the whole force has no grip or push to
+// vary (fingerHeldShare), so its release carries more of it: 0.15 where
+// the pick's grip and push carry 0.13 and 0.12 beside a release of 0.10.
+constexpr double releaseGrain = 0.10, gripGrain = 0.13, pushGrain = 0.12, wrapGrain = 0.22;
+constexpr double heldReleaseGrain = 0.15;
+// And the plucking fingers alternate (nextPluckFinger), index and middle,
+// which are not alike: the middle finger is the longer and reaches 6 mm
+// further from the bridge than the index from the same hand, with a softer,
+// broader pad that leaves the string later, pushes less toward the board and
+// drags less grain off the wraps, and players lean into it a little more.
+// Until 0.8.0 the two differed by 2 % in force and 3 % in release only.
+// Voiced (owner, 2026-12-03: repeated eighths alternate their timbre), an
+// estimate (README, Known gaps): each is half the split either side of the
+// hand's own. The grip and push splits no longer reach a finger that holds
+// the whole force (fingerHeldShare); the release's split, 0.10 until then,
+// is 0.20, the middle finger's pad leaving 20 % later than the index's.
+constexpr double fingerSplitMetres = 0.003, fingerSplitForce = 0.05, fingerSplitRelease = 0.20,
+                 fingerSplitGrip = 0.10, fingerSplitPush = 0.05, fingerSplitGrain = 0.3;
+// The thumb's side drags a third of the fingertip's grain, its skin broader
+// and softer; and a pad pressed harder sinks further into the wraps, so the
+// grain's depth grows as the force to this power, the ripple with the force
+// times that (about the square of the velocity). Voiced, an estimate.
+constexpr double thumbGrainShare = 0.35;
+constexpr double fleshGrainGrowth = 0.6;
 
 // The palm, fitted to the palm mutes of IDMT-SMT-Guitar's Stratocaster
 // (dataset 2: five increasingly heavy mutes at fret 5 on every string, each
@@ -222,9 +353,15 @@ double releaseFingerResistance(int s) noexcept
     return perString[s < 0 ? 0 : (s < BassString::stringCount ? s : BassString::stringCount - 1)];
 }
 
+// The E's lifting finger was 0.42 until 0.8.0, when the stiffer neck
+// (BassString.cpp) stopped draining the 147 Hz third partial of the E's 3rd
+// fret as the copy's 141 Hz mode had: that release's steepest 20 ms fell
+// 12.9 dB, under IDMT-SMT-Bass's tenth percentile (14.5; 15 to 27 at that
+// place). At 0.6 it falls 16.8 (15.2 on the copy's neck) and the E's
+// fretted release is 39 dB down 50 ms on (BasstraPerformerTests).
 double releaseLiftScale(int s) noexcept
 {
-    constexpr double perString[BassString::stringCount] = {0.42, 0.14, 0.075, 0.080};
+    constexpr double perString[BassString::stringCount] = {0.6, 0.14, 0.075, 0.080};
     return perString[s < 0 ? 0 : (s < BassString::stringCount ? s : BassString::stringCount - 1)];
 }
 
@@ -266,16 +403,55 @@ constexpr double steadyLift = 2.0;
 // As a finger releases a note it unsticks and brushes off the string over the
 // lift (scaled by BasstraControls::releaseNoise, 0 silent to 1 full). The
 // Strat's finger brushes with 0.16 N. A bassist's finger lies three times as
-// firm (fingerResistance's fit, 6 kg/s against the Strat's 2) and is taken to
-// rub three times as hard: an estimate (README, Known gaps). With the Strat's
-// force the heavier string barely moved, the brush 75 dB under the note at
-// the default and Release noise all but silent across its range.
-// IDMT-SMT-Bass's releases cannot tell: from 2 to 8 kHz they show nothing
-// over their floor, 56 to 63 dB under the note (Tools/idmt/
-// bass_release_brush.py), and the brush, a 2.5 mm stroke over 15 ms, lies
-// below that band at either force.
+// firm (fingerResistance's fit, 6 kg/s against the Strat's 2); until 0.8.0 it
+// rubbed three times as hard, 0.48 N, and the brush off an open string stood
+// 1 dB over the note's own 2 to 8 kHz before the key up, 61 dB under the
+// note, all but silent (the owner, 2026-12-03: "too clean"). IDMT-SMT-Bass's
+// releases bound it: from 2 to 8 kHz they show nothing over their floor, 56
+// to 63 dB under the note (Tools/idmt/bass_release_brush.py). At 1.2 N, a
+// quarter of the ordinary stroke's force, the open A's brush stands 56 dB
+// under its note at the default, at the top of that floor, 6 dB over the
+// note's own band before the key up. An estimate (README, Known gaps).
 constexpr double releaseBrushMetres = 0.0025;
-constexpr double releaseBrushNewtons = 0.48;
+constexpr double releaseBrushNewtons = 1.2;
+// The lifting finger lets a fretted string up off its fret over the lift,
+// and while it is still low the string chatters on that fret
+// (BassString::setFingerEnd). How high it is let up by the lift's end is a
+// player's touch, which Release noise sets as chatterLiftMetres * 0.5 / the
+// setting (1 mm at the default until 0.8.0, below), and nothing to hear
+// under about 0.25. Over 16 releases, frets 2 to 12 on every string at
+// velocities 70 and 90, 1 to 8 kHz in the first 40 ms after the key up stands
+// a median 32 dB under the note (22 to 49 by note: whether the end first
+// swings toward the fret it leaves is the string's phase at the key up),
+// where until 0.8.0 the flesh's lift alone left it 46 under; the Strat's
+// recorded releases click 18 dB over their note's own band before the
+// release on the low E and about at it on the plain strings (liftSeconds,
+// above). Voiced, an estimate (README, Known gaps).
+//
+// With the finger plucking at its whole force (fingerHeldShare) the loudest
+// 4 ms of 1 to 8 kHz after the key up stood 20.6, 28.5 and 19.3 dB under the
+// note (the A's 5th, the E's 3rd and the G's 5th fret at velocity 80), 13
+// to 16 dB over the same release without chatter; Eksternal I's releases
+// (Zenodo 21701071, medians at six places) read 47 to 56 dB under theirs,
+// later in the note (a loose bound). Let up 1.5 mm at the default, 0.75 at
+// full, they read 28.5, 45.4 and 22.6 dB under the note (41.1, 45.4 and 32.3
+// without chatter): which notes chatter, and how hard, turns on the
+// string's phase as the finger lifts (BassString::leave), and the G's
+// lightly held end swings furthest.
+//
+// Since the lifting fingertip's pulp holds the end (BassString's
+// liftPulpStiffness), let up 1.15 mm at the default (0.58 at full) the
+// releases of the D and G at frets 3 to 12 read 32.8 to 39.3 dB under
+// their notes, the A's 38.0 to 42.6 and the E's 3rd fret 44.8 to 44.9, at
+// velocity 80 and 90 and every rate (the Fable 5.2 review asked 30 to 40
+// of the A, D and G; the end let go over BassString's fretLeaveSeconds,
+// the brush on its stroke at every rate); let up 0.7 to 0.9 mm the A's
+// quietest stay put, being the brush's, and at 0.8 one of the D's stands
+// 20.9 dB under. Let up 1.3 to 1.8 mm the A's, D's and G's 5th frets read
+// alike: their loudest 4 ms are not the crown's. The D's 11th fret at
+// velocity 110 held 0.6 s, 16 ms in as the finger leaves, stands 28.6 to
+// 29.1 under. Still an estimate.
+constexpr double chatterLiftMetres = 0.00115;
 
 // A harmonic touch has to absorb, not reflect: a rigid point at the node
 // splits the string into two halves whose motion turns back into the
@@ -338,8 +514,38 @@ constexpr double harmonicTouchSeconds = 0.1;
 // further from the bridge than the pick within 0.3 dB of that, so the
 // guitar's 20 mm stays. The fit reads the finger against this model's pick,
 // fitted on the Strat.
+//
+// That fit was made with the finger striking the string (fingerHeldShare),
+// and the strike's impulse stood in for part of the pad's edge. Plucking
+// with the whole force held and the pad left at 1.0 ms, Sound On Sound's
+// clean Precision DI (low phrase, the P-bass benchmark's transcription)
+// read 800 Hz to 2.5 kHz at -25.9 dB of the whole against the recording's
+// -21.5, and the open E's steepest edge at 1.4 of its peak per ms against
+// Zenodo 21701071's 1.6 to 1.9 (A 1.9 to 2.1, G 2.1 to 2.3): the
+// recordings' pads leave a little quicker. With the whole force held and
+// an 8 mm pad (below), 0.55, 0.60, 0.65, 0.70 and 0.80 ms read that phrase's
+// 800 Hz to 2.5 kHz at -22.5, -23.1, -23.6, -24.2 and -25.3 dB (within 2 dB
+// of the recording to 0.60), and the finger at the 5th fret 6.5, 7.2, 7.8,
+// 8.5 and 9.9 dB darker than the pick at 1 kHz (BasstraPerformerTests'
+// testFingersAndPick: IDMT-SMT-Bass's least bright bass 7.1, from 0.60);
+// the steepest edge does not follow the pad, 2.0 to 2.1, 2.5 to 2.8 and 2.9
+// to 3.0 of the peak per ms on the open E, A and G at every one of them. So
+// the pad leaves in 0.60 ms at the ordinary stroke, the one time both
+// recordings allow.
 constexpr double fingerOffsetMetres = 0.020;
-constexpr double fingerTipSeconds = 1.12e-3;
+constexpr double fingerTipSeconds = 0.60e-3;
+// And the pad is as wide as a fingertip. A point leaves the string with a
+// corner every partial hears; a pad presses it along its contact, and
+// partials whose wavelength is near that length hear little of it
+// (BassString::updatePickTaps, a raised cosine of this width at half
+// height). 8 mm, a fingertip's contact on a bass string; the thumb's side,
+// broader, 12. A 10 mm finger took the open E's 2.5 to 6 kHz down 5.2 dB
+// and its 800 Hz to 2.5 kHz 0.7, the open G's 0.8: round low strings, the
+// bark kept (the Fable 5.2 review). The contact's length on the string is
+// an estimate from a fingertip's size, not a measurement (README, Known
+// gaps).
+constexpr double fingerPadMetres = 0.008;
+constexpr double thumbPadMetres = 0.012;
 // The plucking hand reaches from the bridge to over the end of the neck,
 // whose 20th fret stands 272 mm from the saddle.
 constexpr double maximumPluckMetres = 0.270;
@@ -376,6 +582,34 @@ constexpr double pressSeconds = 0.035;
 // includes everything else that differs between the gaps, so it bounds the
 // hand's from above; it is taken whole.
 constexpr double landingScatter = 0.71;
+// Without the lookahead nothing can send the finger ahead: it reaches its fret
+// with the pick, from a string already on its way down, as a player's hand
+// moves with the stroke. It lands from 0.35 of the action in 6 ms, at the
+// stroke's moment and never before it, twice as fast as the lookahead's
+// press, so its click is a clack inside the attack: 1 to 12 kHz peaks 42 dB
+// under the note's peak on the A's 3rd fret at velocity 90 (the iteration-4
+// measure, 2026-12-03), at the recorded ticks' median (35 to 52 dB under).
+// Half the action in 5 ms read 37 dB under and took velocity 80's 6 to
+// 16 kHz up 8 dB against the Zenodo Precisions' (the P-bass benchmark,
+// 2026-12-03), a tick louder than a recorded player's landing in the
+// attack itself. Until 0.8.0 such a note landed silently. Voiced, an
+// estimate (README, Known gaps).
+//
+// Nor does a finger land at one speed whatever the stroke: a player who
+// plucks softly frets softly. At one landing speed for every stroke the
+// landing added 5.2 dB of 2.5 to 6 kHz and 10.4 dB of 6 to 16 kHz to the
+// A's 5th fret at velocity 40, 1.5 and 4.1 at 80 and -0.5 and 1.2 at 120
+// (the Fable 5.2 review, 2026-12-03): the softest notes clicked most. It
+// lands at landingStrokeShare of that speed times the stroke's force over
+// the ordinary stroke's to landingStrokePower, so the landing's energy grows
+// as the stroke's force cubed. On the A's 5th fret the landing then adds
+// 1.3, 0.6, 1.1, -0.7 and 0.6 dB of 2.5 to 6 kHz at velocity 40, 65, 80,
+// 100 and 120, and 4.6 to 2.4 dB of 6 to 16 kHz, and still nothing sounds
+// before the note-on. Voiced, an estimate.
+constexpr double landingTravelShare = 0.35;
+constexpr double landingSeconds = 0.006;
+constexpr double landingStrokeShare = 0.6;
+constexpr double landingStrokePower = 1.5;
 // A finger gliding along a string it rests on to the next fret, with the
 // flesh of a light touch; and one pressing a slide, lighter than a fretted
 // note's press as a player eases off to move.
@@ -384,6 +618,18 @@ constexpr double slideNewtons = 0.6;
 // Each glide or slide presses as hard as the landings spread, voiced: no
 // recording isolates a rub's level.
 constexpr double rubScatter = landingScatter;
+// Every string of the bass is round wound, and its wraps catch a gliding
+// fingertip from an ordinary touch on, not only as Player noise rises
+// (rubForce): 1.6 times the flesh's force, 4 dB, puts a slide's 1 to 6 kHz
+// 22 dB under the note on the A from the 3rd fret to the 7th, from 26 until
+// 0.8.0. Voiced, an estimate (README, Known gaps).
+constexpr double woundRubShare = 1.6;
+// A player lands a fretted note a little harder than it holds it, and the
+// string goes a little sharp at the attack as it settles (pressForAttack,
+// within 90 ms): every stroke after the first carries 0.3 of the full
+// emphasis Player noise gives, up to 1.5 cents at an ordinary stroke.
+// Voiced, an estimate (README, Known gaps).
+constexpr double attackPressBaseline = 0.3;
 // The hand reaches the fret this long before the pick at the latest: the
 // recordings' 10th percentile is 64 ms, but the lookahead leaves 50.
 constexpr double pickGapSeconds = 0.010;
@@ -630,6 +876,7 @@ void BasstraPerformer::reset() noexcept
     press = pressSeed;
     fretHand = fretHandSeed;
     playerHand = 0xA511E9B3u;
+    grain = grainSeed;
     strokePick = 0.0;
     steadyStroke = true;
     lastStroke = -1000000;
@@ -707,7 +954,17 @@ double BasstraPerformer::releaseSeconds(int s, double force) const noexcept
 {
     if (fingers)
     {
-        return impedance(s) * gripDepth / force + fingerTipSeconds;
+        // The pad springs clear as the pick's tip does, in a quarter of its
+        // own period, which goes as one over the root of its stiffness, and
+        // fingertip pulp stiffens about in proportion to the force on it
+        // (its force grows exponentially with its compression: Serina, Mote
+        // and Rempel, J. Biomech. 30(10), 1997; Pawluk and Howe, J. Biomech.
+        // Eng. 121(2), 1999). So the pad's time goes as one over the root of
+        // the force, held to fingerTipSeconds at the ordinary stroke the fit
+        // read: a soft stroke leaves the string rounder, a hard one with
+        // more snap. That the pad's moving mass stays put is an estimate
+        // (README, Known gaps).
+        return impedance(s) * gripDepth / force + fingerTipSeconds * std::sqrt(ordinaryForce / force);
     }
     const double thickness = thinThickness + (heavyThickness - thinThickness) * current.pick;
     const double ratio = thickness / mediumThickness;
@@ -984,20 +1241,29 @@ void BasstraPerformer::release(int s) noexcept
         const double flesh = (steadyStroke
             ? steadyLift
             : logBetween(softestLift, firmestLift, uniformDraw(fretHand))) * zScale;
-        guitar->liftFromFret(s, flesh);
+        // The finger lets the string up off its fret as it lifts, and the
+        // string chatters on it meanwhile (BassString::setFingerEnd), the
+        // more the slower it is let up: as Release noise asks.
+        const double chatter = current.releaseNoise > 0.0 && !damping
+            ? chatterLiftMetres * 0.5 / current.releaseNoise : 0.0;
+        guitar->liftFromFret(s, flesh, chatter, lift);
         Event leave;
         leave.time = now + static_cast<std::int64_t>(lift * sampleRate);
         leave.kind = EventKind::leaveString;
         leave.string = s;
         schedule(leave);
     }
-    const double noise = current.releaseNoise > 0.0 && !damping
-        ? rubForce(s, releaseBrushNewtons * (2.0 * current.releaseNoise))
-        : 0.0;
+    // The hand's draw for the brush is made whatever Release noise asks, so
+    // that the control scales the brush and nothing else: every later
+    // stroke's scatter stays the same at any setting.
+    const double noise = !damping ? rubForce(s, releaseBrushNewtons) * (2.0 * current.releaseNoise) : 0.0;
     const auto brushLength = static_cast<std::int64_t>(lift * sampleRate);
     if (noise > 0.0 && brushLength > 0)
     {
-        const double u0 = std::min(0.5, 0.5 * static_cast<double>(BasstraEngine::controlPeriod)
+        // Each ramp of the string's rub runs a control period and aims at the
+        // speed due at its end (controlUpdate), so the brush follows its
+        // stroke at every rate rather than a control period behind it.
+        const double u0 = std::min(0.5, static_cast<double>(BasstraEngine::controlPeriod)
                                             / static_cast<double>(brushLength));
         const double v0 = releaseBrushMetres * sampleRate / static_cast<double>(brushLength)
             * 6.0 * u0 * (1.0 - u0);
@@ -1405,8 +1671,8 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
             const double oldAt = guitar->fretMetres(s, std::max(from, 1.0));
             at = clamp(std::min(oldAt, speaking * 0.84),
                        0.015, std::max(0.015, speaking - 0.012));
-            const double noise = current.releaseNoise > 0.0 && !damping
-                ? rubForce(s, 0.65 * releaseBrushNewtons * (2.0 * current.releaseNoise))
+            const double noise = !damping
+                ? rubForce(s, 0.65 * releaseBrushNewtons) * (2.0 * current.releaseNoise)
                 : 0.0;
             const auto brushLength = static_cast<std::int64_t>(0.008 * sampleRate);
             if (noise > 0.0 && brushLength > 0)
@@ -1846,7 +2112,10 @@ void BasstraPerformer::startStroke() noexcept
         e.force = sign * strumArc * strokeForce(notes[i].velocity);
         e.touchMetres = dead ? fingerMetres(*guitar, s, fret, place) : 0.0;
         e.touchResistance = dead ? fingerResistance : 0.0;
-        e.touchWidth = dead ? 1.5 * fingerWidth : 0.0;
+        // The fitted finger, 16.5 mm of it (fingerWidth); 0.5.0 laid 1.5 times
+        // that on the string, past the 15 to 20 mm that fit IDMT-SMT-Bass,
+        // where the treble falls too fast.
+        e.touchWidth = dead ? fingerWidth : 0.0;
         e.pickOffset = strokePick;
         e.slideFrets = latched == Articulation::slideIn ? rise : 0.0;
         e.bendSemitones
@@ -1856,6 +2125,9 @@ void BasstraPerformer::startStroke() noexcept
         e.raked = isRaked;
         e.pop = popping;
         e.staccato = latched == Articulation::staccato;
+        // Without the lookahead the fretting finger reaches its fret with
+        // the pick, unless it was sent ahead or already holds that fret.
+        e.landing = !dead && fret > 0 && !pressed && !(st.fretted && st.keyDown && st.fret == fret);
         // A later note can take a string before a slow strum reaches it.
         // The old strike must not retune or excite the new note's string.
         cancelEvents(s, EventKind::strike);
@@ -2053,6 +2325,12 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
         p.fret = fret;
         p.place = place;
         p.length = pressLen;
+        // The finger frets as hard as the hand will pluck (landingStrokeShare):
+        // the velocity's force, without the stroke's own scatter, whose draw
+        // the stroke makes when it comes. Until 0.8.0 the fret press ahead of a
+        // note landed alike at every velocity (51.3 dB under full scale at
+        // velocity 40 and 120 on the A's 5th fret).
+        p.force = velocityForce(notes[i].velocity);
         schedule(p);
     }
 }
@@ -2141,8 +2419,11 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             // The fingertip leaves the speaking length for the fret.
             guitar->setDamper(s, 1, 0.0, 0.0);
             const double dur = e.length > 0 ? static_cast<double>(e.length) / sampleRate : pressSeconds;
+            const double stroke = e.force > 0.0
+                ? landingStrokeShare * std::pow(e.force / ordinaryForce, landingStrokePower)
+                : 1.0;
             const double landingScale
-                = (dur / pressSeconds) * handScale(landingScatter) * (1.0 + 0.5 * current.playerNoise);
+                = (dur / pressSeconds) * handScale(landingScatter) * (1.0 + 0.5 * current.playerNoise) * stroke;
             guitar->press(s, e.fret, BasstraEngine::actionMetres(e.fret), dur, landingScale);
             st.fret = e.fret;
             st.place = e.place;
@@ -2180,6 +2461,10 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         if (e.fret > 0.0)
             startVibrato();
         guitar->setDamper(s, 1, e.touchMetres, e.touchResistance, e.touchWidth);
+        if (e.landing && e.fret > 0.0 && e.touchResistance == 0.0 && e.touchWidth == 0.0)
+            guitar->press(s, e.fret, landingTravelShare * BasstraEngine::actionMetres(e.fret), landingSeconds,
+                          handScale(landingScatter) * (1.0 + 0.5 * current.playerNoise)
+                              * landingStrokeShare * std::pow(std::abs(e.force) / ordinaryForce, landingStrokePower));
     }
     st.struckAt = now;
     if (st.channel == 0)
@@ -2189,9 +2474,25 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     const bool isThumb = e.style == PluckingStyle::thumb;
     const bool isSlap = e.style == PluckingStyle::slap;
     const bool isPop = e.pop;
+    // This stroke's own touch, after the first since a reset (strokeGrain),
+    // and which finger plucks (fingerSplit).
+    double zRelease = 0.0, zGrip = 0.0, zPush = 0.0, zGrain = 0.0;
+    if (!steadyStroke)
+    {
+        const double spread = 1.0 + current.playerNoise;
+        zRelease = spread * normalDraw(grain);
+        zGrip = spread * normalDraw(grain);
+        zPush = spread * normalDraw(grain);
+        zGrain = spread * normalDraw(grain);
+    }
+    const bool fingerStroke = !steadyStroke && e.style == PluckingStyle::fingers && !deadOrDamp && !isPop;
+    const double fingerSide = fingerStroke ? (e.finger == 1 ? 1.0 : -1.0) : 0.0;
     double effectiveForce = e.force;
     if (naturalHarmonic)
-        effectiveForce *= (e.harmonicPartial <= 2 ? 1.40 : 1.55);
+        // High harmonics (p >= 3) take 1.65x so their touch-damped early
+        // tension sag stays within 2 cents of the full-swing open pluck
+        // at 0.22-0.40 s (BasstraPerformerTests::testAllTonesTuned).
+        effectiveForce *= (e.harmonicPartial <= 2 ? 1.40 : 1.65);
     else if (deadOrDamp && isPick)
         effectiveForce *= 1.45;
     if (isThumb && !deadOrDamp)
@@ -2200,10 +2501,12 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         effectiveForce *= 1.45;
     else if (e.raked && !deadOrDamp)
         effectiveForce *= 0.98;
-    else if (!steadyStroke && e.style == PluckingStyle::fingers && !deadOrDamp && !isPop)
-        effectiveForce *= (e.finger == 1 ? 1.02 : 0.98);
+    else if (fingerStroke)
+        effectiveForce *= 1.0 + fingerSplitForce * fingerSide;
     if (isPop && !deadOrDamp)
         effectiveForce *= 1.75;
+    if (isPick && !deadOrDamp && !naturalHarmonic)
+        effectiveForce *= pickForceShare;
     if (e.staccato && !deadOrDamp)
         effectiveForce *= 1.06;
     const double force = std::abs(effectiveForce);
@@ -2226,6 +2529,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             pickAt = std::min(pickAt, 0.165);
         else if (e.raked)
             pickAt += 0.004;
+        pickAt += fingerSplitMetres * fingerSide;
         // Past the board the speaking length can end before the pick: it keeps
         // to the bridge's side of the middle, as a player's would; on high
         // frets keep the strike safely inside the speaking length.
@@ -2247,21 +2551,28 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         relSeconds *= 0.42;
     else if (e.raked)
         relSeconds *= 1.12;
-    else if (!steadyStroke && e.style == PluckingStyle::fingers && !isPop)
-        relSeconds *= (e.finger == 1 ? 1.03 : 0.97);
+    else if (fingerStroke)
+        relSeconds *= 1.0 + fingerSplitRelease * fingerSide;
+    if (deadOrDamp && !isPick)
+        // Dead/damped strokes keep the muted 1.0 ms thump rather than
+        // snapping an 8 mm taut pad into a slack muted string.
+        relSeconds *= 1.0e-3 / fingerTipSeconds;
     if (isPop && !naturalHarmonic)
         relSeconds *= 0.28;
-    if (current.playerNoise > 0.0)
+    // The finger and the thumb hold the string at the whole force before they
+    // let it go (fingerHeldShare) when fretted/open; muted dead/damp notes
+    // stay percussive (0.5) as calibrated to IDMT-SMT-Bass dead-note decays.
+    const bool plainFinger = !isPick && !isThumb && !isSlap && !isPop;
+    const bool holdsAll = (plainFinger || isThumb) && !deadOrDamp;
+    relSeconds *= std::exp((holdsAll ? heldReleaseGrain : releaseGrain) * zRelease);
+    if (current.playerNoise > 0.0 && isPick)
     {
-        if (isPick)
-        {
-            // The edge can catch or slip sooner as the pick rotates in the grip.
-            // This varies the existing physical contact, including on an open string.
-            relSeconds *= 1.0 + 0.22 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
-        }
-        if (st.fretted && e.touchResistance == 0.0 && !damping)
-            pressForAttack(s, force);
+        // The edge can catch or slip sooner as the pick rotates in the grip.
+        // This varies the existing physical contact, including on an open string.
+        relSeconds *= 1.0 + 0.22 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
     }
+    if ((current.playerNoise > 0.0 || !steadyStroke) && st.fretted && e.touchResistance == 0.0 && !damping)
+        pressForAttack(s, force);
     if (isPick && wheel > 0.0)
     {
         // A braced picking hand releases the pick over a longer effective contact.
@@ -2272,53 +2583,60 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         // stays on the string, including when the wheel moves after this stroke.
         relSeconds += 0.30 * wheel * wheel / guitar->fundamentalHz(s);
     }
+    // The flesh's give: the plucking finger's grip (fingerGripStiffness),
+    // its pad's release (fingerTipSeconds); the thumb's broader pad softer,
+    // the slapping thumb's bone and the popping finger's hook far harder.
+    // 0.5.0 stacked a 4 mm contact, a raised-cosine release blend, a softer
+    // 440 N/m and a weaker push over the pad's fit, none measured; with
+    // 0.5.0's other changes they left the finger 8 to 15 dB under the Zenodo
+    // Precisions at 0.8 to 2.5 kHz (the P-bass benchmark, 2026-12-03), and
+    // 0.7.0 took them off again. The strike those Precisions were then
+    // matched with (fingerHeldShare) had stood in for a quicker pad and a
+    // pad of a fingertip's width, below.
     double contactStiffness = isPick
         ? BassString::contactStiffness * (0.65 + 0.70 * current.pick)
-        : 440.0;
-    double wrapScrapeScale = isPick
-        ? (0.18 + 1.05 * current.pick) * (1.0 - 0.65 * wheel * wheel)
+        : fingerGripStiffness;
+    // Only a pick's bevelled edge skims the wraps (BassString.cpp,
+    // pickBevelMetres). Flesh and a thumb's side have no edge to scrape
+    // with: what a slap or a pop adds is its force, its speed and the
+    // string's swing into the frets. The edge's depth by gauge is the
+    // Strat's; a bass's open stroke takes bassScrapeShare of it, and a
+    // stroke braced on the palm, which no bass recording here measures,
+    // keeps more of the Strat's as the palm presses.
+    const double wrapScrapeScale = isPick
+        ? (bassScrapeShare + (1.0 - bassScrapeShare) * wheel * wheel)
+            * (0.18 + 1.05 * current.pick) * (1.0 - 0.65 * wheel * wheel)
         : 0.0;
-    double contactWidth = deadOrDamp ? 0.0030 : 0.0040;
-    double fleshShape = deadOrDamp ? 0.20 : 0.42;
-    double strokePush = deadOrDamp ? 1.95 : 1.85;
+    double contactWidth = 0.0;
+    double fleshShape = 0.0;
     if (isPick)
     {
         contactWidth = 0.002;
         fleshShape = 0.25;
-        strokePush = pushRatio;
     }
-    else if (naturalHarmonic)
-    {
-        contactWidth = 0.006;
-        fleshShape = 0.55;
-        strokePush = 1.65;
-    }
+    else if (plainFinger && !deadOrDamp)
+        contactWidth = fingerPadMetres;
     else if (isThumb && !deadOrDamp)
-    {
+        contactWidth = thumbPadMetres;
+    if (isThumb && !deadOrDamp)
         contactStiffness = 280.0;
-        contactWidth = 0.014;
-        fleshShape = 0.85;
-        strokePush = 1.45;
-    }
     else if (isSlap && !deadOrDamp)
-    {
         contactStiffness = 4800.0;
-        wrapScrapeScale = 0.85;
-        contactWidth = 0.008;
-        fleshShape = 0.30;
-        strokePush = 1.90;
-    }
     if (isPop && !deadOrDamp)
-    {
         contactStiffness = 9500.0;
-        wrapScrapeScale = 1.60;
-        contactWidth = 0.004;
-        fleshShape = 0.10;
-        strokePush = 1.90;
-    }
+    contactStiffness *= (1.0 - fingerSplitGrip * fingerSide) * std::exp(gripGrain * zGrip);
+    // The fingertip's skin on the wraps (BassString.cpp, fleshGrainDepth):
+    // the finger's, and lightly the thumb's broader, softer side, growing
+    // faster than the force as the pad presses into the wraps, and its
+    // own on each stroke.
+    const double fleshGrain = (plainFinger ? 1.0 : (isThumb && !deadOrDamp ? thumbGrainShare : 0.0))
+        * std::pow(force / ordinaryForce, fleshGrainGrowth)
+        * (1.0 - fingerSplitGrain * std::max(fingerSide, 0.0)) * std::exp(wrapGrain * zGrain);
+    const double push = pushRatio * (1.0 - fingerSplitPush * fingerSide) * std::exp(pushGrain * zPush);
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
-                  strokePush * force / (2.0 * impedance(s)), nextTiltOpposed(), heldShare,
-                  contactStiffness, wrapScrapeScale, contactWidth, fleshShape);
+                  push * force / (2.0 * impedance(s)), nextTiltOpposed(),
+                  holdsAll ? fingerHeldShare : heldShare,
+                  contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain);
     if (e.staccato && st.keyDown && !st.sustained)
     {
         const double holdSec = clamp(0.14 - 0.04 * (force / (2.0 * ordinaryForce)), 0.065, 0.14);
@@ -2355,17 +2673,20 @@ void BasstraPerformer::pressForAttack(int s, double force) noexcept
     // Its axial stiffness sets the pitch rise separately on each string.
     auto& st = strings[static_cast<size_t>(s)];
     const double grip = 0.6 + 0.4 * uniformDraw(playerHand);
-    st.extraPressMetres = 12e-6 * current.playerNoise * grip * clamp(force / ordinaryForce, 0.0, 1.4);
+    st.extraPressMetres = 12e-6 * (attackPressBaseline + current.playerNoise) * grip
+        * clamp(force / ordinaryForce, 0.0, 1.4);
     guitar->setExtraFretPress(s, st.extraPressMetres);
 }
 
 double BasstraPerformer::rubForce(int s, double newtons) noexcept
 {
-    const double baseline = newtons * handScale(rubScatter);
+    // Wraps catch the moving fingertip more strongly than the bare treble
+    // strings, from a player's ordinary touch on (woundRubShare).
+    const bool wound = BassString::construction(s).wound;
+    const double baseline = newtons * handScale(rubScatter) * (wound ? woundRubShare : 1.0);
     if (current.playerNoise == 0.0)
         return baseline;
-    // Wraps catch the moving fingertip more strongly than the bare treble strings.
-    const double friction = BassString::construction(s).wound ? 3.0 : 0.65;
+    const double friction = wound ? 3.0 : 0.65;
     return baseline * (1.0 + friction * current.playerNoise);
 }
 
@@ -2525,8 +2846,19 @@ void BasstraPerformer::controlUpdate() noexcept
             }
             else
             {
+                // The string ramps its rub to what is asked over the coming
+                // control period: ask for the speed due at its end. Asking
+                // for the speed due now left the brush a control period
+                // behind its stroke, 0.67 ms at 48 kHz and 0.17 at 192: late
+                // in the stroke, where its speed falls fastest, the E's 3rd
+                // fret's brush (velocity 80 held 0.6 s, Release noise 0.5)
+                // still ran 30 % faster at 48 kHz than at 192, and its
+                // loudest 4 ms of 1 to 8 kHz after the key up read 1.4 dB
+                // louder.
+                const double ahead = std::min(1.0, u + static_cast<double>(BasstraEngine::controlPeriod)
+                                                       / static_cast<double>(st.releaseLength));
                 guitar->rub(s, st.releaseAt,
-                            releaseBrushMetres * sampleRate / st.releaseLength * 6.0 * u * (1.0 - u),
+                            releaseBrushMetres * sampleRate / st.releaseLength * 6.0 * ahead * (1.0 - ahead),
                             st.rubNewtons);
             }
         }

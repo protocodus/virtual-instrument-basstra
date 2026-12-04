@@ -339,12 +339,18 @@ public:
             case kReleaseNoise:
                 r.reach = Reach::NewNotes;
                 r.reason = "Finger release brush noise triggers on note-off";
+                // The brush and the fret chatter sound in the 10 to 30 ms of
+                // each release, under the probe's 1.5 s average; the hand's
+                // draws are the same at any setting (BasstraPerformer::release),
+                // and BasstraPerformerTests' testReleaseNoise hears the scale.
                 r.reach = Reach::Exempt;
                 return r;
             case kPlayerNoise:
+                // Since 0.8.0 every stroke after the first carries its own
+                // touch, which Player noise widens (BasstraPerformer.cpp,
+                // strokeGrain): it shapes each later stroke, not a held note.
                 r.reach = Reach::NewNotes;
                 r.reason = "Humanization applies on subsequent strikes";
-                r.reach = Reach::Exempt;
                 return r;
             case kLookahead:
                 r.reach = Reach::NewNotes;

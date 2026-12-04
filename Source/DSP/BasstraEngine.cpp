@@ -62,25 +62,19 @@ double fluxSlope(double gap) noexcept
 // under the E is a level convention, not a pickup specification.
 constexpr double lowEVoltsPerMetrePerSecond = 1.0;
 
-// How well each pole pair reads its string, over what the gap and the steel
-// give. At one finger stroke on every string the rules above put the G far
-// under the E; IDMT-SMT-Bass's bass 3, a Yamaha BB604 read through its
-// Precision-style split coil alone (its neck setting), holds its strings
-// nearer even. Its E clips the recorder at the onset of 11 of 13 takes, so
-// each note is read where none does: its level below 1.2 kHz from 0.5 to
-// 0.75 s after the onset, median over frets 0 to 12, stands at +3.5, 0, -2.8
-// and -1.0 dB on the E, A, D and G (0.05 to 0.3 s, as far as the E's
-// clipping lets it be read, gives the same within 0.1 dB). Against this
-// model's notes read the same way at one stroke (BasstraPerformerTests'
-// testPoleBalance), the poles take up the rest. Nothing here says which part
-// of the pickup or the stroke makes the difference, so it stands with the
-// poles, as one per string.
-constexpr double poleBalanceDb[BassString::stringCount] = {2.28, 0.0, -1.58, 2.85};
-
-double poleBalance(int stringIndex) noexcept
-{
-    return std::pow(10.0, poleBalanceDb[stringIndex] / 20.0);
-}
+// Every pole reads its string alike. The balance between the strings is the
+// pickup's set gap (Fender's 8/64 in on the bass side, 6/64 on the treble),
+// the flux law at that gap and the steel each string carries, with the
+// string's own swing for a stroke; no per-string trim stands on top. Until
+// 0.6.0 one did, fitted to IDMT-SMT-Bass's bass 3, a Yamaha BB604 whose
+// Precision-style coil is not a Precision's and which the P-bass benchmark
+// rejects. A Precision recorded direct cannot pin one either: the Zenodo
+// 21701071 Precision dataset's two sessions, read as that fit read its bass
+// (level below 1.2 kHz 0.5 to 0.75 s after each onset, median over frets 0
+// to 12), put the D and G 5.4 and 6.2 dB under the A in one and 0.6 and
+// 1.7 dB over it in the other, the player's hand and not the pickup. The
+// strings stand within those two sessions' span (BasstraPerformerTests'
+// testPoleBalance).
 
 double gapMetres(int stringIndex) noexcept
 {
@@ -118,9 +112,23 @@ double steelCoupling(int stringIndex) noexcept
 // also gives second-order flux; the share stands for that too. Which way a
 // stroke leans is not measured: a downstroke (positive force) leans toward
 // the poles here. The bass takes the guitar's share as a sibling's until a
-// bass recorded direct sets its own (README, Known gaps).
-constexpr double pickupApertureMetres = 0.0045;
-constexpr double acrossShare = 0.21;
+// bass recorded direct sets its own (README, Known gaps). 0.5.0 lowered it to
+// 0.21 without a measurement, under the 0.4 that already leaves the marks
+// 1.9 dB short; 0.7.0 restored the fitted 0.58.
+constexpr double acrossShare = 0.58;
+
+// The coil reads the string over the length of string its pole's field
+// covers, not at a point: one pole of the Precision's 0.195 in Alnico rod
+// (4.95 mm, the rod fluxSlope's law stands for) along the string, read here
+// as a raised-cosine window of that width (BassString::setTapAperture). Its
+// first null falls where a wave on the string is as long as the pole is
+// wide, at any fret 14.4 kHz on the E (71 m/s) and 34 kHz on the G
+// (169 m/s): -0.7 dB at 2.5 kHz and -3 dB at 5.2 kHz on the E, -0.7 dB at
+// 6 kHz on the G. The wrap band stays with the string and the stroke, and
+// above it the coil's own resonance with the cable rolls the top off
+// (BassCircuit). The field's fringe beyond the rod would widen the window;
+// nothing here measures by how much (README, Known gaps).
+constexpr double pickupApertureMetres = 0.195 * 0.0254;
 
 // What the coil hears of the string's swing along the top, against its swing
 // toward the poles, the stroke driving both as hard (BassString): the pole
@@ -148,6 +156,61 @@ constexpr double acrossShare = 0.21;
 // Whether a pair starts at its sum or its difference is the stroke's tilt
 // (BasstraPerformer). A sibling's, as acrossShare.
 constexpr float inPlaneHeard = 0.15f;
+
+// How low the bass is set up over its frets. Fender's factory setup for its
+// basses (the bass setup guide: 6/64 in over the 17th fret, a relief of
+// 0.012 in) is the action's line (BasstraEngine::actionMetres), which the
+// intonation and the fretting finger's landing keep. Set so, the strings met
+// no fret at any velocity but the G's 12th fret at 126 and 127 (the P-bass
+// benchmark's crown probe, 2026-12-03): a bass that never buzzed, the
+// owner's "too clean". A player who digs in has it set lower by ear: a
+// luthier lowers each saddle until that string, played at the player's
+// attack, first meets the frets, the buzz test. Here each string's saddle
+// line stands at setupShare of the factory line's height over the crown
+// that stands for the frets past the finger, the neck's relief over it at
+// 0.4 mm past a fretted note (Fender's 0.3 mm and a little, the next frets
+// sitting nearer the bow's middle) and 0.5 mm over an open string, whose
+// swing is the widest: at 0.3 mm the open E and A's fundamental band grew
+// only 5.9 and 6.0 dB from velocity 40 to 115 as the row took its energy,
+// at 0.5 8.3 on the A (BasstraPerformerTests' testRealism050 asks 7.5).
+//
+// Until 0.8.0 the finger struck the string and held only 0.4 of its force
+// (BasstraPerformer's fingerHeldShare), so it never swung as far as the
+// force says (2.9 mm at the finger under 3.6 N on the low E), and the bass
+// was set at 0.42 to 0.58 of the factory line to make it touch at velocity
+// 63 to 89 (the owner's direction, 2026-12-03: clean to 65, kissed from 75).
+// Plucking at its whole force on that action the string choked: the open E
+// at 0.8 of the force read -23.5, -23.5 and -23.4 dBFS at velocity 75, 85 and
+// 95 as the row took 2.8 to 4.1 dB (the Fable 5.2 review). At 1.15 of the
+// factory line the open E's fundamental band grows 9.0 dB from velocity 40
+// to 115 (at 1.0, 7.0: no lower without a new row law), and the finger
+// first changes 800 Hz to 2.5 kHz or 2.5 to 6 kHz by 1 dB at velocity 110,
+// 105 and 115 (open E, A's and D's 5th frets). The kiss from 75 is not kept;
+// the row would need a stiffer, less lossy law to bring it back without
+// choking the level, which nothing here measures. The G's lighter,
+// faster-driven swing meets its 12th fret's crown hardest, and at 1.15 its
+// 2.5 to 6 kHz there stepped 7.8 dB in 8 velocities as the row came in. Its
+// share of the note's first second (the P-bass benchmark's sample-rate
+// sweep's reading, velocity 80 to 127 at 48 kHz) rises at most 6.7, 7.0,
+// 6.5, 5.6 and 2.5 dB over 8 velocities with the G's line at 1.15, 1.30,
+// 1.38, 1.40 and 1.45 of the factory line: the row comes in at its own
+// steepness wherever it meets the string, and only lands under 6 dB when
+// the string meets it late. At 1.40 the 12th fret first meets it at velocity
+// 120 and the band still grows 4.5 dB from 112 to 127 over 0.3 s
+// (BasstraPerformerTests' testCrownOnsetAcrossRates asks 2); at 1.45 only
+// 1.6. A gentler onset would need the row's law changed, not its height.
+//
+// With the finger plucking at its whole force (BasstraPerformer's
+// fingerHeldShare), 1.40 let the G's 12th fret's 2.5 to 6 kHz step 6.40 dB
+// from velocity 120 to 127 (per 8, band-passed over 0.5 s at 48 kHz, the
+// Fable 5.2 review's ladder) and its share of the first second rise 5.95 dB
+// over 8 velocities at 192 kHz. At 1.43 they read 4.71 and 4.27 (1.45: 3.40
+// and 2.97, 1.48: 1.60 and 1.12, the crown all but gone), and velocity 127
+// still brings 2.02 dB of crown over 112 at every rate (1.45: 1.33).
+// The shares are a buzz test's, an estimate (README, Known gaps).
+constexpr double setupShare[BassString::stringCount] = {1.15, 1.15, 1.15, 1.43};
+constexpr double openReliefMetres = 0.0005;
+constexpr double frettedReliefMetres = 0.0004;
 
 // The flux law is tabulated over the string's distance from the poles,
 // 0 to 12.8 mm, finely enough that interpolating it errs by under 1e-4.
@@ -247,10 +310,16 @@ std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 // and the neck it couples to pulls its loop a little further, so each string
 // sits that much flat at rest: every open string at the ordinary stroke reads
 // within 0.3 cents of its pitch over 0.4 to 0.8 s (BasstraPerformerTests'
-// testTunedAtTheOrdinaryStroke, which measured these).
+// testTunedAtTheOrdinaryStroke, which measured these). 0.8.0 re-read them
+// from 2.20, 1.22, 1.01 and 1.57 cents: the stiffer neck (BassString.cpp)
+// pulls the open strings' loops less at the nut. Then again from 1.37, 0.95,
+// 0.87 and 1.09: a finger holding the whole force before it lets go
+// (BasstraPerformer's fingerHeldShare) swings the string further than the
+// strike it replaced, and at the old rest the open strings read 1.78, 0.98,
+// 0.58 and 0.54 cents sharp.
 double BasstraEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {2.67, 1.76, 1.42, 1.68};
+    constexpr double flatCents[stringCount] = {3.15, 1.93, 1.45, 1.63};
     return std::pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
@@ -268,7 +337,7 @@ void BasstraEngine::prepare(double sampleRate) noexcept
         string.prepare(stringRate, s, controlPeriod * oversampling);
         string.setTapAperture(pickupApertureMetres);
         string.setTaps({coilMetres(s)});
-        steel[static_cast<size_t>(s)] = static_cast<float>(steelCoupling(s) * poleBalance(s));
+        steel[static_cast<size_t>(s)] = static_cast<float>(steelCoupling(s));
         // Two loops of the open string slackened to a quarter of its
         // tension, the longest the string can be.
         quietLimit[static_cast<size_t>(s)] = static_cast<int>(
@@ -282,17 +351,13 @@ void BasstraEngine::prepare(double sampleRate) noexcept
     swingSteps = static_cast<float>(acrossShare / (stringRate * fluxStepMetres));
     fixedBridge = BassBridge {};
     bridgeMoved = false;
+    // Nothing stands between the circuit and the jack. A solid body does not
+    // filter what the coil reads: the string's motion over the poles is all
+    // the pickup hears, and what the body and neck take from that motion is
+    // already in the strings' decay and the neck (BassNeck). 0.5.0 put a
+    // +3.2 dB shelf under 360 Hz here, a fixed tone curve no measurement
+    // named; 0.7.0 took it out.
     circuit.prepare(stringRate);
-    {
-        // Solid-body bass wood/body warmth coupling (~+3.19 dB below ~360 Hz
-        // relative to upper partials, keeping 41..196 Hz within <0.45 dB).
-        const double ap = std::tan(pi * 360.0 / stringRate);
-        const double az = std::tan(pi * 520.0 / stringRate);
-        const double invA0 = 1.0 / (1.0 + ap);
-        bodyB0 = (1.0 + az) * invA0;
-        bodyB1 = (az - 1.0) * invA0;
-        bodyA1 = (ap - 1.0) * invA0;
-    }
     neck.prepare(stringRate);
     for (int s = 0; s < stringCount; ++s)
         placeOnNeck(s);
@@ -330,7 +395,6 @@ void BasstraEngine::reset() noexcept
     }
     neck.reset();
     circuit.reset();
-    bodyX1 = bodyY1 = 0.0;
     jackHistory.fill(0.0f);
     jackWrite = 0;
     jackQuiet = halfbandHistory;
@@ -453,11 +517,12 @@ void BasstraEngine::press(int stringIndex, double fret, double depthMetres, doub
     quietSamples[static_cast<size_t>(stringIndex)] = 0;
 }
 
-void BasstraEngine::liftFromFret(int stringIndex, double kilogramsPerSecond) noexcept
+void BasstraEngine::liftFromFret(int stringIndex, double kilogramsPerSecond, double chatterMetres,
+                                 double chatterSeconds) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
-    strings[static_cast<size_t>(stringIndex)].setFingerEnd(kilogramsPerSecond);
+    strings[static_cast<size_t>(stringIndex)].setFingerEnd(kilogramsPerSecond, chatterMetres, chatterSeconds);
     if (kilogramsPerSecond > 0.0 && fixedBridge.pressMetres(stringIndex) > 0.0)
     {
         fixedBridge.setPress(stringIndex, 0.0);
@@ -526,10 +591,17 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
     {
         const double obsFret = fret <= 15.0 ? 20.0 : std::min(20.0, fret + 2.0);
         const double obsMetres = fretMetres(stringIndex, obsFret);
-        const double relief = fret <= 0.0 ? 0.00038 : 0.00050;
-        const double clearance = ((fret <= 0.0
-            ? actionMetres(obsFret)
-            : saddle * (obsMetres / speaking)) + relief) / 0.87;
+        const double relief = fret <= 0.0 ? openReliefMetres : frettedReliefMetres;
+        // A fretted string runs straight from the crown that stops it
+        // (`speaking` from the saddle, at the crowns' height) up to the
+        // saddle, so over a crown obsMetres from the saddle it stands
+        // saddle (speaking - obsMetres) / speaking above it: least just past
+        // the fretting finger, most toward the saddle, as the open string's
+        // actionMetres does from the nut. Until 0.7.0 this read
+        // saddle obsMetres / speaking, the line turned end for end, which
+        // gave the high frets the room the low frets should have had.
+        const double line = fret <= 0.0 ? actionMetres(obsFret) : saddle * (speaking - obsMetres) / speaking;
+        const double clearance = setupShare[stringIndex] * line + relief;
         strings[static_cast<size_t>(stringIndex)].setFretObstacle(obsMetres, clearance);
     }
 }
@@ -549,7 +621,8 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
                         double contactStiffnessNewtonsPerMetre,
                         double wrapScrapeScale,
                         double contactWidthMetres,
-                        double fleshShape) noexcept
+                        double fleshShape,
+                        double fleshGrainScale) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
@@ -565,7 +638,7 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
     }
     string.pluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
                  opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale,
-                 contactWidthMetres, fleshShape);
+                 contactWidthMetres, fleshShape, fleshGrainScale);
     // The rails leave out the deflected rest the pluck starts from, so the
     // coils, which read the string's distance from their poles, take it
     // here: the string under them already stands that far aside.
@@ -743,11 +816,7 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
 
 double BasstraEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
 {
-    const double x = circuit.process(emf[0]);
-    const double y = bodyB0 * x + bodyB1 * bodyX1 - bodyA1 * bodyY1;
-    bodyX1 = x;
-    bodyY1 = (x == 0.0 && scalarAbs(y) < 1e-15) ? 0.0 : y;
-    return bodyY1;
+    return circuit.process(emf[0]);
 }
 
 void BasstraEngine::process(float* jackVolts, int samples) noexcept
