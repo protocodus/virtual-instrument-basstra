@@ -59,6 +59,10 @@ public:
     // The host's master tune, as a pitch ratio over standard: every string
     // retuned at the tuner. A ringing string follows within a control period.
     void setMasterTune(double pitchRatio) noexcept;
+    // How worn the strings are, 0 fresh to 1 worn (BassString::setStringAge):
+    // every string, a ringing one within a control period, in tune.
+    void setStringAge(double age) noexcept;
+    double stringAge() const noexcept { return strings[0].stringAge(); }
     // BassString::fretMetres: from the string's saddle to where `fret`
     // stops it, the nut at fret 0, metres.
     double fretMetres(int stringIndex, double fret) const noexcept;

@@ -53,11 +53,39 @@ constexpr double steelModulus = 207e9;
 // one is a quarter of the gauge less the core above: 0.53, 0.41, 0.29 and
 // 0.17 mm, an estimate (README, Known gaps). A finger sliding at 0.5 m/s
 // rides over them at 0.9 to 2.9 kHz.
+//
+// The low E's fundamental is not Fleischer's twice-T30. A whole signal's
+// decay time follows its slowest partial, and on the E that is not the
+// fundamental: the PBF Precision sample's open E loses its fundamental at
+// 8.3 dB/s while its second partial falls 1.6 dB/s, and two Precisions
+// recorded direct put the open E's fundamental at 7.2 s (PBF) and 7.5 s
+// (Zenodo 21701071 Eksternal II, median of 6 takes) T60, its E string 5.7 to
+// 8.9 s from the nut to the 12th fret (the P-bass benchmark's boom study,
+// 2026-12-04). Until 0.9.0 the E took 52 s here and its open fundamental
+// rang 14.9 s on the benchmark, twice either recording's, the low band
+// barely falling (35 to 200 Hz, its first 200 ms over 0.6 to 1.2 s: 3.3 dB
+// against Eksternal II's 9.4). 12 s, with the neck's share on top, gives
+// the open E 7.5 s and the low band 6.3 dB; the E's frets 12 to 19 then
+// ring 5.0 to 6.5 s, as Eksternal II's 12th does (5.7 s). The A, D and G keep
+// Fleischer's: their fundamentals already sit inside the recordings' span
+// (A 30 s against 22 and 34, D 33 against 12 and 29, G 22 against 3.3 and
+// 17).
+//
+// String age (setStringAge, 0 fresh to 1 worn) adds the wraps' lowpass of
+// a worn set, wornWrapLoss at wrapHz, on top of the fresh table: 400, 250,
+// 80 and 40 dB/s on the E, A, D and G, thick strings dulling first. At
+// the worn end the E's and A's 800 Hz to 5 kHz over 60 to 200 ms falls
+// toward Eksternal II's worn E and A, whose top is gone 150 ms into a note,
+// and away from Sound On Sound's fresh clean Precision DI, which the fresh
+// default keeps: on the P-bass benchmark's open E at velocity 80 it reads
+// -28.3 dB of the note fresh and -38.9 worn (the open A -28.9 and -34.0;
+// Eksternal II's E and A about -42 to -45). Voiced to those two recordings,
+// an estimate (README, Known gaps).
 constexpr BassString::Construction strings[BassString::stringCount] = {
-    {41.2034447, 3.3465e-2, 7.80e-5, 52.0, 6.6, 2240.0, 2.2, 0.0, true, 0.53e-3},  // E1 .105
-    {55.0000000, 2.2329e-2, 5.45e-5, 60.0, 7.2, 2240.0, 2.2, 0.0, true, 0.41e-3},  // A1 .085
-    {73.4161920, 1.3390e-2, 4.08e-5, 62.0, 6.9, 2240.0, 2.2, 0.0, true, 0.29e-3},  // D2 .065
-    {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.0, true, 0.17e-3},  // G2 .045
+    {41.2034447, 3.3465e-2, 7.80e-5, 12.0, 6.6, 2240.0, 2.2, 0.0, true, 0.53e-3, 400.0},  // E1 .105
+    {55.0000000, 2.2329e-2, 5.45e-5, 60.0, 7.2, 2240.0, 2.2, 0.0, true, 0.41e-3, 250.0},  // A1 .085
+    {73.4161920, 1.3390e-2, 4.08e-5, 62.0, 6.9, 2240.0, 2.2, 0.0, true, 0.29e-3, 80.0},   // D2 .065
+    {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.0, true, 0.17e-3, 40.0},   // G2 .045
 };
 
 // A finger rubbing along a string (BassString::rub): the share of its
@@ -105,12 +133,14 @@ constexpr double landingShare = 0.55;
 // phrase's six bands within 2.0 dB of the recording's both as the P-bass
 // benchmark reads them (2.5 to 6 kHz 1.6 under, 6 to 16 kHz 2.0 over; 2.8
 // and 1.9 at the old depths) and over its first 12 s (2.0 under, 1.0 over),
-// and its third octaves from 630 Hz to 8 kHz within 3.3 dB. Voiced, an
-// estimate.
+// and its third octaves from 630 Hz to 8 kHz within 3.3 dB. 0.9.0 eased
+// it from 0.26 to 0.23: the outro's six bands stand within 2.0 dB of the
+// recording's as the benchmark reads them (2.5 to 6 kHz 1.52 under, 6 to 16
+// kHz 1.52 over; phrase_spectrum 1.92 at most). Voiced, an estimate.
 constexpr double pickBevelMetres = 0.00055;
 constexpr double pickWrapDepth = 0.12;
 constexpr double pickPlainScrapeDepth = 0.15;
-constexpr double pickEdgeClickDepth = 0.26;
+constexpr double pickEdgeClickDepth = 0.23;
 constexpr double pickEdgeClickSpan = 0.65;
 constexpr double pickScrapeRefSeconds = 0.00075;
 // A plucking fingertip on a round wound string. The pad leaves the string
@@ -294,7 +324,7 @@ const double BassString::fretFingerLoss = 1.04;
 //    and A above the 15th took a note's fundamental T60 under
 //    0.6 of its string's median; at this height the G's 5th keeps 8.7 s
 //    (4.9 on the copy), the E's 19th 9.0 s (5.1) and the A's 15th 11.1 s
-//    (6.0). The broad floor stands at half (floorShare).
+//    (6.0). The broad floor stands at Fleischer's height (floorShare).
 //  - From the 12th fret to the 16th, where the heel sits in its pocket, the
 //    pair and the floor fall to 0.07 of their reading (heelShare): a tight
 //    pocket holds the neck there.
@@ -364,7 +394,14 @@ constexpr double actionBassConductance[BassNeck::actionBassModes][measuredFrets]
 };
 // The custom-shop neck against that reading (the estimates above).
 constexpr double pairShare = 0.32;
-constexpr double floorShare = 0.5;
+// The broad floor stands at Fleischer's height, capped at 0.0020 s/kg so the
+// unmeasured 0.0035 s/kg bump at frets 6 to 8 does not drop the A, D and G
+// fundamentals below the dead-spot line while frets 0 to 5 keep Fleischer's
+// full floor (+1.4 dB fifth-fret 35-200 Hz drop, 7.5 dB average across the
+// four 5th frets; the P-bass benchmark's boom study, 2026-12-04). The pair's
+// height and the stiffer bending above stay the custom-shop neck's.
+constexpr double floorShare = 1.0;
+constexpr double floorCeilingSiemens = 0.0020;
 constexpr double heelShare = 0.07;
 constexpr double thirdBendingSiemens = 0.0045; // s/kg, frets 1 to 12
 constexpr double thirdBendingNutShare = 0.0;
@@ -407,7 +444,8 @@ double BassNeck::conductance(int mode, double fret) noexcept
     case 2:
         return pairShare * towardHeel(fret, heelShare) * actionBassReading(mode, fret);
     case 3:
-        return floorShare * towardHeel(fret, heelShare) * actionBassReading(3, fret);
+        return floorShare * towardHeel(fret, heelShare)
+            * std::min(actionBassReading(3, fret), floorCeilingSiemens);
     default:
     {
         const double atFret = thirdBendingSiemens * towardHeel(fret, thirdBendingHeelShare);
@@ -650,6 +688,16 @@ void BassString::reset() noexcept
     chatterRemaining = 0;
     chatterPulpStart = 1.0;
     pressLine = 0.0;
+    // Re-place rails and filter design freshly after clearing motion so reset()
+    // at any stringAge matches a fresh instance bit-for-bit.
+    if (tuned)
+    {
+        const double safeTension = (tunedTension > 0.0 && std::isfinite(tunedTension)) ? tunedTension : 1.0;
+        tuned = false;
+        designedLossShare = -1.0;
+        designedStiffness = -1.0;
+        setTuning(fret, safeTension);
+    }
 }
 
 void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
@@ -659,8 +707,14 @@ void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
     const bool wasChattering = chattering;
     const int prevRemaining = chatterRemaining, prevLength = chatterLength;
     const double prevPulpStart = chatterPulpStart;
+    const bool wasLifted = lifted;
     lifted = kilogramsPerSecond > 0.0;
     const bool immediate = !tuned || (!isDriven() && historySquares <= 1e-15);
+    // A press still bringing a free end back to its fret (fingerReflection
+    // ramping to -1, the end's mobility not yet nothing) with no chatter
+    // running: the last lift had run out before the key went down.
+    const bool pressRamping = !wasChattering && !immediate && fingerRampRemaining > 0
+        && fingerReflectionTarget == -1.0f;
     if (lifted)
     {
         // Without a chatter height (Release noise 0) the flesh alone ends
@@ -681,6 +735,30 @@ void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
             chatterPulpStart = (prevRemaining > 0 && prevLength > 0)
                 ? prevPulpStart * static_cast<double>(prevRemaining) / prevLength
                 : 0.0;
+            chatterLiftStep = std::max(0.0, chatterMetres - chatterLift) / chatterRemaining;
+        }
+        else if (chattering && pressRamping)
+        {
+            // Lifted again inside a press that began after the last lift had
+            // run out: the end is not yet the fret's and moves at (1 + r)
+            // times what arrives, held by neither spring. It goes on so: the
+            // pulp, unloaded at the last lift's end and not reloaded by a
+            // press still ramping (as above), stays at nothing, and the lift
+            // goes on from the height the last one left (the press keeps it),
+            // never lowered, with the end at the finger's rest. Starting a
+            // fresh lift there instead, the pulp at its whole stiffness and
+            // the lift from the fret, put both springs on an end moving 0.6
+            // m/s toward the board: the crown caught it in the first sample
+            // and its velocity fell to a sixth within 0.1 ms. The G's 5th fret
+            // held 0.4 s, re-pressed 15 ms after its key up as its 15 ms lift
+            // ran out and let up 0.3 ms later, stood -24.3 dB re its note in
+            // 1 to 8 kHz, 6.2 dB over the same re-lift once the press is
+            // done (BasstraPerformerTests' testRepluckInsideLift). Whether
+            // the lift has run out at the key-down is the string's phase:
+            // with the neck's broad floor at half (0.8.0) the end was still
+            // on the crown there and the branch above took it.
+            chatterPulpStart = 0.0;
+            chatterDisp = chatterVelocity = 0.0;
             chatterLiftStep = std::max(0.0, chatterMetres - chatterLift) / chatterRemaining;
         }
         else
@@ -706,8 +784,15 @@ void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
         chatterLiftStep = 0.0;
         if (!chattering)
         {
+            // A press on an end the last lift let up keeps how far it was let
+            // up, for a lift inside this press's ramp (above); only that
+            // reads it, a fresh lift starting from the fret. A key-down can
+            // reach here twice (BasstraEngine::press restates the fret), the
+            // second time with the ramp already running.
             chatterPulpStart = 1.0;
-            chatterDisp = chatterLift = chatterVelocity = 0.0;
+            chatterDisp = chatterVelocity = 0.0;
+            if (!wasLifted && !pressRamping)
+                chatterLift = 0.0;
             chatterRemaining = 0;
         }
     }
@@ -822,9 +907,29 @@ void BassString::placeObstacle() noexcept
     obstacleLineShare = speaking > 0.0 ? clamp(obstacleMetres / speaking, 0.0, 1.0) : 0.0;
 }
 
+void BassString::setStringAge(double newAge) noexcept
+{
+    age = std::isfinite(newAge) ? clamp(newAge, 0.0, 1.0) : 0.0;
+}
+
+double BassString::lossDecibelsPerTrip(double hz) const noexcept
+{
+    const double w = 2.0 * pi * hz / sampleRate;
+    const std::complex<double> z1 = std::polar(1.0, -w);
+    const std::complex<double> h = static_cast<double>(lossGain) * (1.0 + static_cast<double>(lossZero) * z1)
+        / (1.0 + static_cast<double>(lossPole) * z1);
+    return -20.0 * std::log10(std::abs(h));
+}
+
+double BassString::wrapDecibelsPerTrip(double hz) const noexcept
+{
+    return -20.0 * std::log10(std::abs(wrapResponse(2.0 * pi * hz / sampleRate)));
+}
+
 void BassString::designLoss(double share) noexcept
 {
     designedLossShare = share;
+    designedStringAge = age;
     // The open string's loss per round trip at its fundamental, its eighth
     // harmonic and one high frequency, through a pole-zero filter. A one-pole
     // lowpass through the first two (Valimaki et al., "Physical modeling of
@@ -844,13 +949,23 @@ void BassString::designLoss(double share) noexcept
         // |1 - p e^-jw|^2 / (1 - p)^2 = 1 + 4 p sin^2(w/2) / (1 - p)^2 is the
         // lowpass's loss at w; set to the wraps' share of a trip at wrapHz,
         // it is a quadratic in p with one root inside the circle.
-        const double trip = spec->wrapLoss * share * period;
+        // The worn set's wraps on top of the fresh table's (setStringAge);
+        // at age 0 the fresh table's alone, to the bit.
+        const double effectiveWrapLoss = spec->wrapLoss + age * spec->wornWrapLoss;
+        const double trip = effectiveWrapLoss * share * period;
         double p = 0.0;
         if (trip > 0.0)
         {
             const double s = std::sin(pi * std::min(wrapHz, 0.45 * sampleRate) / sampleRate);
-            const double k = (std::pow(10.0, trip / 10.0) - 1.0) / (4.0 * s * s);
-            p = ((2.0 * k + 1.0) - std::sqrt(4.0 * k + 1.0)) / (2.0 * k);
+            const double k = std::expm1(trip * (std::log(10.0) / 10.0)) / (4.0 * s * s);
+            if (k > 0.0 && std::isfinite(k))
+            {
+                // Rationalized root avoids 0/0 near trip -> 0 and clamps tiny
+                // underflow/subnormal poles cleanly to 0.
+                p = (2.0 * k) / ((2.0 * k + 1.0) + std::sqrt(4.0 * k + 1.0));
+                if (!(p >= 1e-9))
+                    p = 0.0;
+            }
         }
         wrapPole = static_cast<float>(p);
     }
@@ -901,20 +1016,37 @@ void BassString::designLoss(double share) noexcept
             }
     }
     const double p = m[0][3] / m[0][0], q = m[1][3] / m[1][1], s = m[2][3] / m[2][2];
-    const auto root = [](double ratio) {
-        // x from ratio = 2x / (1 + x^2), |x| < 1. Every string reaches at
-        // most 0.9994 over shares 0.2 to 4 (the low E at 192 kHz); a tuning
-        // past that is held just inside the circle.
-        ratio = clamp(ratio, -0.9999, 0.9999);
-        return ratio == 0.0 ? 0.0 : (1.0 - std::sqrt(1.0 - ratio * ratio)) / ratio;
+    // The roots are held inside the unit circle by their own size, not by
+    // the ratio's. Until 0.9.0 the ratio was clamped to 0.9999, which holds
+    // a root to 0.986: a shelf corner under about 430 Hz at 192 kHz could not
+    // be reached, and a shorter eighth-harmonic decay on the low strings
+    // (6.6 to 4.0 s on the E) played the open E 4.7 dB quieter at 192 kHz
+    // than at 44.1 to 96, 2.6 s collapsing its fundamental at every rate.
+    // Holding the root itself to 1 - 1e-9 meets every design point at every
+    // rate (BassStringTests' testLossDesign: within 0.1 dB/s at 44.1 to 192
+    // kHz), and changes nothing for a table that stayed inside the old clamp,
+    // as this one does (at most 0.9994 over shares 0.2 to 4, the low E at
+    // 192 kHz). A ratio of 1 or more has no root inside: the edge is the
+    // nearest. The filter runs in float, whose largest value under 1 is
+    // 1 - 2^-24, so the stored root keeps inside that too.
+    constexpr double edge = 1.0 - 1e-9;
+    constexpr double floatEdge = 1.0 - 1.0 / 16777216.0;
+    const auto root = [&](double ratio) {
+        // x from ratio = 2x / (1 + x^2), |x| < 1.
+        if (!std::isfinite(ratio) || ratio == 0.0)
+            return 0.0;
+        if (std::abs(ratio) >= 1.0)
+            return ratio > 0.0 ? edge : -edge;
+        const double x = (1.0 - std::sqrt(std::max(0.0, 1.0 - ratio * ratio))) / ratio;
+        return clamp(x, -edge, edge);
     };
     const double pole = root(q / p);
     const double scale = (1.0 + pole * pole) / p;
     const double zero = root(s);
     const double gain = std::sqrt(scale / (1.0 + zero * zero));
     lossGain = static_cast<float>(gain);
-    lossZero = static_cast<float>(zero);
-    lossPole = static_cast<float>(pole);
+    lossZero = static_cast<float>(clamp(zero, -floatEdge, floatEdge));
+    lossPole = static_cast<float>(clamp(pole, -floatEdge, floatEdge));
 }
 
 void BassString::designDispersion(double stiffnessNow, double f0) noexcept
@@ -925,6 +1057,11 @@ void BassString::designDispersion(double stiffnessNow, double f0) noexcept
     // The fundamental is tuned exactly by the delay; the coefficient
     // minimises the partials' squared pitch error relative to it.
     designedStiffness = stiffnessNow;
+    if (!(f0 > 0.0 && std::isfinite(f0)))
+    {
+        allpassCoefficient = 0.0f;
+        return;
+    }
     int upper = static_cast<int>(4000.0 / f0);
     upper = upper > 15 ? 15 : upper;
     if (upper < 2)
@@ -1029,7 +1166,8 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     // where that call left them, a full pass would only recompute the same
     // values, restart a ramp of zero steps and place the same taps: skip it.
     if (tuned && !glide && newFret == fret && tensionRatio == tunedTension && rampRemaining == 0
-        && leftLength == tunedLeftLength && leftTarget == tunedLeftLength && !openJoinPending)
+        && leftLength == tunedLeftLength && leftTarget == tunedLeftLength && !openJoinPending
+        && designedStringAge == age)
         return;
     if (openJoinPending)
     {
@@ -1085,13 +1223,17 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     const double perSecond = spec->wound ? woundPerSecondShare : plainPerSecondShare;
     const double share = (perSecond * spec->openHz / fundamental + 1.0 - perSecond)
         * (fret > 0.0 ? fretFingerLoss : 1.0);
-    if (designedLossShare < 0.0 || std::abs(share - designedLossShare) > 1e-3)
+    // A new string age redesigns the wraps' lowpass, whose phase the
+    // dispersion's fit and the loop's delay below take out, so the string
+    // stays in tune; a sounding string's delay ramps there as a bend's does.
+    const bool aged = designedStringAge != age;
+    if (designedLossShare < 0.0 || std::abs(share - designedLossShare) > 1e-3 || aged)
         designLoss(share);
 
     // B grows as the speaking length squared shrinks and falls with tension.
     const double stiffnessNow = spec->stiffness * std::pow(2.0, fret / 6.0) / tensionRatio;
     if (designedStiffness < 0.0
-        || std::abs(stiffnessNow / designedStiffness - 1.0) > 0.02)
+        || std::abs(stiffnessNow / designedStiffness - 1.0) > 0.02 || aged)
         designDispersion(stiffnessNow, fundamental);
 
     const double w0 = 2.0 * pi * fundamental / sampleRate;
@@ -1111,7 +1253,7 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     const double half = 0.5 * total;
     const int halfWhole = static_cast<int>(half);
 
-    if (!tuned || (fretMoved && !glide))
+    if (!tuned || (fretMoved && !glide) || (!glide && !isDriven() && historySquares <= 1e-15))
     {
         // Stop the string at the new fret now. Waves beyond a shorter
         // string are trapped behind the finger; a longer string has nothing
@@ -2360,6 +2502,14 @@ float BassString::arrive() noexcept
         poles.wrapState = wState[0];
         top.wrapState = wState[1];
         y = wState;
+    }
+    else
+    {
+        // Without the wraps' lowpass its state follows the loop, so that a
+        // string age turned up mid-note starts the lowpass from where the
+        // signal is, not from rest (no step).
+        poles.wrapState = y[0];
+        top.wrapState = y[1];
     }
     const Float2 a = Float2::splat(allpassCoefficient);
     const Float2 s0 = Float2::load(poles.allpassState[0], top.allpassState[0]);

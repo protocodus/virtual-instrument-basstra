@@ -4,9 +4,11 @@
 //
 //   RenderBasstra [--rate HZ] [--volume 0-1] [--tone 0-1] [--pick METRES]
 //                 [--lookahead] [--tab] [--palm 0-1] [--tail SECONDS]
-//                 <in.mid> <out.wav>
+//                 [--string-age 0-1] <in.mid> <out.wav>
 //
 // --volume and --tone turn the P bass's two knobs (1 is full up).
+// --string-age sets how worn the strings are, 0 fresh (the default) to 1
+// worn (BasstraControls::stringAge).
 // --tab plays each note on the string its MIDI channel names, channel 1 the
 // low E to 4 the G, as a transcription with string numbers asks.
 
@@ -50,7 +52,7 @@ int main(int argc, char** argv)
 {
     int rate = 48000;
     double volume = 1.0, tone = 1.0;
-    double pick = -1.0, tail = 2.0, palm = -1.0;
+    double pick = -1.0, tail = 2.0, palm = -1.0, stringAge = 0.0;
     bool lookahead = false, tab = false;
     std::vector<const char*> paths;
     for (int i = 1; i < argc; ++i)
@@ -68,6 +70,8 @@ int main(int argc, char** argv)
             palm = std::atof(argv[++i]);
         else if (a == "--tail" && i + 1 < argc)
             tail = std::atof(argv[++i]);
+        else if (a == "--string-age" && i + 1 < argc)
+            stringAge = std::atof(argv[++i]);
         else if (a == "--lookahead")
             lookahead = true;
         else if (a == "--tab")
@@ -75,10 +79,12 @@ int main(int argc, char** argv)
         else
             paths.push_back(argv[i]);
     }
-    if (paths.size() != 2 || volume < 0.0 || volume > 1.0 || tone < 0.0 || tone > 1.0)
+    if (paths.size() != 2 || volume < 0.0 || volume > 1.0 || tone < 0.0 || tone > 1.0
+        || !(stringAge >= 0.0 && stringAge <= 1.0))
     {
         std::fprintf(stderr, "usage: RenderBasstra [--rate HZ] [--volume 0-1] [--tone 0-1] [--pick METRES] "
-                             "[--lookahead] [--tab] [--palm 0-1] [--tail SECONDS] <in.mid> <out.wav>\n");
+                             "[--lookahead] [--tab] [--palm 0-1] [--tail SECONDS] [--string-age 0-1] "
+                             "<in.mid> <out.wav>\n");
         return 2;
     }
     const auto midi = protocodus::demos::ReadMidi(paths[0]);
@@ -91,6 +97,7 @@ int main(int argc, char** argv)
     if (pick > 0.0)
         controls.pickMetres = pick;
     controls.lookahead = lookahead;
+    controls.stringAge = stringAge;
     performer.setControls(controls);
     if (palm >= 0.0)
         performer.modWheel(palm);

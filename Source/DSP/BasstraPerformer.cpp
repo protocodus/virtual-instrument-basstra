@@ -530,10 +530,43 @@ constexpr double harmonicTouchSeconds = 0.1;
 // testFingersAndPick: IDMT-SMT-Bass's least bright bass 7.1, from 0.60);
 // the steepest edge does not follow the pad, 2.0 to 2.1, 2.5 to 2.8 and 2.9
 // to 3.0 of the peak per ms on the open E, A and G at every one of them. So
-// the pad leaves in 0.60 ms at the ordinary stroke, the one time both
-// recordings allow.
+// until 0.9.0 the pad left in 0.60 ms at the ordinary stroke, the one time
+// both recordings allowed with the fingers at 170 mm.
+//
+// 0.9.0 moves the fingers with the stroke (fingerReach, below): at an
+// ordinary stroke they pluck nearer the neck, off the place where the
+// pluck's and the coil's combs leave the E and A least 800 Hz to 2.5 kHz,
+// and those strings gain 3 to 5 dB there. A pad leaving in 0.78 ms gives
+// about half of it back: with the reach, Sound On Sound's [low] phrase reads
+// 800 Hz to 2.5 kHz 1.9 dB under the recording (finger_hard 1.40 dB max across
+// all six bands), inside the 2 dB the 0.60 ms pad was chosen to hold, while
+// testFingersAndPick reads 7.3 dB darker than the pick at 1 kHz (IDMT-SMT-Bass's
+// least bright bass 7.1), and the 1/sqrt(force) law keeps hard strokes quick.
 constexpr double fingerOffsetMetres = 0.020;
-constexpr double fingerTipSeconds = 0.60e-3;
+constexpr double fingerTipSeconds = 0.78e-3;
+// A dead or damped stroke's muted thump was calibrated against
+// IDMT-SMT-Bass's dead notes with the pad at 0.60 ms and scaled to 1.0 ms
+// (strike): it keeps that, the slower pad being an open or fretted string's.
+constexpr double mutedTipSeconds = 0.60e-3;
+// Where the plucking fingers and the thumb reach follows the stroke: a hand
+// that plays softly plucks nearer the neck, one that digs in nearer the
+// bridge. The Pick position control (BasstraControls::pickMetres) sets the
+// ordinary place; on top of it the hand reaches fingerReachSoftMetres at
+// the force of velocity 58 (2.6 N) or less and fingerReachHardMetres at that
+// of velocity 122 (6.2 N) or more, a straight line in the key's own force
+// between (velocity 80 +19 mm, 100 +3, 110 -5). Eksternal II's partials put
+// its fingers about 150, 166, 186 and 203 mm from the bridge on the E, A, D
+// and G and the PBF sample's open E near 235 mm, where the model plucked
+// every string at 170 at every force. Read from the key's force, not the
+// stroke's scattered one, so the hand's scatter and the fingers' split do
+// not move it: a smooth step between two places stepped the open E's 800 Hz
+// to 2.5 kHz 7.5 dB between velocities 105 and 110, and the scattered force
+// took the open A's index-middle parity there from -1.6 to -5.7 dB; this line
+// keeps every velocity ladder under 4.8 dB per 8 velocities (the boom
+// study). It raises the open E's fundamental's share 0.8 dB at velocity 80.
+// Voiced within those places, an estimate (README, Known gaps).
+constexpr double fingerReachSoftMetres = 0.035, fingerReachHardMetres = -0.015;
+constexpr double fingerReachSoftNewtons = 2.6, fingerReachHardNewtons = 6.2;
 // And the pad is as wide as a fingertip. A point leaves the string with a
 // corner every partial hears; a pad presses it along its contact, and
 // partials whose wavelength is near that length hear little of it
@@ -916,7 +949,10 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
         ? clamp(controls.playerNoise, 0.0, 1.0) : 0.0;
     current.outputDecibels = std::isfinite(controls.outputDecibels)
         ? clamp(controls.outputDecibels, -24.0, 12.0) : 0.0;
+    current.stringAge = std::isfinite(controls.stringAge)
+        ? clamp(controls.stringAge, 0.0, 1.0) : 0.0;
     guitar->setControls(current.circuit);
+    guitar->setStringAge(current.stringAge);
     amp->setSettings(current.amp);
     current.amp = amp->settings();
     outputGain = std::pow(10.0, current.outputDecibels / 20.0);
@@ -950,7 +986,7 @@ double BasstraPerformer::velocityForce(int velocity) const noexcept
     return ordinaryForce * share(velocity) / share(ordinaryVelocity);
 }
 
-double BasstraPerformer::releaseSeconds(int s, double force) const noexcept
+double BasstraPerformer::releaseSeconds(int s, double force, bool muted) const noexcept
 {
     if (fingers)
     {
@@ -964,7 +1000,8 @@ double BasstraPerformer::releaseSeconds(int s, double force) const noexcept
         // read: a soft stroke leaves the string rounder, a hard one with
         // more snap. That the pad's moving mass stays put is an estimate
         // (README, Known gaps).
-        return impedance(s) * gripDepth / force + fingerTipSeconds * std::sqrt(ordinaryForce / force);
+        return impedance(s) * gripDepth / force
+            + (muted ? mutedTipSeconds : fingerTipSeconds) * std::sqrt(ordinaryForce / force);
     }
     const double thickness = thinThickness + (heavyThickness - thinThickness) * current.pick;
     const double ratio = thickness / mediumThickness;
@@ -1798,6 +1835,7 @@ bool BasstraPerformer::playHarmonic(const Pending& p, double force) noexcept
     e.string = string;
     e.fret = fret;
     e.force = force;
+    e.nominalForce = velocityForce(p.velocity);
     e.harmonicPartial = partial;
     // The node nearest the nut, where a player touches.
     e.touchMetres = guitar->fretMetres(string, fret) * (partial - 1) / partial;
@@ -2109,6 +2147,7 @@ void BasstraPerformer::startStroke() noexcept
         e.kind = EventKind::strike;
         e.string = s;
         e.fret = dead ? 0.0 : fret;
+        e.nominalForce = velocityForce(notes[i].velocity);
         e.force = sign * strumArc * strokeForce(notes[i].velocity);
         e.touchMetres = dead ? fingerMetres(*guitar, s, fret, place) : 0.0;
         e.touchResistance = dead ? fingerResistance : 0.0;
@@ -2529,6 +2568,15 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             pickAt = std::min(pickAt, 0.165);
         else if (e.raked)
             pickAt += 0.004;
+        if (!isPick && !isSlap && !isPop)
+        {
+            // The fingers' and the thumb's reach, by the key's force
+            // (fingerReachSoftMetres).
+            const double nominal = e.nominalForce > 0.0 ? e.nominalForce : std::abs(e.force);
+            const double u = clamp((nominal - fingerReachSoftNewtons)
+                                       / (fingerReachHardNewtons - fingerReachSoftNewtons), 0.0, 1.0);
+            pickAt += fingerReachSoftMetres + (fingerReachHardMetres - fingerReachSoftMetres) * u;
+        }
         pickAt += fingerSplitMetres * fingerSide;
         // Past the board the speaking length can end before the pick: it keeps
         // to the bridge's side of the middle, as a player's would; on high
@@ -2542,7 +2590,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     // higher so the pick slips off more crisply; over the neck it yields longer.
     const double boundaryYield = std::pow(clamp(pickAt / yieldReferenceMetres, 0.35, 2.2), 0.22);
     double relSeconds
-        = boundaryYield * (upstroke && isPick ? 0.92 : 1.0) * releaseSeconds(s, force);
+        = boundaryYield * (upstroke && isPick ? 0.92 : 1.0) * releaseSeconds(s, force, deadOrDamp && !isPick);
     if (naturalHarmonic)
         relSeconds *= 0.72;
     else if (isThumb)
@@ -2556,7 +2604,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     if (deadOrDamp && !isPick)
         // Dead/damped strokes keep the muted 1.0 ms thump rather than
         // snapping an 8 mm taut pad into a slack muted string.
-        relSeconds *= 1.0e-3 / fingerTipSeconds;
+        relSeconds *= 1.0e-3 / mutedTipSeconds;
     if (isPop && !naturalHarmonic)
         relSeconds *= 0.28;
     // The finger and the thumb hold the string at the whole force before they

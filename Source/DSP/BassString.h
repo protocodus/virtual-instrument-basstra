@@ -137,6 +137,9 @@ public:
         // The wrap wire's diameter, the pitch of the ridges a finger
         // sliding along the string rides over; 0 for a plain string.
         double wrapMetres;
+        // What a worn set's wraps add to wrapLoss at wrapHz, dB/s, at
+        // string age 1 (setStringAge); 0 for a plain string.
+        double wornWrapLoss = 0.0;
     };
     static const Construction& construction(int stringIndex) noexcept;
 
@@ -171,6 +174,21 @@ public:
         restPitch = ratio;
         tunedTension = -1.0;
     }
+    // How worn the strings are, 0 a fresh set to 1 a worn one: the wraps'
+    // lowpass grows by the table's wornWrapLoss times it (BassString.cpp). A
+    // string already sounding follows at the next setTuning, which redesigns
+    // its loss and dispersion and keeps it in tune; BasstraEngine restates
+    // every string's tuning within a control period.
+    void setStringAge(double age) noexcept;
+    double stringAge() const noexcept { return age; }
+    // The loop filter's loss over one round trip at hz, dB (positive a
+    // loss): the pole-zero through the table's three decays, and the wraps'
+    // lowpass on its own. Read by the tests against the table.
+    double lossDecibelsPerTrip(double hz) const noexcept;
+    double wrapDecibelsPerTrip(double hz) const noexcept;
+    // The share of the open string's loss each trip carries at the current
+    // fret and tension (setTuning), the loop filter's design point.
+    double lossShare() const noexcept { return designedLossShare; }
     // From the saddle to where `fret` stops the string, the nut at fret 0 and
     // past it below 0.
     double fretMetres(double fret) const noexcept;
@@ -452,6 +470,9 @@ private:
     // per-second share scaled to the current trip's time.
     void designLoss(double share) noexcept;
     double designedLossShare = -1.0;
+    // setStringAge's age, and the age the loop filter was last designed at.
+    double age = 0.0;
+    double designedStringAge = 0.0;
     float lossGain = 1.0f;
     float lossZero = 0.0f;
     float lossPole = 0.0f;

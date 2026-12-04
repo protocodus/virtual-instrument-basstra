@@ -316,10 +316,15 @@ std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 // 0.87 and 1.09: a finger holding the whole force before it lets go
 // (BasstraPerformer's fingerHeldShare) swings the string further than the
 // strike it replaced, and at the old rest the open strings read 1.78, 0.98,
-// 0.58 and 0.54 cents sharp.
+// 0.58 and 0.54 cents sharp. 0.9.0 re-read them from 3.15, 1.93, 1.45 and
+// 1.63: the low E's fundamental decays four times as fast (BassString.cpp,
+// t60Fundamental), so less of its swing is left to stretch it over 0.4 to
+// 0.8 s, and the fingers reaching toward the neck at the ordinary stroke
+// (BasstraPerformer.cpp, fingerReach) swing every string a little further;
+// at the old rest the open strings read -0.81, +0.16, +0.09 and +0.09 cents.
 double BasstraEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {3.15, 1.93, 1.45, 1.63};
+    constexpr double flatCents[stringCount] = {2.34, 2.09, 1.54, 1.72};
     return std::pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
@@ -385,6 +390,8 @@ void BasstraEngine::reset() noexcept
     for (int s = 0; s < stringCount; ++s)
     {
         strings[static_cast<size_t>(s)].reset();
+        strings[static_cast<size_t>(s)].setTuning(pending[static_cast<size_t>(s)].fret,
+                                                  fixedBridge.tensionRatio(s));
         quietSamples[static_cast<size_t>(s)] = quietLimit[static_cast<size_t>(s)];
         resting[static_cast<size_t>(s)] = true;
         swing[static_cast<size_t>(s)] = {};
@@ -539,6 +546,16 @@ void BasstraEngine::setMasterTune(double pitchRatio) noexcept
     for (int s = 0; s < stringCount; ++s)
         strings[static_cast<size_t>(s)].setRestPitch(restPitch(s) * masterTune);
     bridgeMoved = true; // restates every string's tuning
+}
+
+void BasstraEngine::setStringAge(double age) noexcept
+{
+    const double safe = std::isfinite(age) ? std::min(std::max(age, 0.0), 1.0) : 0.0;
+    if (safe == strings[0].stringAge())
+        return;
+    for (BassString& string : strings)
+        string.setStringAge(safe);
+    bridgeMoved = true; // restates every string's tuning, which redesigns its loss
 }
 
 void BasstraEngine::setBend(int stringIndex, double pitchRatio) noexcept

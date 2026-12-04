@@ -7,6 +7,7 @@
 #include "DSP/BassString.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -40,12 +41,14 @@ constexpr double pickMetres = BassString::scaleMetres / 5.0;
 // where that rise is under a hundredth of a cent.
 constexpr double lightNewtons = 0.05;
 
-// A string read under one tap, `tapMetres` from the bridge.
+// A string read under one tap, `tapMetres` from the bridge, at a string age
+// (BassString::setStringAge, 0 fresh to 1 worn).
 std::unique_ptr<BassString> makeString(double rate, int index, double fret,
-                                       double tapMetres = bridgeMetres)
+                                       double tapMetres = bridgeMetres, double age = 0.0)
 {
     auto string = std::make_unique<BassString>();
     string->prepare(rate, index);
+    string->setStringAge(age);
     string->setTaps({tapMetres});
     string->setTuning(fret, 1.0);
     return string;
@@ -128,13 +131,15 @@ constexpr int openNotes[BassString::stringCount] = {28, 33, 38, 43};
 
 double equalTempered(int note) { return 440.0 * std::pow(2.0, (note - 69) / 12.0); }
 
-void testTuningAndStiffness(double rate)
+// A worn set (string age 1) adds the wraps' lowpass, whose phase the loop
+// takes out (BassString::setTuning): the same bounds hold.
+void testTuningAndStiffness(double rate, double age = 0.0)
 {
     double worstFundamental = 0.0, worstPartial = 0.0;
     for (int s = 0; s < BassString::stringCount; ++s)
         for (int fret : {0, 5, 12, 17, 20})
         {
-            auto string = makeString(rate, s, fret, neckMetres);
+            auto string = makeString(rate, s, fret, neckMetres, age);
             string->pluck(lightNewtons, pickMetres, 0.0002);
             const auto y = run(*string, rate, 0.7);
             const double f0 = equalTempered(openNotes[s] + fret);
@@ -161,9 +166,9 @@ void testTuningAndStiffness(double rate)
                 worstPartial = e > worstPartial ? e : worstPartial;
             }
         }
-    std::printf("%.0f Hz: fundamentals within %.3f cents, partials within "
+    std::printf("%.0f Hz, string age %.0f: fundamentals within %.3f cents, partials within "
                 "%.2f cents\n",
-                rate, worstFundamental, worstPartial);
+                rate, age, worstFundamental, worstPartial);
     check(worstFundamental < 0.5, "every fret is in tune");
     // Four identical first-order allpass sections cannot follow the stiffest
     // string across the band: the E at its 17th and 20th frets keeps
@@ -858,28 +863,41 @@ void testPalm()
     const auto& spec = BassString::construction(0);
     const double waveSpeed = 2.0 * BassString::scaleMetres * spec.openHz;
     const double impedance = spec.kilogramsPerMetre * waveSpeed, sample = waveSpeed / rate;
-    const auto decayDbPerSecond = [&](double x, double resistance, double width) {
-        auto string = makeString(rate, 0, 0);
+    const auto decayOn = [&](int s, double x, double resistance, double width) {
+        auto string = makeString(rate, s, 0);
         string->setDamper(0, x, resistance, width);
         string->pluck(lightNewtons, pickMetres, 0.0002);
         const auto y = run(*string, rate, 2.4);
-        return (decibels(magnitude(y, rate, 0.3, 0.5, spec.openHz))
-                - decibels(magnitude(y, rate, 1.8, 0.5, spec.openHz)))
-            / 1.5;
+        const double f = BassString::construction(s).openHz;
+        return (decibels(magnitude(y, rate, 0.3, 0.5, f)) - decibels(magnitude(y, rate, 1.8, 0.5, f))) / 1.5;
+    };
+    const auto decayDbPerSecond = [&](double x, double resistance, double width) {
+        return decayOn(0, x, resistance, width);
     };
     const double undamped = decayDbPerSecond(0.0, 0.0, 0.0);
-    // A dashpot near the bridge, on a sample point and between two. The E's
-    // impedance is 2.4 kg/s; under 0.3 kg/s 10 mm from the saddle the
-    // dashpot takes under 0.05 dB/s, which the windows cannot read to a
-    // percent.
+    // A dashpot near the bridge, on a sample point and between two, on the
+    // A string. Under 0.3 kg/s 10 mm from the saddle a dashpot takes under
+    // 0.05 dB/s, which the windows cannot read to a percent. Until 0.9.0
+    // this read the E; its fundamental, 41 Hz, sits 2 Hz over the neck's
+    // first bending (39 Hz) at the nut, and the string equation here leaves
+    // the string's own loss out. Once the E lost its fundamental at 7.9 dB/s
+    // rather than 3.9 (BassString.cpp, t60Fundamental 12 s), the two modes'
+    // shares shifted under the windows and 0.3 kg/s read 2.0 % over the
+    // equation (1.0 and 3.0 kg/s 0.5 and 0.3 %; 0.2 % at 3.9 dB/s): the
+    // fixture's lossless theory, not the dashpot. The A, its fundamental
+    // clear of the neck's modes, reads every one within 0.06 %.
+    const auto& specA = BassString::construction(1);
+    const double waveSpeedA = 2.0 * BassString::scaleMetres * specA.openHz;
+    const double impedanceA = specA.kilogramsPerMetre * waveSpeedA, sampleA = waveSpeedA / rate;
+    const double undampedA = decayOn(1, 0.0, 0.0, 0.0);
     for (double samples : {7.0, 7.4})
         for (double resistance : {0.3, 1.0, 3.0})
         {
-            const double x = samples * sample;
-            const double extra = decayDbPerSecond(x, resistance, 0.0) - undamped;
+            const double x = samples * sampleA;
+            const double extra = decayOn(1, x, resistance, 0.0) - undampedA;
             const double want = 20.0 / std::log(10.0)
-                * dashpotDecayPerSecond(impedance, resistance, x, BassString::scaleMetres,
-                                        waveSpeed);
+                * dashpotDecayPerSecond(impedanceA, resistance, x, BassString::scaleMetres,
+                                        waveSpeedA);
             std::printf("dashpot %.1f kg/s at %.1f mm: %.3f dB/s, string theory %.3f dB/s\n",
                         resistance, 1000.0 * x, extra, want);
             check(std::abs(extra / want - 1.0) < 0.01,
@@ -1486,6 +1504,199 @@ void testPickApertureAndFleshCurve()
     check(at4 - around4 < -30.0, "symmetric pickup aperture preserves L/4 harmonic cancellation");
 }
 
+// The loop filter meets the table at every rate (BassString::designLoss):
+// the pole-zero loses each string's fundamental, eighth-harmonic and top
+// decays, and the wraps' lowpass the fresh table's wrapLoss plus string age
+// times wornWrapLoss at wrapHz, within 0.1 dB/s, at the strings' rates from
+// 44.1 to 192 kHz (88.2 and 176.4 are the engine's oversampled 44.1 and 88.2,
+// BasstraEngine), fresh and worn, open, fretted and slackened under the E.
+// Each is read off the designed filter at its design point and taken back
+// to dB/s through the trip's share (lossShare). Until 0.9.0 the design held
+// its roots' ratio to 0.9999, a root to 0.986, and a shorter eighth-harmonic
+// decay on the low strings (4.0 s on the E) missed by 4.7 dB at 192 kHz.
+void testLossDesign()
+{
+    double worst = 0.0, worstWrap = 0.0;
+    for (double rate : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0})
+        for (double age : {0.0, 1.0})
+            for (int s = 0; s < BassString::stringCount; ++s)
+                for (double fret : {-5.0, 0.0, 12.0, 20.0})
+                {
+                    const auto& spec = BassString::construction(s);
+                    auto string = makeString(rate, s, fret, bridgeMetres, age);
+                    const double share = string->lossShare();
+                    const auto perSecond = [&](double decibelsPerTrip) {
+                        return decibelsPerTrip * spec.openHz / share;
+                    };
+                    const double hz[3] = {spec.openHz, 8.0 * spec.openHz, std::min(spec.highHz, 0.45 * rate)};
+                    const double want[3] = {60.0 / spec.t60Fundamental, 60.0 / spec.t60EighthHarmonic,
+                                            60.0 / spec.t60High};
+                    for (int k = 0; k < 3; ++k)
+                        worst = std::max(worst, std::abs(perSecond(string->lossDecibelsPerTrip(hz[k])) - want[k]));
+                    const double wraps = spec.wrapLoss + age * spec.wornWrapLoss;
+                    const double readWraps
+                        = perSecond(string->wrapDecibelsPerTrip(std::min(BassString::wrapHz, 0.45 * rate)));
+                    worstWrap = std::max(worstWrap, std::abs(readWraps - wraps));
+                }
+    std::printf("loop filter against the table at 44.1 to 192 kHz, fresh and worn: decays within %.4f dB/s, "
+                "the wraps within %.4f dB/s\n", worst, worstWrap);
+    check(worst < 0.1, "the loop filter meets every string's three decays at every rate");
+    check(worstWrap < 0.1, "the wraps' lowpass meets the string age's loss at every rate");
+}
+
+// 800 Hz to 5 kHz of x, two passes of an RBJ band-pass at the band's
+// geometric centre (as wrapBand), its mean square over [start, start +
+// length), dB.
+double bandDb(const std::vector<float>& x, double rate, double lo, double hi, double start, double length)
+{
+    const double centre = std::sqrt(lo * hi);
+    const double w0 = 2.0 * pi * centre / rate, q = centre / (hi - lo);
+    const double alpha = std::sin(w0) / (2.0 * q), a0 = 1.0 + alpha;
+    const double b0 = alpha / a0, b2 = -alpha / a0, a1 = -2.0 * std::cos(w0) / a0, a2 = (1.0 - alpha) / a0;
+    double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0, z1 = 0.0, z2 = 0.0, u1 = 0.0, u2 = 0.0, sum = 0.0;
+    const auto first = static_cast<size_t>(start * rate), last = static_cast<size_t>((start + length) * rate);
+    for (size_t i = 0; i < x.size() && i < last; ++i)
+    {
+        const double v = x[i];
+        const double y = b0 * v + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = v; y2 = y1; y1 = y;
+        const double z = b0 * y + b2 * u2 - a1 * z1 - a2 * z2;
+        u2 = u1; u1 = y; z2 = z1; z1 = z;
+        if (i >= first)
+            sum += z * z;
+    }
+    return 10.0 * std::log10(sum / static_cast<double>(last - first) + 1e-30);
+}
+
+// Every sample finite, and none a subnormal (the strings flush them).
+bool clean(const std::vector<float>& y)
+{
+    for (float v : y)
+        if (!std::isfinite(v) || (v != 0.0f && std::abs(v) < FLT_MIN))
+            return false;
+    return true;
+}
+
+// String age: the worn wraps take 800 Hz to 5 kHz down faster at every age
+// step on every string, open and at the 5th fret, as their table says (the
+// boom study's worn preview, BassString.cpp), the fundamental untouched;
+// every sample finite and no subnormal, at every rate.
+void testStringAge()
+{
+    const double rate = 48000.0;
+    bool ordered = true, held = true;
+    for (int s = 0; s < BassString::stringCount; ++s)
+        for (double fret : {0.0, 5.0})
+        {
+            double drop[3] {}, fundamental[3] {};
+            const double ages[3] = {0.0, 0.5, 1.0};
+            for (int a = 0; a < 3; ++a)
+            {
+                auto string = makeString(rate, s, fret, bridgeMetres, ages[a]);
+                string->pluck(lightNewtons, pickMetres, 0.0002);
+                const auto y = run(*string, rate, 0.4);
+                drop[a] = bandDb(y, rate, 800.0, 5000.0, 0.0, 0.06) - bandDb(y, rate, 800.0, 5000.0, 0.06, 0.14);
+                const double f0 = string->fundamentalHz();
+                fundamental[a] = decibels(magnitude(y, rate, 0.1, 0.25, f0));
+            }
+            std::printf("string %d fret %.0f: 800 Hz-5 kHz falls %.2f, %.2f, %.2f dB from 0-60 to 60-200 ms at "
+                        "string age 0, 0.5, 1; fundamental %+.3f, %+.3f dB\n",
+                        s, fret, drop[0], drop[1], drop[2], fundamental[1] - fundamental[0],
+                        fundamental[2] - fundamental[0]);
+            // Each half step takes the band down faster: 3.3 dB more on the
+            // open E, 1.9 on the A, 0.3 to 0.7 on the D and G, whose worn
+            // wraps lose 80 and 40 dB/s at 2.8 kHz and far less at the
+            // band's 0.8 to 1.5 kHz, where their partials carry it.
+            ordered = ordered && drop[1] > drop[0] + 0.2 && drop[2] > drop[1] + 0.2;
+            held = held && std::abs(fundamental[2] - fundamental[0]) < 0.5;
+        }
+    check(ordered, "a more worn string loses its 800 Hz to 5 kHz faster");
+    check(held, "string age leaves the fundamental where it was");
+
+    bool finite = true;
+    for (double r : {44100.0, 48000.0, 96000.0, 192000.0})
+        for (double age : {0.0, 1.0})
+            for (int s = 0; s < BassString::stringCount; ++s)
+            {
+                auto string = makeString(r, s, 3.0, bridgeMetres, age);
+                string->pluck(2.0, pickMetres, 0.0002);
+                finite = finite && clean(run(*string, r, 1.0));
+            }
+    check(finite, "a worn string's output stays finite and free of subnormals at every rate");
+
+    // Tiny positive ages near 0 (including sub-1e-15 where 10^(trip/10) rounds
+    // to 1.0) must never produce a 0/0 NaN wrapPole, must sound finite and
+    // audible, and must equal age 0 bit-for-bit once the clamped pole vanishes.
+    bool tinyClean = true, tinyIdentical = true;
+    for (int s = 0; s < BassString::stringCount; ++s)
+    {
+        auto refString = makeString(rate, s, 0.0, bridgeMetres, 0.0);
+        refString->pluck(2.0, pickMetres, 0.0002);
+        const auto refY = run(*refString, rate, 0.25);
+        for (const double tiny : {4.94066e-324, 1e-300, 1e-20, 1e-16, 7.1e-16, 1e-15, 1e-12, 1e-6})
+        {
+            auto st = makeString(rate, s, 0.0, bridgeMetres, tiny);
+            st->pluck(2.0, pickMetres, 0.0002);
+            const auto y = run(*st, rate, 0.25);
+            double peak = 0.0;
+            for (float v : y)
+                peak = std::max<double>(peak, std::abs(v));
+            tinyClean = tinyClean && clean(y) && peak > 1e-3;
+            if (tiny <= 1e-12)
+                tinyIdentical = tinyIdentical && (y == refY);
+        }
+    }
+    check(tinyClean, "tiny positive string ages stay finite, non-silent and free of subnormals");
+    check(tinyIdentical, "negligible string ages vanish cleanly to age-0 bit-identity");
+}
+
+// A string age changed mid-note (BasstraEngine restates the tuning at its
+// next control period) neither clicks nor gains energy: the wraps' lowpass
+// state follows the loop while the pole is 0 (BassString::process), so
+// turning it on starts it from the signal, and the loop's delay ramps to its
+// new length as a bend's does. Read as the largest sample-to-sample step of
+// the tap's velocity in the 5 ms after the change against the 20 ms before;
+// the band's energy 50 to 150 ms after the change never rises over 50 ms
+// before it.
+void testStringAgeAutomation()
+{
+    const double rate = 48000.0;
+    double worstStep = -300.0;
+    bool passive = true, tuned = true;
+    for (int s = 0; s < BassString::stringCount; ++s)
+        for (const auto& [from, to] : {std::pair<double, double> {0.0, 1.0}, std::pair<double, double> {1.0, 0.0}})
+        {
+            auto string = makeString(rate, s, 5.0, bridgeMetres, from);
+            string->pluck(1.0, pickMetres, 0.0002);
+            auto y = run(*string, rate, 0.3);
+            const double before = string->fundamentalHz();
+            string->setStringAge(to);
+            string->setTuning(5.0, 1.0);
+            const auto z = run(*string, rate, 0.3);
+            y.insert(y.end(), z.begin(), z.end());
+            const auto at = static_cast<size_t>(0.3 * rate);
+            const auto largestStep = [&](size_t a, size_t b) {
+                double m = 0.0;
+                for (size_t i = a + 1; i < b; ++i)
+                    m = std::max(m, static_cast<double>(std::abs(y[i] - y[i - 1])));
+                return m;
+            };
+            const double stepDb = 20.0 * std::log10(largestStep(at, at + static_cast<size_t>(0.005 * rate))
+                                                    / largestStep(at - static_cast<size_t>(0.020 * rate), at));
+            worstStep = std::max(worstStep, stepDb);
+            passive = passive
+                && bandDb(y, rate, 35.0, 5000.0, 0.35, 0.10) < bandDb(y, rate, 35.0, 5000.0, 0.20, 0.10);
+            tuned = tuned && std::abs(1200.0 * std::log2(string->fundamentalHz() / before)) < 1e-9;
+        }
+    std::printf("string age switched mid-note (0 to 1, 1 to 0): largest step %+.2f dB over the 20 ms before\n",
+                worstStep);
+    // The wraps' lowpass, switched on from rest, stepped the loop by its
+    // pole's share: the low E's at 400 dB/s, 0.4 at 96 kHz.
+    check(worstStep < 1.0, "a string age changed mid-note does not click");
+    check(passive, "a string age changed mid-note adds no energy");
+    check(tuned, "a string age changed mid-note keeps the note's pitch");
+}
+
 } // namespace
 
 int main()
@@ -1494,6 +1705,11 @@ int main()
     testTuningAndStiffness(48000.0);
     testTuningAndStiffness(96000.0);
     testTuningAndStiffness(192000.0);
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0})
+        testTuningAndStiffness(rate, 1.0);
+    testLossDesign();
+    testStringAge();
+    testStringAgeAutomation();
     testDecay();
     testWraps();
     testRub();

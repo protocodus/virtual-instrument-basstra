@@ -25,6 +25,7 @@ enum ParamIndex : std::size_t
     kReleaseNoise,
     kPlayerNoise,
     kOutputDb,
+    kStringAge,
     kLookahead,
     kAmpOn,
     kAmpModel,
@@ -92,6 +93,7 @@ public:
             {"releaseNoise", 0, 0.5f},
             {"playerNoise", 0, 0.0f},
             {"outputDecibels", 0, normRange(0.0, -24.0, 12.0)},
+            {"stringAge", 0, 0.0f},
             {"lookahead", 2, 0.0f},
             {"ampOn", 2, 0.0f},
             {"ampModel", 3, 0.0f},
@@ -165,6 +167,7 @@ public:
             case kReleaseNoise: return static_cast<float>(controls.releaseNoise);
             case kPlayerNoise: return static_cast<float>(controls.playerNoise);
             case kOutputDb: return normRange(controls.outputDecibels, -24.0, 12.0);
+            case kStringAge: return static_cast<float>(controls.stringAge);
             case kLookahead: return controls.lookahead ? 1.0f : 0.0f;
             case kAmpOn: return controls.amp.on ? 1.0f : 0.0f;
             case kAmpModel: return fromDiscrete(static_cast<int>(controls.amp.model), 3);
@@ -209,6 +212,7 @@ public:
             case kReleaseNoise: controls.releaseNoise = fromRange(n, 0.0, 1.0); break;
             case kPlayerNoise: controls.playerNoise = fromRange(n, 0.0, 1.0); break;
             case kOutputDb: controls.outputDecibels = fromRange(n, -24.0, 12.0); break;
+            case kStringAge: controls.stringAge = fromRange(n, 0.0, 1.0); break;
             case kLookahead: controls.lookahead = n >= 0.5f; break;
             case kAmpOn: controls.amp.on = n >= 0.5f; break;
             case kAmpModel: controls.amp.model = static_cast<BassAmpModel>(toDiscrete(n, 3)); break;

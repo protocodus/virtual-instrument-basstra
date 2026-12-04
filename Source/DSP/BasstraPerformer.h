@@ -28,6 +28,10 @@ struct BasstraControls
     // the string from the last one when it was there (BasstraPerformer).
     bool lookahead = false;
     double playerNoise = 0.0;     // extra plucking and fretting-hand movement, 0 to 1
+    // How worn the strings are, 0 a fresh set (the default, Sound On Sound's
+    // clean Precision DI) to 1 a worn one whose wound strings' top dies
+    // within 150 ms (BassString::setStringAge).
+    double stringAge = 0.0;
     BassAmpSettings amp {};
 
     bool operator==(const BasstraControls& o) const noexcept
@@ -35,7 +39,7 @@ struct BasstraControls
         return circuit == o.circuit && pickMetres == o.pickMetres && pick == o.pick
             && strumSeconds == o.strumSeconds && releaseNoise == o.releaseNoise
             && playerNoise == o.playerNoise && outputDecibels == o.outputDecibels
-            && lookahead == o.lookahead && amp == o.amp;
+            && lookahead == o.lookahead && stringAge == o.stringAge && amp == o.amp;
     }
 };
 
@@ -175,8 +179,13 @@ public:
     // fingerHeldShare) and the jack ran 2.9 dB hotter, -8.11 VU at 3.17 V, so
     // it takes 4.42 V, where typical playing reads -11.0 VU, peaking at
     // -3.2 dBFS, and the loudest -2.0 VU, peaking at -1.4 dBFS, 0.9 dB under
-    // the limiter.
-    static constexpr double voltsAtFullScale = 4.42;
+    // the limiter. 0.9.0's low E decaying sooner and the fingers reaching
+    // toward the neck at soft and ordinary strokes left typical playing
+    // -11.44 VU at 4.42 V, so it takes 4.19 V, where typical playing reads
+    // -11.00 VU, peaking at -2.81 dBFS, and the loudest -1.77 VU, peaking at
+    // -0.85 dBFS, 0.35 dB under the limiter (a hard stroke now plucks nearer
+    // the bridge).
+    static constexpr double voltsAtFullScale = 4.19;
     // The highest sample the output limiter lets through, of the host's
     // full scale: -0.5 dBFS.
     static constexpr double outputCeiling = 0.9440608762859234;
@@ -260,6 +269,10 @@ private:
         int string = 0;
         double fret = 0.0;
         double force = 0.0;
+        // strike: the force the key's velocity asks for (velocityForce),
+        // before the hand's scatter and the fingers' split; where the
+        // plucking hand reaches follows it (BasstraPerformer::strike).
+        double nominalForce = 0.0;
         double touchMetres = 0.0;
         double touchResistance = 0.0;
         double touchWidth = 0.0;
@@ -310,7 +323,9 @@ private:
     };
 
     double velocityForce(int velocity) const noexcept;
-    double releaseSeconds(int stringIndex, double force) const noexcept;
+    // muted: a dead or damped stroke's pad, at the time its thump was
+    // calibrated with (BasstraPerformer.cpp, mutedTipSeconds).
+    double releaseSeconds(int stringIndex, double force, bool muted = false) const noexcept;
     void startStroke() noexcept;
     bool playOnSoundingString(const Pending& p) noexcept;
     bool playHarmonic(const Pending& p, double force) noexcept;

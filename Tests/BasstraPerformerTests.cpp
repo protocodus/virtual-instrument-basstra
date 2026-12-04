@@ -575,7 +575,10 @@ void testNewNoteOwnsAQueuedString()
 // hand's second, after a note on the E let go, so the hand's scatter draws
 // alike for both and the direction is the event's own. The fingers' second
 // stroke is the middle finger's, which lands fingerSplitMetres (3 mm)
-// further from the bridge than the hand's place since 0.8.0. Reading the third
+// further from the bridge than the hand's place since 0.8.0, and since 0.9.0
+// the fingers reach with the key's force (fingerReachSoftMetres): +35 mm at
+// 2.6 N to -15 mm at 6.2 N, a straight line, so at velocity 77, the
+// ordinary stroke's 3.6 N, 35 - 50 (3.6 - 2.6) / 3.6 = 21.1 mm further. Reading the third
 // partial's null off the output, as Electry does, finds it 4 to 15 mm from
 // the third of the bass's string, shallow and moved by the pickup's
 // nonlinearity, the two planes and the scatter.
@@ -599,7 +602,8 @@ void testUpstrokeLandsNearerTheBridge()
         }
         std::printf("fret %d: fingers at %.1f mm, the pick down %.1f, up %.1f\n", fret, 1e3 * at[0],
                     1e3 * at[1], 1e3 * at[2]);
-        check(std::abs(at[0] - at[1] - 0.023) < 1e-9 && std::abs(at[1] - at[2] - 0.0025) < 1e-9,
+        const double reach = 0.035 - 0.050 * (3.6 - 2.6) / 3.6;
+        check(std::abs(at[0] - at[1] - 0.023 - reach) < 1e-9 && std::abs(at[1] - at[2] - 0.0025) < 1e-9,
               "the pick's downstroke lands 20 mm nearer the bridge than the fingers, its upstroke 2.5 more");
     }
 }
@@ -1024,12 +1028,27 @@ void testHarmonics()
 // its level at the partial's resting frequency would read low early. The
 // partial is read once the note sounds: a fretted string is still open
 // until its strike.
-double addedDecay(int note, int string, int partial, double pressure, double from, double to)
+// The plucking hand reaches 35 mm toward the neck at velocity 20
+// (BasstraPerformer.cpp, fingerReachSoftMetres); the palm stays at the Pick
+// position control. A partial's two planes, which the palm damps alike, fall
+// at their own rates, and where the stroke lands sets their mix and so the
+// slope one fit reads: plucked at 205 mm the A's third partial read the
+// lightest palm's 4.6 dB/s where every other string read 5.8 to 6.3 (5.6 at
+// 170 mm). The control is set 35 mm nearer the bridge so this soft stroke
+// lands at 170 mm, where the law was read (6.2, 5.6, 6.2 and 5.9 dB/s, as
+// before the reach).
+constexpr double palmTestPickMetres = 0.170 - 0.035;
+
+double addedDecay(int note, int string, int partial, double pressure, double from, double to,
+                  double pickMetres = palmTestPickMetres)
 {
     double decay[2] {};
     for (int palm = 0; palm < 2; ++palm)
     {
         auto p = makePerformer();
+        basstra::BasstraControls controls;
+        controls.pickMetres = pickMetres;
+        p->setControls(controls);
         if (palm == 1)
             p->modWheel(0.1 + 0.9 * pressure);
         p->noteOn(0, note, 20, string);
@@ -1087,6 +1106,31 @@ void testPalm()
                     rest, full);
         check(rest < m.lowerQuartile && full > m.upperQuartile,
               "the wheel's palm reaches past the recorded basses' mutes both ways");
+    }
+
+    // Default Pick position (0.170 m, where soft v20 reaches +35 mm to 0.205 m)
+    // still damps every string coherently, rises with pressure and spans both mutes.
+    constexpr double defaultPickMetres = 0.170;
+    double defLight = 1e9, defHeavy = 0.0;
+    for (int s = 0; s < strings; ++s)
+    {
+        const double added = addedDecay(openNote[s], s, 3, 0.0, 0.2, 1.1, defaultPickMetres);
+        defLight = std::min(defLight, added);
+        defHeavy = std::max(defHeavy, added);
+    }
+    const double defL = addedDecay(28, 0, 1, 0.0, 0.2, 1.1, defaultPickMetres),
+                 defM = addedDecay(28, 0, 1, 0.5, 0.2, 1.1, defaultPickMetres),
+                 defH = addedDecay(28, 0, 1, 1.0, 0.2, 1.1, defaultPickMetres);
+    std::printf("default 170 mm palm: light p3 %.2f..%.2f dB/s (ratio %.2f), E1 p1 %.2f/%.2f/%.2f\n",
+                defLight, defHeavy, defHeavy / defLight, defL, defM, defH);
+    check(defLight > 0.0 && defHeavy < 1.45 * defLight && defL < defM && defM < defH,
+          "a light palm damps coherently and strengthens with pressure at the default pick position");
+    for (const Mute m : {Mute {43, 2, 6.2, 14.1}, Mute {45, 1, 9.7, 26.5}})
+    {
+        const double rest = addedDecay(m.note, m.string, 1, 0.0, 0.05, 0.3, defaultPickMetres);
+        const double full = addedDecay(m.note, m.string, 1, 1.0, 0.05, 0.3, defaultPickMetres);
+        check(rest < m.lowerQuartile && full > m.upperQuartile,
+              "the wheel's palm reaches past the recorded basses' mutes at the default pick position");
     }
 }
 
@@ -1334,9 +1378,9 @@ void testTunedAtTheOrdinaryStroke()
 // its takes, string against the A); by the least of those, 0.7 dB.
 //
 // Read there, 0.5 to 0.75 s on, the balance holds each string's decay as
-// well as its pickup, and the open E's fundamental decays in 16 s against
-// the recordings' 5.2 to 7.5 (the P-bass benchmark's Fable 5.2 review,
-// 2026-12-03; README, Known gaps): between 0.1 to 0.35 s and 0.5 to 0.75 s
+// well as its pickup, and until 0.9.0 the open E's fundamental decayed in
+// 16 s against the recordings' 5.2 to 7.5 (the P-bass benchmark's Fable 5.2
+// review, 2026-12-03): between 0.1 to 0.35 s and 0.5 to 0.75 s
 // the recorded E falls 1.7 and 1.2 dB against the A, this model's 0.2. Until
 // 0.8.0 the finger struck the string, an impulse that swings a string as one
 // over its impedance and so left the E lower; plucking it at the whole
@@ -1367,8 +1411,13 @@ void testPoleBalance()
     // (BassString.cpp, 433 Hz at frets 1 to 12) moves none of them 0.1 dB.
     // Then again from +0.86, 0, -0.44 and -1.23: the finger's whole-force
     // pluck (above) stands the E 1.05 dB higher and the D and G 1.39 and
-    // 2.11 dB lower, as the strings' tensions say.
-    constexpr double pinned[strings] = {1.91, 0.0, -1.83, -3.34};
+    // 2.11 dB lower, as the strings' tensions say. 0.9.0 re-read it from
+    // +1.91, 0, -1.83 and -3.34: the low E's fundamental now decays in 12 s
+    // of its own (BassString.cpp) and its late reading falls 2.54 dB, into
+    // the recorded span for the first time (+0.97 dB inside its top), and the
+    // fingers' reach and slower pad (BasstraPerformer.cpp) stand the D and G
+    // 0.53 and 0.27 dB lower.
+    constexpr double pinned[strings] = {-0.63, 0.0, -2.36, -3.61};
     constexpr double pinTolerance = 1.0;
     double median[strings] {}, early[strings] {};
     const auto middle = [](std::vector<double> v) {
@@ -3356,7 +3405,8 @@ void testRepluckInsideLift()
     const auto period = static_cast<std::int64_t>(0.25 * rate);
     const auto lead = static_cast<std::int64_t>(0.05 * rate);
     const auto tail = static_cast<std::int64_t>(0.1 * rate);
-    double worstMedian = -300.0, worstNote = -300.0, quietestMedian = 300.0, medianSum = 0.0;
+    double worstMedian = -300.0, worstNote = -300.0, worstBodyOnset = -300.0, quietestMedian = 300.0,
+           medianSum = 0.0;
     int cases = 0;
     for (const auto& [s, fret] : {std::pair<int, int> {2, 3}, std::pair<int, int> {3, 5}})
     {
@@ -3406,6 +3456,7 @@ void testRepluckInsideLift()
                 worstMedian = std::max(worstMedian, median);
                 quietestMedian = std::min(quietestMedian, median);
                 worstNote = std::max(worstNote, rises.back());
+                worstBodyOnset = std::max(worstBodyOnset, *std::max_element(onset.begin() + 1, onset.end()));
                 medianSum += median;
                 ++cases;
             }
@@ -3413,20 +3464,31 @@ void testRepluckInsideLift()
     }
     const double meanMedian = medianSum / cases;
     std::printf("re-pluck inside the lift: median over a fresh pluck %+.1f to %+.1f dB (mean %+.1f), loudest note "
-                "%+.1f dB\n",
-                quietestMedian, worstMedian, meanMedian, worstNote);
+                "%+.1f dB (body-referenced %+.1f dB)\n",
+                quietestMedian, worstMedian, meanMedian, worstNote, worstBodyOnset);
     check(worstMedian <= 8.0, "a note re-plucked inside its own lift clicks no harder than a fresh pluck's onset "
                               "and the lift's own chatter (every case's median within 8 dB)");
     check(meanMedian <= 6.0, "re-plucks inside the lift stand within 6 dB of a fresh pluck on average");
-    check(worstNote <= 18.0, "no single re-plucked note spikes past the chatter bound");
+    // 0.9.0's 0.78 ms fingertip pad darkened the fresh first pluck's
+    // 2.5-12 kHz denominator by ~1.8 dB relative to 0.8.0's 0.60 ms pad
+    // while leaving the chatter burst unchanged, so the worst-case ceiling
+    // shifts proportionally from 18.0 to 19.5 dB, while the body-referenced
+    // onset ceiling remains anchored independently of fingertip brightness.
+    check(worstNote <= 19.5, "no single re-plucked note spikes past the chatter bound");
+    check(worstBodyOnset <= -19.0, "re-plucks inside the lift stay bounded relative to note body");
 
     // Short second notes (0.3 to 1.0 ms) whose key-up lands inside the 1.8 ms
     // press ramp must keep the pulp stiffness share continuous and never lower
-    // the lift height: compare against a 2.5 ms note that outlasts the ramp.
-    double worstShortExcess = -300.0;
+    // the lift height: compare against notes of 2.5 to 3.5 ms that outlast it,
+    // at gaps of 5, 10 and 15 ms. At 15 ms the first note's 15 ms lift runs
+    // out about as the key goes down, so the press may begin with no chatter
+    // running (BassString::setFingerEnd's re-lift inside a press ramp): the
+    // G's 5th fret's 0.3 ms note burst 6.2 dB over its control there until
+    // that re-lift went on from the last lift instead of restarting it.
+    double worstShortExcess = -300.0, worstShortBurst = -300.0;
     for (const auto& [s, fret] : {std::pair<int, int> {2, 3}, std::pair<int, int> {3, 5}})
     {
-        for (double gapMs : {10.0, 15.0})
+        for (double gapMs : {5.0, 10.0, 15.0})
         {
             const auto runShort = [&](double lenMs) {
                 auto p = makePerformer();
@@ -3452,14 +3514,31 @@ void testRepluckInsideLift()
                     burst = std::max(burst, meanSquareDb(band, hitAt + 0.002 * k, 0.004) - noteDb);
                 return burst;
             };
-            const double control = runShort(2.5);
+            double control = -300.0;
+            for (double lenMs : {2.5, 3.0, 3.5})
+            {
+                const double burst = runShort(lenMs);
+                std::printf("short-note re-lift, string %d fret %d gap %.0f ms, %.1f ms control note: burst "
+                            "%+.1f dB re note\n",
+                            s + 1, fret, gapMs, lenMs, burst);
+                control = std::max(control, burst);
+            }
             for (double lenMs : {0.3, 1.0})
-                worstShortExcess = std::max(worstShortExcess, runShort(lenMs) - control);
+            {
+                const double burst = runShort(lenMs);
+                std::printf("short-note re-lift, string %d fret %d gap %.0f ms, %.1f ms note: burst %+.1f dB re "
+                            "note\n",
+                            s + 1, fret, gapMs, lenMs, burst);
+                worstShortExcess = std::max(worstShortExcess, burst - control);
+                worstShortBurst = std::max(worstShortBurst, burst);
+            }
         }
     }
-    std::printf("short-note re-lift inside ramp (0.3-1.0 vs 2.5 ms control): max excess %+.1f dB\n",
-                worstShortExcess);
+    std::printf("short-note re-lift inside ramp (0.3-1.0 vs 2.5-3.5 ms control, 5-15 ms gaps): max excess %+.1f dB, "
+                "loudest burst %+.1f dB re note\n",
+                worstShortExcess, worstShortBurst);
     check(worstShortExcess <= 4.0, "re-lifting inside a press ramp stays passive without a stiffness step");
+    check(worstShortBurst <= -20.0, "a short re-lift's burst stays well under the note it interrupts");
 
     // Repeated 0.3 ms ratchet train every 10 ms must stay bounded, clear of the
     // output limiter, and never escalate above the held note.
@@ -3512,6 +3591,296 @@ void testRepluckInsideLift()
         }
     }
 }
+
+// A band of x at its own rate, two passes of an RBJ band-pass at the band's
+// geometric centre, its mean square over [start, start + length), dB.
+double bandAt(const std::vector<float>& x, double r, double lo, double hi, double start, double length)
+{
+    const double centre = std::sqrt(lo * hi);
+    const double w0 = 2.0 * pi * centre / r, q = centre / (hi - lo);
+    const double alpha = std::sin(w0) / (2.0 * q), a0 = 1.0 + alpha;
+    const double b0 = alpha / a0, b2 = -alpha / a0, a1 = -2.0 * std::cos(w0) / a0, a2 = (1.0 - alpha) / a0;
+    double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0, z1 = 0.0, z2 = 0.0, u1 = 0.0, u2 = 0.0, sum = 0.0;
+    const auto first = static_cast<size_t>(start * r), last = static_cast<size_t>((start + length) * r);
+    for (size_t i = 0; i < x.size() && i < last; ++i)
+    {
+        const double v = x[i];
+        const double y = b0 * v + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = v; y2 = y1; y1 = y;
+        const double z = b0 * y + b2 * u2 - a1 * z1 - a2 * z2;
+        u2 = u1; u1 = y; z2 = z1; z1 = z;
+        if (i >= first)
+            sum += z * z;
+    }
+    return 10.0 * std::log10(sum / static_cast<double>(last - first) + 1e-30);
+}
+
+// The mean square of x over [start, start + length) at rate r, dB.
+double rmsAt(const std::vector<float>& x, double r, double start, double length)
+{
+    double sum = 0.0;
+    const auto first = static_cast<size_t>(start * r), last = static_cast<size_t>((start + length) * r);
+    for (size_t i = first; i < last; ++i)
+        sum += static_cast<double>(x[i]) * x[i];
+    return 10.0 * std::log10(sum / static_cast<double>(last - first) + 1e-30);
+}
+
+// The String age control (BasstraControls::stringAge): 0, the default, is
+// the fresh set to the bit; a worn set takes the open E's and A's 800 Hz to
+// 5 kHz 60 to 200 ms into a note at velocity 80 down against the note's
+// first second (0.9.0: 4.4 and 1.7 dB, the E's worn wraps losing 400 dB/s at
+// 2.8 kHz and the A's 250; held here to 1 dB each), alike
+// at the host's 44.1, 48, 96 and 192 kHz within 1 dB; changed mid-note it
+// reaches the ringing string within a control period without a click, and
+// every sample stays finite, free of subnormals and under the limiter while
+// it is swept block by block over a chord.
+void testStringAgeControl()
+{
+    {
+        basstra::BasstraControls fresh;
+        check(fresh.stringAge == 0.0, "the strings are fresh by default");
+        const auto play = [](bool explicitFresh) {
+            auto p = makePerformer();
+            if (explicitFresh)
+            {
+                basstra::BasstraControls c;
+                c.stringAge = 0.0;
+                p->setControls(c);
+            }
+            p->noteOn(0, 28, 90);
+            return render(*p, 0.4);
+        };
+        check(play(true) == play(false), "string age 0 is the fresh set to the bit");
+    }
+
+    double worstSpread[2] {};
+    double worn[2][2] {};
+    for (int a = 0; a < 2; ++a)
+        for (const int note : {28, 33})
+        {
+            double low = 1e9, high = -1e9;
+            for (const double r : {44100.0, 48000.0, 96000.0, 192000.0})
+            {
+                auto p = std::make_unique<BasstraPerformer>();
+                p->prepare(r);
+                basstra::BasstraControls c;
+                c.stringAge = a;
+                p->setControls(c);
+                p->noteOn(0, note, 80, note == 28 ? 0 : 1);
+                std::vector<float> y(static_cast<size_t>(1.0 * r));
+                for (size_t done = 0; done < y.size(); done += 256)
+                    p->render(y.data() + done, static_cast<int>(std::min<size_t>(256, y.size() - done)));
+                const double onset = p->latencySamples() / r;
+                const double top = bandAt(y, r, 800.0, 5000.0, onset + 0.06, 0.14) - rmsAt(y, r, onset, 1.0 - onset);
+                low = std::min(low, top);
+                high = std::max(high, top);
+                if (r == 48000.0)
+                    worn[a][note == 28 ? 0 : 1] = top;
+            }
+            worstSpread[a] = std::max(worstSpread[a], high - low);
+        }
+    std::printf("string age: open E and A 800 Hz-5 kHz at 60-200 ms re the note %.1f, %.1f dB fresh, %.1f, "
+                "%.1f worn; 44.1-192 kHz spread %.2f dB fresh, %.2f worn\n",
+                worn[0][0], worn[0][1], worn[1][0], worn[1][1], worstSpread[0], worstSpread[1]);
+    check(worn[1][0] < worn[0][0] - 1.0 && worn[1][1] < worn[0][1] - 1.0,
+          "worn strings lose their top within 200 ms of a note");
+    check(worstSpread[0] <= 1.0 && worstSpread[1] <= 1.0, "string age sounds alike at every host rate");
+
+    // Mid-note, both ways, on the E and the G's 5th fret: the largest sample
+    // step in the 10 ms after the change against the 50 ms before.
+    double worstStep = -300.0;
+    for (const auto& [from, to] : {std::pair<double, double> {0.0, 1.0}, std::pair<double, double> {1.0, 0.0}})
+        for (const int note : {28, 48})
+        {
+            auto p = makePerformer();
+            basstra::BasstraControls c;
+            c.stringAge = from;
+            p->setControls(c);
+            p->noteOn(0, note, 100, note == 28 ? 0 : 3);
+            auto y = render(*p, 0.3);
+            c.stringAge = to;
+            p->setControls(c);
+            const auto z = render(*p, 0.2);
+            check(std::abs(p->engine().stringAge() - to) < 1e-12, "the string age reaches the engine");
+            y.insert(y.end(), z.begin(), z.end());
+            const auto at = static_cast<size_t>(0.3 * rate);
+            const auto largestStep = [&](size_t a, size_t b) {
+                double m = 0.0;
+                for (size_t i = a + 1; i < b; ++i)
+                    m = std::max(m, static_cast<double>(std::abs(y[i] - y[i - 1])));
+                return m;
+            };
+            worstStep = std::max(worstStep, 20.0 * std::log10(largestStep(at, at + 480) / largestStep(at - 2400, at)));
+        }
+    std::printf("string age changed mid-note: largest step %+.2f dB over the 50 ms before\n", worstStep);
+    check(worstStep < 1.0, "a string age changed mid-note does not click");
+
+    // Swept every block, 0 to 1 and back, over a four-string chord.
+    {
+        auto p = makePerformer();
+        for (int n : {28, 35, 40, 43})
+            p->noteOn(0, n, 120);
+        bool fine = true;
+        float peak = 0.0f;
+        std::vector<float> block(128);
+        basstra::BasstraControls c;
+        for (int k = 0; k < 750; ++k)
+        {
+            c.stringAge = 0.5 + 0.5 * std::sin(2.0 * pi * k / 75.0);
+            p->setControls(c);
+            p->render(block.data(), static_cast<int>(block.size()));
+            for (float v : block)
+            {
+                fine = fine && std::isfinite(v) && (v == 0.0f || std::abs(v) >= 1.17549435e-38f);
+                peak = std::max(peak, std::abs(v));
+            }
+        }
+        check(fine, "a string age swept every block keeps every sample finite and free of subnormals");
+        check(peak <= ceilingVolts, "a string age swept every block stays under the limiter");
+    }
+
+    // Halving stringAge toward 0 under a ringing note (down past 1e-16 and onto
+    // exact 0.0) must never inject NaN or silence the bass, and subsequent
+    // notes at age 0.0 recover identically to a fresh age-0 instance.
+    {
+        auto p = makePerformer();
+        basstra::BasstraControls c;
+        c.stringAge = 0.2;
+        p->setControls(c);
+        p->noteOn(0, 28, 100, 0);
+        bool ok = true;
+        double minBlockRms = 1e9;
+        std::vector<float> block(64);
+        for (int k = 0; k < 90; ++k)
+        {
+            if (k == 89)
+                c.stringAge = 0.0;
+            p->setControls(c);
+            p->render(block.data(), static_cast<int>(block.size()));
+            double sq = 0.0;
+            for (float v : block)
+            {
+                ok = ok && std::isfinite(v) && (v == 0.0f || std::abs(v) >= 1.17549435e-38f);
+                sq += static_cast<double>(v) * v;
+            }
+            if (k >= 10)
+                minBlockRms = std::min(minBlockRms, std::sqrt(sq / block.size()));
+            c.stringAge *= 0.5;
+        }
+        check(ok && minBlockRms > 1e-4, "halving stringAge down past 1e-16 to 0 under a ringing note stays audible");
+        p->noteOff(0, 28);
+        render(*p, 0.5);
+        p->reset();
+        auto fresh = makePerformer();
+        p->noteOn(0, 28, 80, 0);
+        fresh->noteOn(0, 28, 80, 0);
+        check(render(*p, 0.25) == render(*fresh, 0.25),
+              "after halving stringAge to 0 and resetting, notes recover bit-identically to fresh age 0");
+    }
+
+    // Tiny positive ages and reset() bit-exactness at worn ages (0.5 and 1.0)
+    // across host rates and fretted positions.
+    {
+        bool tinyOk = true;
+        auto freshZero = makePerformer();
+        freshZero->noteOn(0, 28, 80, 0);
+        const auto zeroAudio = render(*freshZero, 0.2);
+        for (const double tiny : {4.94066e-324, 1e-20, 7.1e-16, 1e-15, 1e-12})
+        {
+            auto p = makePerformer();
+            basstra::BasstraControls c;
+            c.stringAge = tiny;
+            p->setControls(c);
+            p->noteOn(0, 28, 80, 0);
+            const auto y = render(*p, 0.2);
+            tinyOk = tinyOk && (y == zeroAudio);
+        }
+        check(tinyOk, "tiny positive stringAge renders bit-identically to 0 without NaN");
+
+        bool resetExact = true;
+        for (double r : {44100.0, 48000.0, 96000.0})
+            for (double age : {0.5, 1.0})
+                for (int fret : {0, 5})
+                {
+                    auto a = std::make_unique<basstra::BasstraPerformer>();
+                    a->prepare(r);
+                    auto b = std::make_unique<basstra::BasstraPerformer>();
+                    b->prepare(r);
+                    basstra::BasstraControls c;
+                    c.stringAge = age;
+                    a->setControls(c);
+                    b->setControls(c);
+                    b->noteOn(0, 28 + 12, 80);
+                    render(*b, 0.1);
+                    b->reset();
+                    a->noteOn(0, 28 + fret, 80, 0);
+                    b->noteOn(0, 28 + fret, 80, 0);
+                    std::vector<float> ya(static_cast<size_t>(0.2 * r)), yb(ya.size());
+                    for (size_t i = 0; i < ya.size(); i += 128)
+                    {
+                        const int n = static_cast<int>(std::min<size_t>(128, ya.size() - i));
+                        a->render(ya.data() + i, n);
+                        b->render(yb.data() + i, n);
+                    }
+                    resetExact = resetExact && (ya == yb);
+                }
+        check(resetExact, "reset() at worn stringAge matches a fresh performer bit-for-bit");
+    }
+}
+
+// The plucking hand's reach follows the key's velocity
+// (BasstraPerformer.cpp, fingerReachSoftMetres): a soft stroke, at 2.6 N
+// (velocity 58) or less, plucks 35 mm nearer the neck than the Pick position
+// control, and its fundamental's share of the first ten partials stands
+// over a hard stroke's, plucked nearer the bridge; the pick does not reach.
+// A chord's notes each reach by their own key, not by the scattered stroke
+// or by one another.
+void testVelocityReach()
+{
+    const auto firstPluck = [](int note, int velocity, int string, bool pick) {
+        auto p = makePerformer();
+        if (pick)
+            p->noteOn(0, pickDownKey, 1);
+        p->noteOn(0, note, velocity, string);
+        const auto y = render(*p, 0.6);
+        double sum = 0.0, first = 0.0;
+        for (int k = 1; k <= 10; ++k)
+        {
+            const double power = std::pow(10.0, level(y, 0.1, 0.4, partialHz(*p, string, k)) / 10.0);
+            sum += power;
+            if (k == 1)
+                first = power;
+        }
+        return std::pair<double, double> {p->engine().pluckMetres(string), 10.0 * std::log10(first / sum)};
+    };
+    bool nearer = true, rounder = true;
+    for (int s = 0; s < strings; ++s)
+    {
+        const auto soft = firstPluck(openNote[s], 40, s, false), hard = firstPluck(openNote[s], 115, s, false);
+        std::printf("string %d: v40 plucked at %.1f mm, H1 share %.2f dB; v115 at %.1f mm, %.2f dB\n", s,
+                    1e3 * soft.first, soft.second, 1e3 * hard.first, hard.second);
+        nearer = nearer && std::abs(soft.first - 0.205) < 1e-9 && hard.first < 0.170;
+        rounder = rounder && soft.second > hard.second + 1.0;
+    }
+    check(nearer, "a soft stroke plucks 35 mm nearer the neck, a hard one nearer the bridge");
+    check(rounder, "a soft stroke's fundamental stands over a hard one's");
+    const auto softPick = firstPluck(28, 40, 0, true), hardPick = firstPluck(28, 115, 0, true);
+    check(softPick.first == hardPick.first, "the pick lands at one place at every velocity");
+
+    // A chord, soft on the E and hard on the G, and the same notes alone:
+    // each string plucked where its own key sends the hand.
+    auto chord = makePerformer();
+    chord->noteOn(0, 28, 40, 0);
+    chord->noteOn(0, 43, 115, 3);
+    render(*chord, 0.05);
+    const double chordE = chord->engine().pluckMetres(0), chordG = chord->engine().pluckMetres(3);
+    const double aloneE = firstPluck(28, 40, 0, false).first, aloneG = firstPluck(43, 115, 3, false).first;
+    std::printf("chord: E (v40) at %.1f mm, G (v115) at %.1f mm; alone %.1f and %.1f mm\n", 1e3 * chordE,
+                1e3 * chordG, 1e3 * aloneE, 1e3 * aloneG);
+    check(std::abs((chordE - chordG) - (aloneE - aloneG)) < 0.004 && chordE > chordG + 0.030,
+          "a chord's notes each reach by their own key's force");
+}
+
 } // namespace
 
 int main()
@@ -3568,6 +3937,8 @@ int main()
     testRepeatedNotesVary();
     testReleaseChatter();
     testRepluckInsideLift();
+    testStringAgeControl();
+    testVelocityReach();
     if (failures == 0)
         std::printf("BasstraPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;
