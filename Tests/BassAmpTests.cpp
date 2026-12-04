@@ -65,6 +65,7 @@ void testBitExactBypass()
     ref.prepare(kRate);
     auto c = p.controls();
     c.amp.on = false;
+    c.amp.cabinetOn = false;
     p.setControls(c);
 
     p.noteOn(0, 33, 100);
@@ -97,6 +98,7 @@ void testAmpModelsChannelsCabinetsAndMics()
         p.prepare(kRate);
         auto c = p.controls();
         c.amp.on = true;
+        c.amp.cabinetOn = true;
         c.amp.model = static_cast<BassAmpModel>(m);
         c.amp.channel = BassAmpChannel::Clean;
         c.amp.cabinet = static_cast<BassCabinetModel>(m);
@@ -128,6 +130,7 @@ void testAmpModelsChannelsCabinetsAndMics()
     dist.prepare(kRate);
     auto cd = dist.controls();
     cd.amp.on = true;
+    cd.amp.cabinetOn = true;
     cd.amp.channel = BassAmpChannel::Distortion;
     cd.amp.gain = 0.85;
     dist.setControls(cd);
@@ -147,6 +150,7 @@ void testGlitchFreeSwitchingAndRoomWake()
     p.prepare(kRate);
     auto ctl = p.controls();
     ctl.amp.on = true;
+    ctl.amp.cabinetOn = true;
     p.setControls(ctl);
     p.noteOn(0, 33, 95);
     std::vector<float> swL(4800), swR(4800);
@@ -159,7 +163,10 @@ void testGlitchFreeSwitchingAndRoomWake()
         ctl.amp.channel = static_cast<BassAmpChannel>((step + 1) % 3);
         ctl.amp.cabinet = static_cast<BassCabinetModel>((step + 2) % 3);
         if (step == 4)
+        {
             ctl.amp.on = false;
+            ctl.amp.cabinetOn = false;
+        }
         p.setControls(ctl);
         float prev = swL.back();
         p.render(swL.data(), swR.data(), 4800);
@@ -178,6 +185,7 @@ void testGlitchFreeSwitchingAndRoomWake()
     amp.prepare(kRate);
     BassAmpSettings ampS;
     ampS.on = true;
+    ampS.cabinetOn = true;
     ampS.model = BassAmpModel::TubeStudio;
     ampS.channel = BassAmpChannel::Clean;
     ampS.cabinet = BassCabinetModel::Cab115;
@@ -297,6 +305,7 @@ void testGainStagingAndOutputPlacement()
     // 1. outputDecibels runs AFTER amp (scaling final voltage without altering overdrive saturation)
     BasstraControls lowOut, highOut;
     lowOut.amp.on = true;
+    lowOut.amp.cabinetOn = true;
     lowOut.amp.model = BassAmpModel::RockStack;
     lowOut.amp.channel = BassAmpChannel::Overdrive;
     lowOut.amp.gain = 0.65;
@@ -328,12 +337,14 @@ void testGainStagingAndOutputPlacement()
     // 2. Amp channel levels stay near -11 VU without limiter slam
     BasstraControls cleanStudio;
     cleanStudio.amp.on = true;
+    cleanStudio.amp.cabinetOn = true;
     cleanStudio.amp.model = BassAmpModel::TubeStudio;
     cleanStudio.amp.channel = BassAmpChannel::Clean;
     cleanStudio.amp.cabinet = BassCabinetModel::Cab115;
 
     BasstraControls rockOd;
     rockOd.amp.on = true;
+    rockOd.amp.cabinetOn = true;
     rockOd.amp.model = BassAmpModel::RockStack;
     rockOd.amp.channel = BassAmpChannel::Overdrive;
     rockOd.amp.gain = 0.62;
@@ -364,6 +375,7 @@ void testMicVolumePanAndPhase()
         p.prepare(kRate);
         auto c = p.controls();
         c.amp.on = true;
+        c.amp.cabinetOn = true;
         c.amp.room = 0.0;
         c.amp.mics = mics;
         p.setControls(c);
@@ -403,6 +415,30 @@ void testMicVolumePanAndPhase()
     check(peakNull < 1e-4, "phase-inverted twin centered mics cancel out");
 }
 
+void testIndependentAmpAndCabinetModes()
+{
+    BasstraControls ampOnly;
+    ampOnly.amp.on = true;
+    ampOnly.amp.cabinetOn = false;
+    ampOnly.amp.model = BassAmpModel::TubeStudio;
+    ampOnly.amp.channel = BassAmpChannel::Clean;
+
+    BasstraControls cabOnly;
+    cabOnly.amp.on = false;
+    cabOnly.amp.cabinetOn = true;
+    cabOnly.amp.cabinet = BassCabinetModel::Cab810;
+    cabOnly.amp.mics[0] = {true, 5, 0.0, 0.03, 0.0, 1.0, -1.0, false};
+    cabOnly.amp.mics[1] = {true, 6, 0.04, 0.12, 0.2, 1.0, 1.0, false};
+
+    double ampPk = 0.0, cabPk = 0.0;
+    const double ampVu = vuReading300ms(ampOnly, ampPk);
+    const double cabVu = vuReading300ms(cabOnly, cabPk);
+    std::printf("Independent modes VU: ampOnly=%.2f VU (pk=%.2f dBFS), cabOnly=%.2f VU (pk=%.2f dBFS)\n",
+                ampVu, ampPk, cabVu, cabPk);
+    check(ampVu > -16.0 && ampVu < -5.0 && ampPk <= -0.4, "amp-only direct out tracks nominal level");
+    check(cabVu > -16.0 && cabVu < -5.0 && cabPk <= -0.4, "cab-only DI->cabinet tracks nominal level");
+}
+
 } // namespace
 
 int main()
@@ -412,6 +448,7 @@ int main()
     testGlitchFreeSwitchingAndRoomWake();
     testGainStagingAndOutputPlacement();
     testMicVolumePanAndPhase();
+    testIndependentAmpAndCabinetModes();
     if (failures == 0)
         std::printf("Basstra.BassAmp: all checks passed\n");
     return failures == 0 ? 0 : 1;

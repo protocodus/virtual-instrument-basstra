@@ -78,6 +78,7 @@ int main()
 
     BasstraControls ampRig;
     ampRig.amp.on = true;
+    ampRig.amp.cabinetOn = true;
     ampRig.amp.model = BassAmpModel::RockStack;
     ampRig.amp.channel = BassAmpChannel::Overdrive;
     ampRig.amp.cabinet = BassCabinetModel::Cab810;

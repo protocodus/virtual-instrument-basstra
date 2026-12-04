@@ -61,6 +61,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 c.circuit.volume = static_cast<double>(in.Scalar());
                 c.circuit.tone = static_cast<double>(in.Scalar());
                 c.amp.on = (in.Byte() & 1u) != 0;
+                c.amp.cabinetOn = (in.Byte() & 2u) != 0;
                 c.amp.model = static_cast<BassAmpModel>(in.Pick(5));
                 c.amp.channel = static_cast<BassAmpChannel>(in.Pick(5));
                 c.amp.cabinet = static_cast<BassCabinetModel>(in.Pick(5));

@@ -28,6 +28,7 @@ enum ParamIndex : std::size_t
     kStringAge,
     kLookahead,
     kAmpOn,
+    kCabOn,
     kAmpModel,
     kAmpChannel,
     kAmpCabinet,
@@ -96,6 +97,7 @@ public:
             {"stringAge", 0, 0.0f},
             {"lookahead", 2, 0.0f},
             {"ampOn", 2, 0.0f},
+            {"cabOn", 2, 0.0f},
             {"ampModel", 3, 0.0f},
             {"ampChannel", 3, 0.0f},
             {"ampCabinet", 3, 0.0f},
@@ -140,6 +142,7 @@ public:
         if (index == 1)
         {
             controls.amp.on = true;
+            controls.amp.cabinetOn = true;
             controls.amp.model = BassAmpModel::RockStack;
             controls.amp.channel = BassAmpChannel::Overdrive;
             controls.amp.cabinet = BassCabinetModel::Cab810;
@@ -148,6 +151,7 @@ public:
         else if (index == 2)
         {
             controls.amp.on = true;
+            controls.amp.cabinetOn = true;
             controls.amp.model = BassAmpModel::SolidPunch;
             controls.amp.cabinet = BassCabinetModel::Cab410;
             controls.amp.contour = 0.72;
@@ -170,6 +174,7 @@ public:
             case kStringAge: return static_cast<float>(controls.stringAge);
             case kLookahead: return controls.lookahead ? 1.0f : 0.0f;
             case kAmpOn: return controls.amp.on ? 1.0f : 0.0f;
+            case kCabOn: return controls.amp.cabinetOn ? 1.0f : 0.0f;
             case kAmpModel: return fromDiscrete(static_cast<int>(controls.amp.model), 3);
             case kAmpChannel: return fromDiscrete(static_cast<int>(controls.amp.channel), 3);
             case kAmpCabinet: return fromDiscrete(static_cast<int>(controls.amp.cabinet), 3);
@@ -215,6 +220,7 @@ public:
             case kStringAge: controls.stringAge = fromRange(n, 0.0, 1.0); break;
             case kLookahead: controls.lookahead = n >= 0.5f; break;
             case kAmpOn: controls.amp.on = n >= 0.5f; break;
+            case kCabOn: controls.amp.cabinetOn = n >= 0.5f; break;
             case kAmpModel: controls.amp.model = static_cast<BassAmpModel>(toDiscrete(n, 3)); break;
             case kAmpChannel: controls.amp.channel = static_cast<BassAmpChannel>(toDiscrete(n, 3)); break;
             case kAmpCabinet: controls.amp.cabinet = static_cast<BassCabinetModel>(toDiscrete(n, 3)); break;
@@ -314,7 +320,7 @@ public:
         Limits lim;
         lim.releaseSeconds = 2.6;
         const bool silentVol = c.values[kVolume] < 0.01f || c.base[kVolume] < 0.01f;
-        const bool silentMics = (c.values[kAmpOn] > 0.5f && c.values[kMic0On] < 0.5f && c.values[kMic1On] < 0.5f);
+        const bool silentMics = (c.values[kCabOn] > 0.5f && c.values[kMic0On] < 0.5f && c.values[kMic1On] < 0.5f);
         const bool silentAmpControls = c.values[kAmpOn] > 0.5f
             && (c.values[kAmpMaster] < 0.01f || c.values[kAmpGain] < 0.01f);
         if (silentVol || silentMics || silentAmpControls)
@@ -361,16 +367,20 @@ public:
                 r.reason = "Lookahead buffers subsequent incoming MIDI events";
                 return r;
             case kAmpModel:
+                r.with = {{kAmpOn, 1.0f}, {kCabOn, 1.0f}};
+                return r;
             case kAmpChannel:
-            case kAmpCabinet:
             case kAmpGain:
             case kAmpBass:
             case kAmpMiddle:
             case kAmpTreble:
             case kAmpContour:
             case kAmpMaster:
+                r.with = {{kAmpOn, 1.0f}};
+                return r;
+            case kAmpCabinet:
             case kAmpRoom:
-                r.with = {{kAmpOn, 1.0f}, {kMic0Dist, 0.35f}};
+                r.with = {{kCabOn, 1.0f}, {kMic0Dist, 0.35f}};
                 return r;
             case kMic0On:
             case kMic0Type:
@@ -381,10 +391,10 @@ public:
             case kMic0Pan:
             case kMic0Phase:
             case kMic1On:
-                r.with = {{kAmpOn, 1.0f}};
+                r.with = {{kCabOn, 1.0f}};
                 return r;
             case kMic1Type:
-                r.with = {{kAmpOn, 1.0f}, {kMic1On, 1.0f}, {kMic0On, 0.0f},
+                r.with = {{kAmpOn, 1.0f}, {kCabOn, 1.0f}, {kMic1On, 1.0f}, {kMic0On, 0.0f},
                           {kAmpChannel, 1.0f}, {kAmpCabinet, 1.0f}, {kAmpTreble, 1.0f}};
                 return r;
             case kMic1Pos:
@@ -393,7 +403,7 @@ public:
             case kMic1Vol:
             case kMic1Pan:
             case kMic1Phase:
-                r.with = {{kAmpOn, 1.0f}, {kMic1On, 1.0f}};
+                r.with = {{kCabOn, 1.0f}, {kMic1On, 1.0f}};
                 return r;
             default:
                 return r;

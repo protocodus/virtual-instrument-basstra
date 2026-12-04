@@ -50,6 +50,7 @@ struct BassMicPlacement
 struct BassAmpSettings
 {
     bool on = false;
+    bool cabinetOn = false;
     BassAmpModel model = BassAmpModel::TubeStudio;
     BassAmpChannel channel = BassAmpChannel::Clean;
     BassCabinetModel cabinet = BassCabinetModel::Cab115;
@@ -67,7 +68,7 @@ struct BassAmpSettings
 
     bool operator==(const BassAmpSettings& o) const noexcept
     {
-        return on == o.on && model == o.model && channel == o.channel
+        return on == o.on && cabinetOn == o.cabinetOn && model == o.model && channel == o.channel
             && cabinet == o.cabinet && gain == o.gain && bass == o.bass
             && middle == o.middle && treble == o.treble && contour == o.contour
             && master == o.master && room == o.room && mics == o.mics;

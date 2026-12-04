@@ -27,12 +27,14 @@ namespace rigs = protocodus::dsp::rigs;
 constexpr double referenceVoltsAtFullScale = 6.60;
 constexpr double fullScaleRatio = referenceVoltsAtFullScale / BasstraPerformer::voltsAtFullScale;
 constexpr rigs::AmpStageConfig kStageConfig {
-    0.72 * fullScaleRatio,  // ampVoltsPerInput
-    0.288 / fullScaleRatio, // outputVoltsPerPascal (aligns Clean 115/810/410 & OD/Dist to DI -11 VU)
+    0.72 * fullScaleRatio,   // ampVoltsPerInput
+    0.288 / fullScaleRatio,  // outputVoltsPerPascal (aligns Clean 115/810/410 & OD/Dist to DI -11 VU)
     true,  // useCabinetNormalization (1x15/8x10/4x10)
     0.0,   // warmSeconds (immediate fade-in from cold bypass)
     0.01,  // fadeSeconds (10 ms glitch-free bypass & mode crossfade)
-    0.015  // controlSmoothSeconds (15 ms continuous pot & tone-stack slewing)
+    0.015, // controlSmoothSeconds (15 ms continuous pot & tone-stack slewing)
+    0.44 / fullScaleRatio,   // directOutPerSpeakerVolt (Amp Direct Out aligned to DI)
+    0.90 * fullScaleRatio    // directCabinetVoltsPerInput (DI -> Cabinet drive aligned to DI)
 };
 
 rigs::Amp toStageAmp(BassAmpModel m) noexcept
@@ -83,6 +85,7 @@ rigs::AmpStageSettings toStageSettings(const BassAmpSettings& s) noexcept
 {
     rigs::AmpStageSettings out {};
     out.on = s.on;
+    out.cabinetOn = s.cabinetOn;
     out.amp = toStageAmp(s.model);
     out.cabinet = toStageCabinet(s.cabinet);
     const int ch = static_cast<int>(s.channel);
@@ -107,6 +110,7 @@ BassAmpSettings fromStageSettings(const rigs::AmpStageSettings& s) noexcept
 {
     BassAmpSettings out {};
     out.on = s.on;
+    out.cabinetOn = s.cabinetOn;
     out.model = fromStageAmp(s.amp);
     out.channel = static_cast<BassAmpChannel>(math::Clamp(s.controls.channel, 0, 2));
     out.cabinet = fromStageCabinet(s.cabinet);
