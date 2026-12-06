@@ -1,6 +1,7 @@
 #include "BassCircuit.h"
 
 #include "DspCompatibility.h"
+#include "ProtocodusDSP/Circuits/LinearCircuit.h"
 
 #include <cmath>
 
@@ -159,8 +160,7 @@ void exponential(const Matrix& a, Matrix& out) noexcept
 
 double BassCircuit::audioTaper(double rotation) noexcept
 {
-    rotation = rotation < 0.0 ? 0.0 : (rotation > 1.0 ? 1.0 : rotation);
-    return (std::pow(81.0, rotation) - 1.0) / 80.0;
+    return protocodus::dsp::circuits::TaperFraction(protocodus::dsp::circuits::Taper::Audio, rotation);
 }
 
 void BassCircuit::prepare(double sampleRate) noexcept

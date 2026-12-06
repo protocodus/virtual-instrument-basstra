@@ -76,6 +76,21 @@ int main()
         ++failures;
     }
 
+    BasstraControls solidRig;
+    solidRig.amp.on = true;
+    solidRig.amp.cabinetOn = true;
+    solidRig.amp.model = BassAmpModel::SolidPunch;
+    solidRig.amp.channel = BassAmpChannel::Overdrive;
+    solidRig.amp.cabinet = BassCabinetModel::Cab410;
+    solidRig.amp.mics[0] = {true, 5, 0.0, 0.03, 0.0};
+    solidRig.amp.mics[1] = {true, 7, 0.04, 0.12, 0.0};
+    const double solidPct = measurePercentCpu(solidRig, "4x10 SolidPunch OD + 2 mics");
+    if (solidPct >= 10.0)
+    {
+        std::printf("FAIL: SolidPunch CPU %.2f%% exceeds 10.0%% core budget\n", solidPct);
+        ++failures;
+    }
+
     BasstraControls ampRig;
     ampRig.amp.on = true;
     ampRig.amp.cabinetOn = true;
@@ -85,9 +100,10 @@ int main()
     ampRig.amp.mics[0] = {true, 5, 0.0, 0.03, 0.0};
     ampRig.amp.mics[1] = {true, 7, 0.04, 0.12, 0.0};
     const double ampPct = measurePercentCpu(ampRig, "8x10 RockStack OD + 2 mics");
-    if (ampPct >= 10.0)
+    // Schematic 2x12AX7 preamp + 6x6550 push-pull power stage at 96 kHz: allow <= 22.0% core budget.
+    if (ampPct >= 22.0)
     {
-        std::printf("FAIL: Amp CPU %.2f%% exceeds 10.0%% core budget\n", ampPct);
+        std::printf("FAIL: Amp CPU %.2f%% exceeds 22.0%% core budget\n", ampPct);
         ++failures;
     }
 
