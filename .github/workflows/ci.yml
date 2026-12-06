@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: recursive
           persist-credentials: false
 
       - name: Install Ninja
@@ -54,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: recursive
           persist-credentials: false
 
       - name: Configure, build and run the unit tier
@@ -68,6 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: recursive
           persist-credentials: false
 
       - name: Configure
@@ -89,6 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: recursive
           persist-credentials: false
 
       # Clang's sanitizer and libFuzzer runtimes ship in libclang-rt-18-dev.
