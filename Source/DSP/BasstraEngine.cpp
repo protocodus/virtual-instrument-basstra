@@ -1,15 +1,16 @@
 #include "BasstraEngine.h"
 
-#include "DspCompatibility.h"
+#include "ProtocodusDSP/Math/Builtins.h"
+#include "ProtocodusDSP/Math/FastMath.h"
 
-#include <algorithm>
-#include <cmath>
+#include <array>
 
 namespace basstra
 {
 namespace
 {
-constexpr double pi = 3.14159265358979323846;
+namespace math = protocodus::dsp::math;
+constexpr double pi = math::kPi;
 
 // The split coil's halves, centred under their strings at their distances
 // from the saddle: the E and A half 149 mm and the D and G half 124 mm. On
@@ -47,7 +48,7 @@ double fluxSlope(double gap) noexcept
     constexpr double length = 0.01298, radius = 0.00277;
     const auto term = [](double x) {
         const double base = radius * radius + x * x;
-        return (x * x + 3.0 * radius * radius) / (3.0 * base * std::cbrt(base));
+        return (x * x + 3.0 * radius * radius) / (3.0 * base * math::Cbrt(base));
     };
     return term(gap + length) - term(gap);
 }
@@ -242,18 +243,6 @@ constexpr double oversampleBelowHz = 64000.0;
 // 19 kHz. It delays the jack by 15.5 of the host's samples, 0.35 ms there.
 constexpr double halfbandBeta = 6.76;
 
-double besselI0(double x) noexcept
-{
-    double sum = 1.0, term = 1.0;
-    for (int k = 1; k < 100 && term > 1e-15 * sum; ++k)
-    {
-        const double h = x / (2.0 * k);
-        term *= h * h;
-        sum += term;
-    }
-    return sum;
-}
-
 } // namespace
 
 double BasstraEngine::coilMetres(int stringIndex) noexcept
@@ -288,9 +277,9 @@ std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
     {
         BassBridge alone;
         alone.setPress(stringIndex, fretPressMetres + actionStretchMetres(fret));
-        const double sharp = std::sqrt(alone.tensionRatio(stringIndex));
+        const double sharp = math::Sqrt(alone.tensionRatio(stringIndex));
         // openMetres - setback * w = y puts this fret on its tempered pitch.
-        const double w = std::pow(2.0, fret / 12.0) / sharp;
+        const double w = math::Pow(2.0, fret / 12.0) / sharp;
         const double y = length / sharp;
         n += 1.0;
         sw += w;
@@ -325,7 +314,7 @@ std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 double BasstraEngine::restPitch(int stringIndex) noexcept
 {
     constexpr double flatCents[stringCount] = {2.34, 2.09, 1.54, 1.72};
-    return std::pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
+    return math::Pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
 void BasstraEngine::prepare(double sampleRate) noexcept
@@ -368,19 +357,23 @@ void BasstraEngine::prepare(double sampleRate) noexcept
         placeOnNeck(s);
     {
         const double centre = 2.0 * halfbandPairs - 1.0;
+        const double i0Beta = math::BesselI0(halfbandBeta);
         double sum = 0.0;
+        std::array<double, halfbandPairs> outerToInner {};
         for (int j = 0; j < halfbandPairs; ++j)
         {
             const double n = 2.0 * j + 1.0;
             const double r = n / centre;
             const double tap = ((j & 1) != 0 ? -1.0 : 1.0) / (pi * n)
-                * besselI0(halfbandBeta * std::sqrt(1.0 - r * r)) / besselI0(halfbandBeta);
-            halfband[static_cast<size_t>(j)] = static_cast<float>(tap);
+                * math::BesselI0(halfbandBeta * math::Sqrt(1.0 - r * r)) / i0Beta;
+            outerToInner[static_cast<size_t>(halfbandPairs - 1 - j)] = tap;
             sum += tap;
         }
         // The pairs carry the other half of the gain at DC.
-        for (float& tap : halfband)
-            tap = static_cast<float>(tap * 0.25 / sum);
+        for (double& tap : outerToInner)
+            tap *= 0.25 / sum;
+        decimator.LoadOuterToInnerTaps(outerToInner, 0.5);
+        decimator.SetQuietBypass(true, 0.0);
     }
     reset();
 }
@@ -402,9 +395,7 @@ void BasstraEngine::reset() noexcept
     }
     neck.reset();
     circuit.reset();
-    jackHistory.fill(0.0f);
-    jackWrite = 0;
-    jackQuiet = halfbandHistory;
+    decimator.Reset();
     phase = 0;
 }
 
@@ -445,7 +436,7 @@ double BasstraEngine::actionMetres(double fret) noexcept
 {
     constexpr double atFirst = 0.0006, atSeventeenth = 6.0 / 64.0 * 0.0254;
     const auto fromNut = [](double f) {
-        return BassString::scaleMetres * (1.0 - std::pow(2.0, -f / 12.0));
+        return BassString::scaleMetres * (1.0 - math::Pow(2.0, -f / 12.0));
     };
     return atFirst + (atSeventeenth - atFirst) * (fromNut(fret) - fromNut(1.0))
         / (fromNut(17.0) - fromNut(1.0));
@@ -457,9 +448,9 @@ double BasstraEngine::actionStretchMetres(double fret) noexcept
         return 0.0;
     const double length = BassString::scaleMetres;
     const double nut = actionMetres(0.0), saddle = actionMetres(1e9);
-    const double toFret = length * (1.0 - std::pow(2.0, -fret / 12.0));
-    return std::hypot(toFret, nut) + std::hypot(length - toFret, saddle)
-        - std::hypot(length, saddle - nut);
+    const double toFret = length * (1.0 - math::Pow(2.0, -fret / 12.0));
+    return math::Hypot(toFret, nut) + math::Hypot(length - toFret, saddle)
+        - math::Hypot(length, saddle - nut);
 }
 
 void BasstraEngine::setFret(int stringIndex, double fret, bool glide) noexcept
@@ -550,7 +541,7 @@ void BasstraEngine::setMasterTune(double pitchRatio) noexcept
 
 void BasstraEngine::setStringAge(double age) noexcept
 {
-    const double safe = std::isfinite(age) ? std::min(std::max(age, 0.0), 1.0) : 0.0;
+    const double safe = math::IsFinite(age) ? math::Clamp(age, 0.0, 1.0) : 0.0;
     if (safe == strings[0].stringAge())
         return;
     for (BassString& string : strings)
@@ -573,7 +564,7 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
     // the poles; how far for a given bend is Electry's estimate for its
     // guitar, which the bass keeps (README, Known gaps).
     const double r = fixedBridge.bendRatio(stringIndex);
-    const double lateralMetres = 0.0022 * std::sqrt(std::min(r * r - 1.0, 1.0));
+    const double lateralMetres = 0.0022 * math::Sqrt(math::Min(r * r - 1.0, 1.0));
     const double fret = pending[static_cast<size_t>(stringIndex)].fret;
     const double speaking = fretMetres(stringIndex, fret);
     // The string runs straight from the saddle to the crown of the fret that
@@ -590,13 +581,13 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
     for (int c = 0; c < coilCount; ++c)
     {
         const double x = coilMetres(stringIndex);
-        const double share = speaking > 0.0 ? std::min(x / speaking, 1.0) : 0.0;
+        const double share = speaking > 0.0 ? math::Min(x / speaking, 1.0) : 0.0;
         constexpr float invPoleSteps = 1.0f / 80.0f;
         const float bend = static_cast<float>(lateralMetres * share / fluxStepMetres);
         bendOffset[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
             = 0.5f * bend * bend * invPoleSteps;
         const double raised = fret >= gapSetFret ? 0.0
-            : (end - saddle) * share + saddle * std::min(x / setSpeaking, 1.0);
+            : (end - saddle) * share + saddle * math::Min(x / setSpeaking, 1.0);
         gapSteps[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
             = static_cast<float>((gapMetres(stringIndex) + raised) / fluxStepMetres);
     }
@@ -606,7 +597,7 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
     }
     else
     {
-        const double obsFret = fret <= 15.0 ? 20.0 : std::min(20.0, fret + 2.0);
+        const double obsFret = fret <= 15.0 ? 20.0 : math::Min(20.0, fret + 2.0);
         const double obsMetres = fretMetres(stringIndex, obsFret);
         const double relief = fret <= 0.0 ? openReliefMetres : frettedReliefMetres;
         // A fretted string runs straight from the crown that stops it
@@ -793,7 +784,7 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         {
             const float v = taps[static_cast<size_t>(c)];
             const float u = alongTop[static_cast<size_t>(c)];
-            quiet = quiet && scalarAbs(v) < quietVelocity && scalarAbs(u) < quietVelocity;
+            quiet = quiet && math::Abs(v) < quietVelocity && math::Abs(u) < quietVelocity;
             float& y = swing[k][static_cast<size_t>(c)];
             float& x = swingTop[k][static_cast<size_t>(c)];
             y = y * swingLeak + v;
@@ -827,7 +818,7 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         // Asked last: a sounding string is rarely quiet at every coil, and
         // isDriven reads several of the string's fields.
         quiet = quiet && !strings[k].isDriven();
-        quietSamples[k] = quiet ? std::min(quietSamples[k] + 1, quietLimit[k]) : 0;
+        quietSamples[k] = quiet ? math::Min(quietSamples[k] + 1, quietLimit[k]) : 0;
     }
 }
 
@@ -838,8 +829,6 @@ double BasstraEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
 
 void BasstraEngine::process(float* jackVolts, int samples) noexcept
 {
-    constexpr int mask = halfbandHistory - 1;
-    constexpr int centre = 2 * halfbandPairs - 1;
     for (int i = 0; i < samples; ++i)
     {
         if (phase == 0)
@@ -858,35 +847,15 @@ void BasstraEngine::process(float* jackVolts, int samples) noexcept
         {
             float emf[coilCount] {};
             stepStrings(emf);
-            const float s = static_cast<float>(stepCircuit(emf));
-            sub[k] = s;
-            jackWrite = (jackWrite + 1) & mask;
-            jackHistory[static_cast<size_t>(jackWrite)] = s;
-            jackHistory[static_cast<size_t>(jackWrite + halfbandHistory)] = s;
+            sub[k] = static_cast<float>(stepCircuit(emf));
         }
-        if (sub[0] == 0.0f && sub[1] == 0.0f)
+        if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1]))
         {
-            if (jackQuiet < halfbandHistory)
-                jackQuiet += 2;
-            if (jackQuiet >= halfbandHistory)
-            {
-                jackVolts[i] = 0.0f;
-                continue;
-            }
+            decimator.Reset();
+            jackVolts[i] = sub[0] + sub[1];
+            continue;
         }
-        else
-            jackQuiet = 0;
-        int middle = (jackWrite - centre) & mask;
-        if (middle < centre)
-            middle += halfbandHistory;
-        const float* const hPtr = jackHistory.data() + middle;
-        float y = 0.5f * hPtr[0];
-        for (int j = 0; j < halfbandPairs; ++j)
-        {
-            const int offset = 2 * j + 1;
-            y += halfband[static_cast<size_t>(j)] * (hPtr[offset] + hPtr[-offset]);
-        }
-        jackVolts[i] = y;
+        jackVolts[i] = decimator.Decimate(sub[0], sub[1]);
     }
 }
 

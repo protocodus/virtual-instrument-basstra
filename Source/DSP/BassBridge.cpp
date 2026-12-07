@@ -1,12 +1,12 @@
 #include "BassBridge.h"
 
-#include <cmath>
+#include "ProtocodusDSP/Math/Builtins.h"
 
 namespace basstra
 {
 namespace
 {
-constexpr double pi = 3.14159265358979323846;
+constexpr double pi = protocodus::dsp::math::kPi;
 constexpr double inch = 0.0254;
 constexpr int count = BassBridge::stringCount;
 
