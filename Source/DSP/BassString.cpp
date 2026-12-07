@@ -3,9 +3,7 @@
 #include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
-#if !defined(__GNUC__) && !defined(__clang__)
 #include "ProtocodusDSP/Math/Simd.h"
-#endif
 
 #if defined(__GNUC__) || defined(__clang__)
 #define BASSTRA_FORCE_INLINE __attribute__((always_inline)) inline
@@ -20,30 +18,11 @@ namespace
 namespace math = protocodus::dsp::math;
 namespace filters = protocodus::dsp::filters;
 
-#if defined(__GNUC__) || defined(__clang__)
-// Packed 2-lane float vector without ProtocodusDSP/Math/Simd.h's per-op
-// KeepFloat2Width asm barriers, which block FMA/scheduling in BassString's
-// sample loop and fail Basstra.CpuBudget (22.77-23.13% vs 22.0% ceiling on
-// 8x10 RockStack OD + 2 mics at 48 kHz; this type measures 20.71-21.21%
-// against a 21.78% baseline). Kept at alignof == 4 for Rack.
-struct alignas(4) Float2
-{
-    typedef float Lanes __attribute__((vector_size(8)));
-    Lanes v;
-
-    BASSTRA_FORCE_INLINE static Float2 Splat(float x) noexcept { return Float2 { Lanes { x, x } }; }
-    BASSTRA_FORCE_INLINE static Float2 Of(float a, float b) noexcept { return Float2 { Lanes { a, b } }; }
-    BASSTRA_FORCE_INLINE float operator[](int i) const noexcept { return v[i]; }
-    BASSTRA_FORCE_INLINE Float2 operator+(Float2 o) const noexcept { return Float2 { v + o.v }; }
-    BASSTRA_FORCE_INLINE Float2 operator-(Float2 o) const noexcept { return Float2 { v - o.v }; }
-    BASSTRA_FORCE_INLINE Float2 operator*(Float2 o) const noexcept { return Float2 { v * o.v }; }
-    BASSTRA_FORCE_INLINE Float2& operator+=(Float2 o) noexcept { v += o.v; return *this; }
-    BASSTRA_FORCE_INLINE Float2& operator-=(Float2 o) noexcept { v -= o.v; return *this; }
-} __attribute__((packed, aligned(4)));
+// Barrier-free 2-lane float vector (alignof == 4) from ProtocodusDSP,
+// avoiding KeepFloat2Width inline-asm barriers (~13% CPU regression in
+// BassString's sample loop) while keeping SSE/NEON alignment safe on x86_64.
+using Float2 = math::Float2Fast;
 static_assert(sizeof(Float2) == 8 && alignof(Float2) == 4, "Float2 ABI");
-#else
-using math::Float2;
-#endif
 
 constexpr double pi = math::kPi;
 // Young's modulus of the strings' steel.
@@ -642,6 +621,7 @@ void BassString::reset() noexcept
     lifted = false;
     openJoinPending = false;
     openJoinWaitRemaining = 0;
+    openJoinFadeRemaining = 0;
     openJoinDrainRemaining = 0;
     fingerEnd = 0.0f;
     fingerReflection = fingerReflectionTarget = -1.0f;
@@ -781,6 +761,7 @@ void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
     {
         openJoinPending = false;
         openJoinWaitRemaining = 0;
+        openJoinFadeRemaining = 0;
         openJoinDrainRemaining = 0;
     }
     fingerEnd = lifted ? static_cast<float>((kilogramsPerSecond - z) / (kilogramsPerSecond + z)) : 0.0f;
@@ -811,10 +792,12 @@ void BassString::beginOpenJoin(double tensionRatio) noexcept
         fingerReflectionTarget = 0.0f;
         fingerRampRemaining = liftRampSamples;
         fingerReflectionStep = (fingerReflectionTarget - fingerReflection) / static_cast<float>(fingerRampRemaining);
+        openJoinFadeRemaining = liftRampSamples;
         openJoinDrainRemaining = liftRampSamples + static_cast<int>(math::Ceil(loopDelay)) + 16;
     }
     else
     {
+        openJoinFadeRemaining = 0;
         openJoinDrainRemaining = 0;
     }
 }
@@ -831,10 +814,13 @@ void BassString::stepOpenJoin() noexcept
             fingerReflectionTarget = 0.0f;
             fingerRampRemaining = liftRampSamples;
             fingerReflectionStep = (fingerReflectionTarget - fingerReflection) / static_cast<float>(fingerRampRemaining);
+            openJoinFadeRemaining = liftRampSamples;
             openJoinDrainRemaining = liftRampSamples + static_cast<int>(math::Ceil(loopDelay)) + 16;
         }
         return;
     }
+    if (openJoinFadeRemaining > 0)
+        --openJoinFadeRemaining;
     if (openJoinDrainRemaining > 0 && --openJoinDrainRemaining == 0)
         finishOpenJoin();
 }
@@ -844,6 +830,7 @@ void BassString::finishOpenJoin() noexcept
     const double ratio = openJoinTensionRatio;
     openJoinPending = false;
     openJoinWaitRemaining = 0;
+    openJoinFadeRemaining = 0;
     openJoinDrainRemaining = 0;
     lifted = false;
     chattering = false;
@@ -1160,6 +1147,7 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
         }
         openJoinPending = false;
         openJoinWaitRemaining = 0;
+        openJoinFadeRemaining = 0;
         openJoinDrainRemaining = 0;
     }
     else if (newFret == 0.0 && !glide && tuned && fret > 0.0 && lifted
@@ -2409,7 +2397,12 @@ float BassString::arrive() noexcept
     // Scaled by the period, the bleed takes w / 4 a second on every note,
     // which damps the loop critically: the slope goes in about 0.1 s without
     // swinging back, and those notes stray 0.06 to 0.18 dB.
-    const float meanBleed = dcBleed * static_cast<float>(historyLength);
+    // Fade the saddle DC bleed to zero over Basstra's 1.8 ms lift ramp and hold
+    // it off until finishOpenJoin() settles, avoiding a step when rejoining open.
+    const float openJoinFade = !openJoinPending ? 1.0f
+        : (openJoinWaitRemaining > 0 ? 1.0f
+                                     : static_cast<float>(openJoinFadeRemaining) / static_cast<float>(liftRampSamples));
+    const float meanBleed = openJoinFade * dcBleed * static_cast<float>(historyLength);
     const float invLength = historyLength > 0 ? 1.0f / static_cast<float>(historyLength) : 0.0f;
     {
         const Float2 mean = Float2::Of(static_cast<float>(poles.historySum),

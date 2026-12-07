@@ -11,6 +11,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1697,6 +1698,99 @@ void testStringAgeAutomation()
     check(tuned, "a string age changed mid-note keeps the note's pitch");
 }
 
+// Releasing a fretted note toward an open string triggers openJoinPending and
+// smoothly fades the string-end DC bleed over the 1.8 ms lift without a step
+// click before draining to open rest.
+void testOpenJoinFade()
+{
+    constexpr double rate = 48000.0;
+    const auto band2to8k = [](const std::vector<float>& buf, int start, int len) {
+        double sum = 0.0;
+        const int bins = 12;
+        for (int b = 0; b < bins; ++b)
+        {
+            const double hz = 2000.0 + (6000.0 * b) / (bins - 1);
+            double c = 0.0, s = 0.0;
+            for (int i = 0; i < len; ++i)
+            {
+                const double w = 0.5 - 0.5 * std::cos(2.0 * pi * (i + 0.5) / len);
+                const double ph = 2.0 * pi * hz * i / rate;
+                const double v = static_cast<double>(buf[static_cast<size_t>(start + i)]) * w;
+                c += v * std::cos(ph);
+                s += v * std::sin(ph);
+            }
+            sum += (c * c + s * s) / std::max(1, len * len);
+        }
+        return 10.0 * std::log10(std::max(sum, 1e-30));
+    };
+
+    auto string = makeString(rate, 0, 5.0);
+    string->pluck(1.5, 0.17, 0.0011);
+    const auto before = run(*string, rate, 0.12);
+    const double pre2to8k = band2to8k(before, static_cast<int>(0.090 * rate), static_cast<int>(0.025 * rate));
+
+    string->setDamper(1, string->fretMetres(5.0) + 0.006, 2.0, 0.025);
+    string->setFingerEnd(1.5);
+    run(*string, rate, 0.035);
+
+    string->setTuning(0.0, 1.0, false);
+    check(string->isJoiningOpen(), "releasing a lifted fretted note toward open starts open-join drain");
+    const auto during = run(*string, rate, 0.100);
+    check(!string->isJoiningOpen(), "open-join drain finishes cleanly to open string");
+
+    bool finite = true;
+    for (float s : during)
+        finite = finite && std::isfinite(s);
+    double worstLeave = -300.0;
+    for (int off = 0; off <= static_cast<int>(0.075 * rate); off += 240)
+        worstLeave = std::max(worstLeave, band2to8k(during, off, static_cast<int>(0.020 * rate)));
+    std::printf("open-join fade: pre 2-8k=%.1f dB, worst leave=%.1f dB\n", pre2to8k, worstLeave);
+    check(finite, "open-join fade drain produces finite samples");
+    check(worstLeave < pre2to8k - 10.0,
+          "open-join fade drain avoids a 2-8 kHz release step click");
+
+    // Re-plucking as an open string settles accurately at the open pitch.
+    string->setDamper(1, 0.0, 0.0);
+    string->setFingerEnd(0.0);
+    string->pluck(lightNewtons, 0.17, 0.0011);
+    const auto openRing = run(*string, rate, 0.25);
+    const double openHz = BassString::construction(0).openHz;
+    const double peak = peakFrequency(openRing, rate, 0.02, 0.18, openHz, 3.0);
+    check(std::abs(1200.0 * std::log2(peak / openHz)) < 1.0,
+          "re-plucking after open-join fade rings in tune at the open fundamental");
+
+    // Undamped immediate open-join while DC mean is large: after the 1.8 ms
+    // fade ramp finishes (and before finishOpenJoin settles), meanBleed is
+    // faded to 0 so the remaining passive drain carries far less low-frequency
+    // DC bleed residual than an unfaded bleed would inject.
+    auto direct = makeString(rate, 3, 12.0, 0.002);
+    direct->pluck(3.0, 0.17, 0.0011);
+    run(*direct, rate, 0.015);
+    direct->setFingerEnd(1.5);
+    direct->setTuning(0.0, 1.0, false);
+    check(direct->isJoiningOpen(), "immediate open release starts open-join fade");
+    const auto immediateDrain = run(*direct, rate, 0.015);
+    check(!direct->isJoiningOpen(), "immediate open-join drain finishes");
+    // Lift fade takes 1.8 ms (~86 samples); loop delay for G fret 12 is ~5.1 ms (~245 samples),
+    // so during ~[5.2 ms, 6.3 ms] any arriving fret-end wave has left and only bridge DC bleed
+    // could remain if openJoinFade had not zeroed meanBleed.
+    // After the 1.8 ms fade ramp finishes, openJoinFade zeroes meanBleed for
+    // the rest of the passive drain before finishOpenJoin settles. Without the
+    // fade, DC bleed injects ~-5.0e-3 mean over 5-7.2 ms; with it, |mean| drops
+    // more than twenty-fold (~2.2e-4).
+    const auto sliceMean = [&](int a, int b) {
+        double sum = 0.0;
+        for (int i = a; i < b; ++i)
+            sum += static_cast<double>(immediateDrain[static_cast<size_t>(i)]);
+        return sum / static_cast<double>(b - a);
+    };
+    const double mean1 = sliceMean(static_cast<int>(0.002 * rate), static_cast<int>(0.005 * rate));
+    const double mean2 = sliceMean(static_cast<int>(0.005 * rate), static_cast<int>(0.0072 * rate));
+    std::printf("open-join undamped drain means: 2-5ms=%.6e 5-7.2ms=%.6e\n", mean1, mean2);
+    check(std::abs(mean2) < 1.0e-3,
+          "open-join fade suppresses DC bleed during the post-lift drain");
+}
+
 } // namespace
 
 int main()
@@ -1739,6 +1833,7 @@ int main()
     testResetBitExactness();
     testPalmTuning();
     testPickApertureAndFleshCurve();
+    testOpenJoinFade();
     if (failures == 0)
         std::printf("BassString: all checks passed\n");
     return failures == 0 ? 0 : 1;

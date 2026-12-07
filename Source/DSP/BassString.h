@@ -496,6 +496,7 @@ private:
     int damperRampSamples = 48;
     bool openJoinPending = false;
     int openJoinWaitRemaining = 0;
+    int openJoinFadeRemaining = 0;
     int openJoinDrainRemaining = 0;
     // The lifting finger's chatter (setFingerEnd): how far the end has
     // swung toward the fret it leaves and how fast it moved last sample, how

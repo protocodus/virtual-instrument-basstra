@@ -531,6 +531,8 @@ void BasstraEngine::liftFromFret(int stringIndex, double kilogramsPerSecond, dou
 
 void BasstraEngine::setMasterTune(double pitchRatio) noexcept
 {
+    // Clamp finite master tuning within +/- 2 octaves; fall back to concert on non-finite.
+    pitchRatio = math::IsFinite(pitchRatio) ? math::Clamp(pitchRatio, 0.25, 4.0) : 1.0;
     if (pitchRatio == masterTune)
         return;
     masterTune = pitchRatio;
@@ -808,7 +810,7 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
             // and one far off as at the table's end.
             float d = gapSteps[k][static_cast<size_t>(c)] - dy - inPlaneHeard * dx
                 + bendOffset[k][static_cast<size_t>(c)];
-            d = d < 0.0f ? 0.0f : (d > fluxTableSize - 1.001f ? fluxTableSize - 1.001f : d);
+            d = !(d >= 0.0f) ? 0.0f : (d > fluxTableSize - 1.001f ? fluxTableSize - 1.001f : d);
             const int i = static_cast<int>(d);
             const float t = d - static_cast<float>(i);
             const float slope = fluxTable[static_cast<size_t>(i)]
@@ -852,7 +854,7 @@ void BasstraEngine::process(float* jackVolts, int samples) noexcept
         if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1]))
         {
             decimator.Reset();
-            jackVolts[i] = sub[0] + sub[1];
+            jackVolts[i] = 0.0f;
             continue;
         }
         jackVolts[i] = decimator.Decimate(sub[0], sub[1]);

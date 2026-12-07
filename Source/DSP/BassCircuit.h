@@ -1,6 +1,6 @@
 #pragma once
 
-#include <array>
+#include "ProtocodusDSP/Circuits/StateSpaceCircuit.h"
 
 namespace basstra
 {
@@ -90,15 +90,9 @@ public:
 private:
     void updateCoefficients() noexcept;
 
-    double samplePeriod = 1.0 / 48000.0;
+    double sampleRate = 48000.0;
     Controls current;
-    // x[n+1] = phi x[n] + previousInput u[n] + currentInput u[n+1]
-    std::array<double, stateCount * stateCount> phi {};
-    std::array<double, stateCount> previousInput {};
-    std::array<double, stateCount> currentInput {};
-    std::array<double, stateCount> state {};
-    double lastInput = 0.0;
-    bool idle = true;
+    protocodus::dsp::circuits::StateSpaceCircuit<stateCount, inputCount, 1> solver;
 };
 
 } // namespace basstra

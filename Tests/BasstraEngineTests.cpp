@@ -10,6 +10,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -757,6 +758,62 @@ void testCoilPickOverlapAndOpenJoinPluck()
           "open pluck during open-join wait keeps full fundamental energy");
 }
 
+void testNonFiniteGuards()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    // Test at 48 kHz (2x oversampled so the halfband decimator runs).
+    auto engine = makeEngine(48000.0);
+    const double expectedOpenHz = BasstraEngine::restPitch(0) * BassString::construction(0).openHz;
+
+    engine->setMasterTune(nan);
+    render(*engine, 0.01);
+    check(std::isfinite(engine->fundamentalHz(0))
+              && std::abs(1200.0 * std::log2(engine->fundamentalHz(0) / expectedOpenHz)) < 1e-6,
+          "setMasterTune(NaN) falls back cleanly to concert tuning");
+    engine->setMasterTune(inf);
+    render(*engine, 0.01);
+    check(std::isfinite(engine->fundamentalHz(0))
+              && std::abs(1200.0 * std::log2(engine->fundamentalHz(0) / expectedOpenHz)) < 1e-6,
+          "setMasterTune(+Inf) falls back cleanly without producing Inf/NaN pitch");
+    engine->setMasterTune(100.0);
+    render(*engine, 0.01);
+    check(std::isfinite(engine->fundamentalHz(0))
+              && std::abs(1200.0 * std::log2(engine->fundamentalHz(0) / (4.0 * expectedOpenHz))) < 1e-2,
+          "setMasterTune clamps finite out-of-range ratios to 4.0");
+    engine->setMasterTune(1.0);
+    render(*engine, 0.01);
+
+    engine->setStringAge(nan);
+    engine->setBend(0, nan);
+    engine->setControls({nan, inf});
+    engine->pluck(0, nan, 0.17, 0.0011);
+
+    const auto badBlock = render(*engine, 0.05);
+    bool allZeroFinite = true;
+    for (float s : badBlock)
+        allZeroFinite = allZeroFinite && std::isfinite(s) && s == 0.0f;
+    check(allZeroFinite, "engine outputs silence under non-finite pluck and controls");
+
+    engine->reset();
+    engine->setControls({1.0, 1.0});
+    engine->setFret(0, 0.0);
+    engine->setBend(0, 1.0);
+    engine->setDamper(0, 1, 0.0, 0.0);
+    engine->pluck(0, 1.5, 0.17, 0.0011);
+    const auto recovered = render(*engine, 0.25);
+    bool recoveredFinite = true;
+    double peak = 0.0;
+    for (float s : recovered)
+    {
+        recoveredFinite = recoveredFinite && std::isfinite(s);
+        peak = std::max(peak, static_cast<double>(std::abs(s)));
+    }
+    check(recoveredFinite && peak > 1e-3,
+          "oversampled engine and decimator recover to clean finite signal after non-finite controls");
+}
+
 } // namespace
 
 int main()
@@ -777,6 +834,7 @@ int main()
     testLateralBendPoleFlux();
     testBendGeometryLifecycle();
     testCoilPickOverlapAndOpenJoinPluck();
+    testNonFiniteGuards();
     if (failures == 0)
         std::printf("BasstraEngine: all checks passed\n");
     return failures == 0 ? 0 : 1;

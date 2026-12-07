@@ -1,7 +1,6 @@
 #include "BassCircuit.h"
 
 #include "ProtocodusDSP/Circuits/LinearCircuit.h"
-#include "ProtocodusDSP/Circuits/StateSpaceCircuit.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 
 namespace basstra
@@ -9,16 +8,20 @@ namespace basstra
 namespace
 {
 namespace math = protocodus::dsp::math;
-namespace circuits = protocodus::dsp::circuits;
 
-// The augmented system [x; u; du] that integrates a linearly interpolated
-// input exactly: its exponential over one sample carries phi and both input
-// matrices.
-constexpr int augmentedSize
-    = BassCircuit::stateCount + 2 * BassCircuit::inputCount;
-using Matrix = std::array<double, augmentedSize * augmentedSize>;
+double sanitizeClamped(double value, double low, double high, double fallback) noexcept
+{
+    return math::IsFinite(value) ? math::Clamp(value, low, high) : fallback;
+}
 
-constexpr int n = augmentedSize;
+// Clamp host/oversampled rates to a finite physical safety envelope (8 kHz to
+// 1.536 MHz, falling back to 44.1 kHz if non-finite or non-positive).
+double sanitizeSampleRate(double rate) noexcept
+{
+    if (!math::IsFinite(rate) || rate <= 0.0)
+        return 44100.0;
+    return math::Clamp(rate, 8000.0, 1536000.0);
+}
 
 } // namespace
 
@@ -27,26 +30,27 @@ double BassCircuit::audioTaper(double rotation) noexcept
     return protocodus::dsp::circuits::TaperFraction(protocodus::dsp::circuits::Taper::Audio, rotation);
 }
 
-void BassCircuit::prepare(double sampleRate) noexcept
+void BassCircuit::prepare(double rate) noexcept
 {
-    samplePeriod = 1.0 / sampleRate;
+    sampleRate = sanitizeSampleRate(rate);
     updateCoefficients();
     reset();
 }
 
 void BassCircuit::setControls(const Controls& controls) noexcept
 {
-    if (controls == current)
+    Controls sanitized = controls;
+    sanitized.volume = sanitizeClamped(controls.volume, 0.0, 1.0, 1.0);
+    sanitized.tone = sanitizeClamped(controls.tone, 0.0, 1.0, 1.0);
+    if (sanitized == current)
         return;
-    current = controls;
+    current = sanitized;
     updateCoefficients();
 }
 
 void BassCircuit::reset() noexcept
 {
-    state.fill(0.0);
-    lastInput = 0.0;
-    idle = true;
+    solver.Reset();
 }
 
 void BassCircuit::updateCoefficients() noexcept
@@ -70,67 +74,34 @@ void BassCircuit::updateCoefficients() noexcept
     nodeX[2] = toneConductance / total;
     nodeX[3] = topConductance / total;
 
-    double a[stateCount][stateCount] {};
+    double a[stateCount * stateCount] {};
     // A branch of conductance g from node X into a capacitor C.
     const auto feedFromX = [&](int row, double g, double c) {
         for (int j = 0; j < stateCount; ++j)
-            a[row][j] += g * nodeX[j] / c;
-        a[row][row] -= g / c;
+            a[row * stateCount + j] += g * nodeX[j] / c;
+        a[row * stateCount + row] -= g / c;
     };
     const double coilImpedance = math::Sqrt(coilHenries / coilFarads);
-    a[0][0] = -coilOhms / coilHenries;
-    a[0][1] = -coilImpedance / coilHenries;
-    a[1][0] = 1.0 / (coilImpedance * coilFarads);
-    a[1][1] -= 1.0 / (eddyOhms * coilFarads);
+    a[0 * stateCount + 0] = -coilOhms / coilHenries;
+    a[0 * stateCount + 1] = -coilImpedance / coilHenries;
+    a[1 * stateCount + 0] = 1.0 / (coilImpedance * coilFarads);
+    a[1 * stateCount + 1] -= 1.0 / (eddyOhms * coilFarads);
     feedFromX(1, coilConductance, coilFarads);
     feedFromX(2, toneConductance, toneFarads);
     feedFromX(3, topConductance, cableFarads);
-    a[3][3] -= groundConductance / cableFarads;
+    a[3 * stateCount + 3] -= groundConductance / cableFarads;
 
-    Matrix augmented {};
-    const double h = samplePeriod;
-    for (int row = 0; row < stateCount; ++row)
-        for (int column = 0; column < stateCount; ++column)
-            augmented[row * n + column] = a[row][column] * h;
-    augmented[0 * n + stateCount] = h * coilImpedance / coilHenries;
-    augmented[stateCount * n + stateCount + inputCount] = 1.0;
-
-    Matrix e {};
-    circuits::MatrixExpPade13<augmentedSize> pade;
-    if (!pade.Compute(augmented.data(), e.data()))
+    const double b[stateCount] = {coilImpedance / coilHenries, 0.0, 0.0, 0.0};
+    if (!solver.Discretize(sampleRate, a, b, stateCount, inputCount, 1))
         return;
-    for (int row = 0; row < stateCount; ++row)
-    {
-        for (int column = 0; column < stateCount; ++column)
-            phi[static_cast<size_t>(row * stateCount + column)] = e[row * n + column];
-        const double level = e[row * n + stateCount];
-        const double ramp = e[row * n + stateCount + inputCount];
-        previousInput[static_cast<size_t>(row)] = level - ramp;
-        currentInput[static_cast<size_t>(row)] = ramp;
-    }
+
+    const double c[stateCount] = {0.0, 0.0, 0.0, 1.0};
+    solver.SetOutputMatrices(c, nullptr);
 }
 
 double BassCircuit::process(double coil) noexcept
 {
-    if (idle && coil == 0.0)
-        return 0.0;
-    std::array<double, stateCount> next {};
-    bool zeroAll = coil == 0.0;
-    for (int row = 0; row < stateCount; ++row)
-    {
-        double sum = 0.0;
-        for (int column = 0; column < stateCount; ++column)
-            sum += phi[static_cast<size_t>(row * stateCount + column)] * state[static_cast<size_t>(column)];
-        sum += previousInput[static_cast<size_t>(row)] * lastInput
-            + currentInput[static_cast<size_t>(row)] * coil;
-        // A rung-down network reaches exactly zero, so it can rest.
-        next[static_cast<size_t>(row)] = math::Abs(sum) < 1e-30 ? 0.0 : sum;
-        zeroAll = zeroAll && next[static_cast<size_t>(row)] == 0.0;
-    }
-    state = next;
-    lastInput = coil;
-    idle = zeroAll;
-    return state[3];
+    return solver.Process(math::IsFinite(coil) ? coil : 0.0);
 }
 
 } // namespace basstra

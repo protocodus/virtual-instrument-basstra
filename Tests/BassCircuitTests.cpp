@@ -12,6 +12,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 namespace
@@ -240,6 +241,34 @@ void testDeterminism()
           "the same input gives the same bits");
 }
 
+void testNonFiniteInputs()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    BassCircuit circuit;
+    circuit.prepare(nan);
+    BassCircuit::Controls controls;
+    controls.volume = nan;
+    controls.tone = -inf;
+    circuit.setControls(controls);
+
+    bool allFinite = true;
+    for (int i = 0; i < 64; ++i)
+    {
+        const double x = (i == 0) ? nan : ((i == 1) ? inf : ((i == 2) ? -inf : 0.5));
+        const double y = circuit.process(x);
+        allFinite = allFinite && std::isfinite(y);
+    }
+    check(allFinite, "circuit sanitizes non-finite rate, controls, and inputs without NaN/Inf state");
+
+    circuit.prepare(96000.0);
+    circuit.setControls({1.0, 1.0});
+    const double finiteOut = circuit.process(1.0);
+    check(std::isfinite(finiteOut) && std::abs(finiteOut) > 1e-6,
+          "circuit recovers cleanly to normal response after non-finite inputs");
+}
+
 } // namespace
 
 int main()
@@ -252,6 +281,7 @@ int main()
     testKnobs();
     testMovingControls();
     testDeterminism();
+    testNonFiniteInputs();
     if (failures == 0)
         std::printf("BassCircuit: all checks passed\n");
     return failures == 0 ? 0 : 1;

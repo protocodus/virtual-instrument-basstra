@@ -54,7 +54,8 @@ void BassBridge::setBend(int stringIndex, double pitchRatio) noexcept
 {
     if (stringIndex < 0 || stringIndex >= count)
         return;
-    bend[static_cast<size_t>(stringIndex)] = pitchRatio > 1.0 ? pitchRatio : 1.0;
+    bend[static_cast<size_t>(stringIndex)]
+        = protocodus::dsp::math::IsFinite(pitchRatio) && pitchRatio > 1.0 ? pitchRatio : 1.0;
     solveString(stringIndex);
 }
 
@@ -62,7 +63,8 @@ void BassBridge::setPress(int stringIndex, double metres) noexcept
 {
     if (stringIndex < 0 || stringIndex >= count)
         return;
-    press[static_cast<size_t>(stringIndex)] = metres > 0.0 ? metres : 0.0;
+    press[static_cast<size_t>(stringIndex)]
+        = protocodus::dsp::math::IsFinite(metres) && metres > 0.0 ? metres : 0.0;
     solveString(stringIndex);
 }
 

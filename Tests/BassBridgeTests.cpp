@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace
 {
@@ -109,6 +110,28 @@ void testPress()
     }
 }
 
+void testNonFiniteInputs()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    BassBridge bridge;
+    for (int s = 0; s < count; ++s)
+    {
+        bridge.setBend(s, nan);
+        bridge.setPress(s, inf);
+        check(std::isfinite(bridge.tensionRatio(s)) && bridge.tensionRatio(s) == 1.0,
+              "non-finite bend and press sanitize to rest tension");
+        bridge.setBend(s, -inf);
+        bridge.setPress(s, -nan);
+        check(std::isfinite(bridge.tensionRatio(s)) && bridge.tensionRatio(s) == 1.0,
+              "negative non-finite bend and press sanitize to rest tension");
+    }
+    bridge.setBend(0, 1.1);
+    bridge.setPress(0, 20e-6);
+    check(std::isfinite(bridge.tensionRatio(0)) && bridge.tensionRatio(0) > 1.2,
+          "bridge recovers cleanly for finite controls after non-finite inputs");
+}
+
 } // namespace
 
 int main()
@@ -117,6 +140,7 @@ int main()
     testStiffness();
     testBends();
     testPress();
+    testNonFiniteInputs();
     if (failures == 0)
         std::printf("BassBridge: all checks passed\n");
     return failures == 0 ? 0 : 1;

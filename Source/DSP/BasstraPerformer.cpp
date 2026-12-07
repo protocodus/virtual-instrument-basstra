@@ -756,15 +756,12 @@ constexpr double maximumFingerBend = 4.0;
 // the level it sets). The portfolio's look-ahead peak limiter (OutputStage.h)
 // holds the output at or under outputCeiling there, with no distortion:
 // Electry's owner asked for headroom without clipping (2026-11-23).
-constexpr double jackToHost = 1.0 / BasstraPerformer::voltsAtFullScale;
-// The shared limiter's ceiling is -1.5 dBFS. Electry's owner asked for
+// The shared limiter's default ceiling is -1.5 dBFS. Electry's owner asked for
 // ordinary playing at -11 VU with the limiter left out of it (2026-11-25),
 // which needs the ceiling at -0.5 dBFS: the bass's ordinary fingered notes
-// peak 9.6 dB over their reading, at -1.4 dBFS (BasstraLevels). A
-// limiter's gain depends only on its input over its ceiling, so the signal
-// goes through it that much lower and comes back up.
-constexpr float jackToLimiter =
-    static_cast<float>(jackToHost * protocodus::OutputStage<1>::kCeiling / BasstraPerformer::outputCeiling);
+// peak 9.6 dB over their reading, at -1.4 dBFS (BasstraLevels). Configuring
+// LimiterSettings::ceiling directly in volts avoids pre/post rescaling and
+// any 1-ULP post-division overshoot.
 
 // The string's wave impedance at standard tension, kg/s.
 double impedance(int s) noexcept
@@ -867,7 +864,9 @@ void BasstraPerformer::prepare(double rate)
     pullRelease = -math::Expm1(-controlSeconds / 0.010);
     guitar->prepare(rate);
     amp->prepare(rate);
-    limiter.Prepare(rate, {}, protocodus::kTruePeakLimiter);
+    protocodus::LimiterSettings limiterSettings = protocodus::kTruePeakLimiter;
+    limiterSettings.ceiling = static_cast<float>(BasstraPerformer::voltsAtFullScale * BasstraPerformer::outputCeiling);
+    limiter.Prepare(rate, {}, limiterSettings);
     reset();
     setControls(current);
 }
@@ -3008,11 +3007,10 @@ void BasstraPerformer::render(float* left, float* right, int samples) noexcept
         {
             // The limiter runs on every sample, silence included, so its
             // delay line stays one look-ahead long.
-            std::array<float, 2> frame {outL[i] * outGain * jackToLimiter,
-                                        outR[i] * outGain * jackToLimiter};
+            std::array<float, 2> frame {outL[i] * outGain, outR[i] * outGain};
             limiter.Process(frame);
-            outL[i] = frame[0] / jackToLimiter;
-            outR[i] = frame[1] / jackToLimiter;
+            outL[i] = frame[0];
+            outR[i] = frame[1];
         }
         done += n;
         now += chunk;
