@@ -1791,6 +1791,73 @@ void testOpenJoinFade()
           "open-join fade suppresses DC bleed during the post-lift drain");
 }
 
+void testNonFiniteAndInvalidSetters()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    // Unprepared string: characteristicImpedance == 0 and spec == nullptr.
+    {
+        BassString raw;
+        raw.setDamper(0, 0.10, 2.0, 0.02);
+        raw.setTuning(5.0, 1.0);
+        check(raw.impedance() == 0.0, "unprepared setDamper/setTuning return safely without NaN");
+    }
+
+    // Invalid prepare rates and updateSamples <= 0 sanitize to 44100 Hz and rampSamples >= 1.
+    for (double badRate : {nan, inf, -inf, 0.0, -48000.0})
+    {
+        BassString s;
+        s.prepare(badRate, 0, 0);
+        s.setTaps({bridgeMetres});
+        s.pluck(0.5, pickMetres, 0.001);
+        const auto out = run(s, 44100.0, 0.05);
+        bool finite = true;
+        float peak = 0.0f;
+        for (float v : out)
+        {
+            finite = finite && std::isfinite(v);
+            peak = std::max(peak, std::abs(v));
+        }
+        check(finite && peak > 1e-5f, "prepare sanitizes non-finite/non-positive rates and updateSamples <= 0");
+    }
+
+    // Invalid setTuning and setDamper inputs stay finite and bounded, then recover.
+    BassString str;
+    str.prepare(48000.0, 0, 32);
+    str.setTaps({bridgeMetres});
+    str.setTuning(nan, inf, false);
+    check(std::isfinite(str.fundamentalHz()) && str.fundamentalHz() > 0.0
+              && std::isfinite(str.impedance()) && str.impedance() > 0.0,
+          "setTuning(NaN, Inf) stays finite and positive");
+    str.setTuning(-inf, -5.0, true);
+    check(std::isfinite(str.fundamentalHz()) && str.fundamentalHz() > 0.0,
+          "setTuning(-Inf, -5.0, glide) clamps cleanly");
+    str.setDamper(0, nan, inf, -inf);
+    str.setDamper(1, -1.0, nan, 10.0);
+    str.pluck(0.5, pickMetres, 0.001);
+    const auto badOut = run(str, 48000.0, 0.05);
+    bool allFinite = true;
+    for (float v : badOut)
+        allFinite = allFinite && std::isfinite(v);
+    check(allFinite, "string stays finite under NaN/Inf/out-of-range tuning and damper setters");
+
+    str.reset();
+    str.setDamper(0, 0.0, 0.0, 0.0);
+    str.setDamper(1, 0.0, 0.0, 0.0);
+    str.setTuning(0.0, 1.0, false);
+    str.pluck(0.5, pickMetres, 0.001);
+    const auto goodOut = run(str, 48000.0, 0.05);
+    double peak = 0.0;
+    bool recFinite = true;
+    for (float v : goodOut)
+    {
+        recFinite = recFinite && std::isfinite(v);
+        peak = std::max(peak, static_cast<double>(std::abs(v)));
+    }
+    check(recFinite && peak > 1e-4, "string recovers cleanly after invalid setter inputs");
+}
+
 } // namespace
 
 int main()
@@ -1834,6 +1901,7 @@ int main()
     testPalmTuning();
     testPickApertureAndFleshCurve();
     testOpenJoinFade();
+    testNonFiniteAndInvalidSetters();
     if (failures == 0)
         std::printf("BassString: all checks passed\n");
     return failures == 0 ? 0 : 1;

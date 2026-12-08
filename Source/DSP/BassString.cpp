@@ -1,9 +1,11 @@
 #include "BassString.h"
 
+#include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
 #include "ProtocodusDSP/Math/Simd.h"
+#include "ProtocodusDSP/Oscillators/Blep.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define BASSTRA_FORCE_INLINE __attribute__((always_inline)) inline
@@ -204,6 +206,18 @@ double clamp(double value, double low, double high) noexcept
     if (!(value >= low))
         return low;
     return value > high ? high : value;
+}
+
+double sanitizeClamped(double value, double low, double high, double fallback) noexcept
+{
+    return math::IsFinite(value) ? math::Clamp(value, low, high) : fallback;
+}
+
+double sanitizeSampleRate(double rate) noexcept
+{
+    if (!math::IsFinite(rate) || rate <= 0.0)
+        return 44100.0;
+    return math::Clamp(rate, 8000.0, 384000.0);
 }
 
 } // namespace
@@ -538,8 +552,8 @@ BassString::LoopTap BassString::loopTapAt(double position) noexcept
 
 void BassString::prepare(double rate, int stringIndex, int updateSamples) noexcept
 {
-    sampleRate = rate;
-    rampSamples = updateSamples;
+    sampleRate = sanitizeSampleRate(rate);
+    rampSamples = updateSamples < 1 ? 1 : updateSamples;
     spec = &construction(stringIndex);
 
     designedLossShare = -1.0;
@@ -1129,6 +1143,10 @@ double BassString::fretMetres(double fret) const noexcept
 
 void BassString::setTuning(double newFret, double tensionRatio, bool glide) noexcept
 {
+    if (spec == nullptr)
+        return;
+    newFret = sanitizeClamped(newFret, -12.0, 36.0, 0.0);
+    tensionRatio = sanitizeClamped(tensionRatio, 0.1, 16.0, 1.0);
     // BasstraEngine restates every string's tuning whenever the bridge moves,
     // which a bend on any one string does each control period. Asked again
     // for what it last set, once its ramp has finished and its rails stand
@@ -1432,9 +1450,10 @@ void BassString::setDamper(int damper, double metresFromBridge, double kilograms
 {
     if (damper < 0 || damper >= damperCount)
         return;
-    dampers[static_cast<size_t>(damper)].metres = metresFromBridge;
-    dampers[static_cast<size_t>(damper)].resistance = kilogramsPerSecond;
-    dampers[static_cast<size_t>(damper)].width = widthMetres;
+    Damper& d = dampers[static_cast<size_t>(damper)];
+    d.metres = sanitizeClamped(metresFromBridge, 0.0, 2.0, 0.0);
+    d.resistance = sanitizeClamped(kilogramsPerSecond, 0.0, 1.0e6, 0.0);
+    d.width = sanitizeClamped(widthMetres, 0.0, 1.0, 0.0);
     placeDampers();
     if (damper == 0 && tuned)
         updateDamperTuning();
@@ -1549,6 +1568,8 @@ void BassString::placeDampers() noexcept
 
 void BassString::placeDampers(double lastUsable) noexcept
 {
+    if (spec == nullptr || !(characteristicImpedance > 0.0))
+        return;
     const double z = characteristicImpedance;
     const double usable = lastUsable < 1.0 ? 1.0 : lastUsable;
     const bool sounding = tuned && (isDriven() || historySquares > 1e-15);
@@ -1909,18 +1930,7 @@ float BassString::rubbing() noexcept
         // polyBLEP at the crest.
         const double dt = increment < 0.5 ? increment : 0.5;
         if (dt > 0.0)
-        {
-            if (rubPhase < dt)
-            {
-                const double t = rubPhase / dt;
-                saw -= t + t - t * t - 1.0;
-            }
-            else if (rubPhase > 1.0 - dt)
-            {
-                const double t = (rubPhase - 1.0) / dt;
-                saw -= t * t + t + t + 1.0;
-            }
-        }
+            saw -= protocodus::dsp::oscillators::PolyBlep<double>(rubPhase, dt);
         const double sawTerm = ridgeDepth * speed / (speed + ridgeSpeed) * saw;
         if (increment > 0.35)
         {
@@ -2209,13 +2219,10 @@ void BassNeck::prepare(double sampleRate) noexcept
     for (size_t k = 0; k < modes.size(); ++k)
     {
         const Resonance& mode = resonances[k];
-        const double w = 2.0 * pi * mode.hz;
-        const double c = w / math::Tan(w / (2.0 * sampleRate));
-        const double bandwidth = w / mode.q;
-        const double a0 = c * c + bandwidth * c + w * w;
-        modes[k].numerator = static_cast<float>(bandwidth * c / a0);
-        modes[k].a1 = static_cast<float>((2.0 * w * w - 2.0 * c * c) / a0);
-        modes[k].a2 = static_cast<float>((c * c - bandwidth * c + w * w) / a0);
+        const filters::Biquad res = filters::DesignResonator(mode.hz, mode.q, 1.0, sampleRate);
+        modes[k].numerator = static_cast<float>(res.b0);
+        modes[k].a1 = static_cast<float>(res.a1);
+        modes[k].a2 = static_cast<float>(res.a2);
     }
     dirty = true;
     reset();

@@ -1,5 +1,6 @@
 #include "BasstraPerformer.h"
 
+#include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
 
@@ -822,8 +823,8 @@ double logBetween(double low, double high, double u) noexcept
 
 // Minimum jerk: where a hand moving from 0 to 1 over u in [0, 1] is, and its
 // speed over the mean.
-double reach(double u) noexcept { return u * u * u * (10.0 - 15.0 * u + 6.0 * u * u); }
-double reachSpeed(double u) noexcept { return 30.0 * u * u * (1.0 - u) * (1.0 - u); }
+double reach(double u) noexcept { return protocodus::dsp::control::QuinticStep(u); }
+double reachSpeed(double u) noexcept { return protocodus::dsp::control::QuinticDerivative(u); }
 
 double harmonicPickAntinode(double length, int partial, double preferredPick) noexcept
 {
@@ -2773,17 +2774,11 @@ void BasstraPerformer::controlUpdate() noexcept
 {
     if (wheel != wheelTarget)
     {
-        wheel += 0.35 * (wheelTarget - wheel);
-        if (math::Abs(wheelTarget - wheel) < 1e-4)
-            wheel = wheelTarget;
+        wheel = protocodus::dsp::control::SettlingGlide(wheel, wheelTarget, 0.35, 1e-4);
         applyPalm();
     }
     if (vibratoDepth != vibratoTarget)
-    {
-        vibratoDepth += 0.35 * (vibratoTarget - vibratoDepth);
-        if (math::Abs(vibratoTarget - vibratoDepth) < 1e-4)
-            vibratoDepth = vibratoTarget;
-    }
+        vibratoDepth = protocodus::dsp::control::SettlingGlide(vibratoDepth, vibratoTarget, 0.35, 1e-4);
     // Each cycle starts on the note, so a new cycle's rate and depth join
     // the last without a step.
     if (vibratoHold > 0)

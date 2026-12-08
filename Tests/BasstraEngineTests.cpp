@@ -763,9 +763,27 @@ void testNonFiniteGuards()
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
 
+    const double expectedOpenHz = BasstraEngine::restPitch(0) * BassString::construction(0).openHz;
+
+    // Test invalid/non-finite prepare sample rates fall back cleanly to 44100 Hz.
+    for (double badRate : {nan, -inf, 0.0})
+    {
+        BasstraEngine badEng;
+        badEng.prepare(badRate);
+        check(std::isfinite(badEng.fundamentalHz(0))
+                  && std::abs(1200.0 * std::log2(badEng.fundamentalHz(0) / expectedOpenHz)) < 1e-6,
+              "BasstraEngine::prepare sanitizes non-finite/non-positive sample rates");
+        badEng.pluck(0, 1.0, 0.17, 0.0011);
+        std::vector<float> tmp(256);
+        badEng.process(tmp.data(), static_cast<int>(tmp.size()));
+        bool ok = true;
+        for (float v : tmp)
+            ok = ok && std::isfinite(v);
+        check(ok, "BasstraEngine renders finite samples after sanitized prepare()");
+    }
+
     // Test at 48 kHz (2x oversampled so the halfband decimator runs).
     auto engine = makeEngine(48000.0);
-    const double expectedOpenHz = BasstraEngine::restPitch(0) * BassString::construction(0).openHz;
 
     engine->setMasterTune(nan);
     render(*engine, 0.01);
@@ -787,6 +805,16 @@ void testNonFiniteGuards()
 
     engine->setStringAge(nan);
     engine->setBend(0, nan);
+    engine->setBend(1, 100.0);
+    render(*engine, 0.01);
+    check(std::isfinite(engine->fundamentalHz(0))
+              && std::abs(1200.0 * std::log2(engine->fundamentalHz(0) / expectedOpenHz)) < 1e-3,
+          "setBend(NaN) falls back cleanly to unbent pitch");
+    const double expectedOpen1Hz = BasstraEngine::restPitch(1) * BassString::construction(1).openHz;
+    check(std::isfinite(engine->fundamentalHz(1))
+              && std::abs(1200.0 * std::log2(engine->fundamentalHz(1) / (4.0 * expectedOpen1Hz))) < 1e-1,
+          "setBend clamps oversized finite bend ratio to 4.0");
+    engine->setBend(1, 1.0);
     engine->setControls({nan, inf});
     engine->pluck(0, nan, 0.17, 0.0011);
 

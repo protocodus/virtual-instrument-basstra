@@ -12,6 +12,18 @@ namespace
 namespace math = protocodus::dsp::math;
 constexpr double pi = math::kPi;
 
+double sanitizeClamped(double value, double low, double high, double fallback) noexcept
+{
+    return math::IsFinite(value) ? math::Clamp(value, low, high) : fallback;
+}
+
+double sanitizeSampleRate(double rate) noexcept
+{
+    if (!math::IsFinite(rate) || rate <= 0.0)
+        return 44100.0;
+    return math::Clamp(rate, 8000.0, 384000.0);
+}
+
 // The split coil's halves, centred under their strings at their distances
 // from the saddle: the E and A half 149 mm and the D and G half 124 mm. On
 // three Fender Precisions (a 1972, a 2011 Road Worn and a Cowpoke, measured
@@ -319,6 +331,7 @@ double BasstraEngine::restPitch(int stringIndex) noexcept
 
 void BasstraEngine::prepare(double sampleRate) noexcept
 {
+    sampleRate = sanitizeSampleRate(sampleRate);
     oversampling = sampleRate < oversampleBelowHz ? 2 : 1;
     // The strings, the coil under them and the circuit run at this rate.
     stringRate = sampleRate * oversampling;
@@ -555,6 +568,7 @@ void BasstraEngine::setBend(int stringIndex, double pitchRatio) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
+    pitchRatio = sanitizeClamped(pitchRatio, 1.0, 4.0, 1.0);
     fixedBridge.setBend(stringIndex, pitchRatio);
     pending[static_cast<size_t>(stringIndex)].changed = true;
     updateCoilGeometry(stringIndex);
