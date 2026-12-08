@@ -1005,7 +1005,7 @@ double BasstraPerformer::vibratoDelayScaledSeconds() const noexcept
 double BasstraPerformer::effectiveStrumSeconds(double baseSeconds, double velocity) const noexcept
 {
     const double scaled = strumTravelSeconds(baseSeconds, velocity) * clamp(timingDurationScale(), 0.40, 2.0);
-    return scaled > 0.045 ? 0.045 : scaled;
+    return scaled > 0.120 ? 0.120 : scaled;
 }
 
 void BasstraPerformer::setMasterTune(double cents) noexcept
