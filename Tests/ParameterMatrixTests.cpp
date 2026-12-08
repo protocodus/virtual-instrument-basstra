@@ -27,6 +27,8 @@ enum ParamIndex : std::size_t
     kOutputDb,
     kStringAge,
     kLookahead,
+    kTimingSync,
+    kArticulationTiming,
     kAmpOn,
     kCabOn,
     kAmpModel,
@@ -96,6 +98,8 @@ public:
             {"outputDecibels", 0, normRange(0.0, -24.0, 12.0)},
             {"stringAge", 0, 0.0f},
             {"lookahead", 2, 0.0f},
+            {"timingSync", 2, 0.0f},
+            {"articulationTiming", 0, 0.5f},
             {"ampOn", 2, 0.0f},
             {"cabOn", 2, 0.0f},
             {"ampModel", 3, 0.0f},
@@ -109,7 +113,7 @@ public:
             {"ampMaster", 0, 0.5f},
             {"ampRoom", 0, 0.25f},
             {"mic0On", 2, 1.0f},
-            {"mic0Type", 8, fromDiscrete(5, 8)},
+            {"mic0Type", 10, fromDiscrete(5, 10)},
             {"mic0Pos", 0, 0.0f},
             {"mic0Dist", 0, normRange(0.03, 0.01, 1.0)},
             {"mic0Angle", 0, 0.0f},
@@ -117,7 +121,7 @@ public:
             {"mic0Pan", 0, normRange(0.0, -1.0, 1.0)},
             {"mic0Phase", 2, 0.0f},
             {"mic1On", 2, 0.0f},
-            {"mic1Type", 8, fromDiscrete(6, 8)},
+            {"mic1Type", 10, fromDiscrete(6, 10)},
             {"mic1Pos", 0, normRange(0.04, 0.0, 0.15)},
             {"mic1Dist", 0, normRange(0.12, 0.01, 1.0)},
             {"mic1Angle", 0, 0.0f},
@@ -173,6 +177,8 @@ public:
             case kOutputDb: return normRange(controls.outputDecibels, -24.0, 12.0);
             case kStringAge: return static_cast<float>(controls.stringAge);
             case kLookahead: return controls.lookahead ? 1.0f : 0.0f;
+            case kTimingSync: return controls.timingSync ? 1.0f : 0.0f;
+            case kArticulationTiming: return static_cast<float>(controls.articulationTiming);
             case kAmpOn: return controls.amp.on ? 1.0f : 0.0f;
             case kCabOn: return controls.amp.cabinetOn ? 1.0f : 0.0f;
             case kAmpModel: return fromDiscrete(static_cast<int>(controls.amp.model), 3);
@@ -186,7 +192,7 @@ public:
             case kAmpMaster: return static_cast<float>(controls.amp.master);
             case kAmpRoom: return static_cast<float>(controls.amp.room);
             case kMic0On: return controls.amp.mics[0].on ? 1.0f : 0.0f;
-            case kMic0Type: return fromDiscrete(controls.amp.mics[0].type, 8);
+            case kMic0Type: return fromDiscrete(controls.amp.mics[0].type, 10);
             case kMic0Pos: return normRange(controls.amp.mics[0].position, 0.0, 0.15);
             case kMic0Dist: return normRange(controls.amp.mics[0].distance, 0.01, 1.0);
             case kMic0Angle: return normRange(controls.amp.mics[0].angle, 0.0, 0.5 * kPi);
@@ -194,7 +200,7 @@ public:
             case kMic0Pan: return normRange(controls.amp.mics[0].pan, -1.0, 1.0);
             case kMic0Phase: return controls.amp.mics[0].phaseInvert ? 1.0f : 0.0f;
             case kMic1On: return controls.amp.mics[1].on ? 1.0f : 0.0f;
-            case kMic1Type: return fromDiscrete(controls.amp.mics[1].type, 8);
+            case kMic1Type: return fromDiscrete(controls.amp.mics[1].type, 10);
             case kMic1Pos: return normRange(controls.amp.mics[1].position, 0.0, 0.15);
             case kMic1Dist: return normRange(controls.amp.mics[1].distance, 0.01, 1.0);
             case kMic1Angle: return normRange(controls.amp.mics[1].angle, 0.0, 0.5 * kPi);
@@ -219,6 +225,8 @@ public:
             case kOutputDb: controls.outputDecibels = fromRange(n, -24.0, 12.0); break;
             case kStringAge: controls.stringAge = fromRange(n, 0.0, 1.0); break;
             case kLookahead: controls.lookahead = n >= 0.5f; break;
+            case kTimingSync: controls.timingSync = n >= 0.5f; break;
+            case kArticulationTiming: controls.articulationTiming = fromRange(n, 0.0, 1.0); break;
             case kAmpOn: controls.amp.on = n >= 0.5f; break;
             case kCabOn: controls.amp.cabinetOn = n >= 0.5f; break;
             case kAmpModel: controls.amp.model = static_cast<BassAmpModel>(toDiscrete(n, 3)); break;
@@ -232,7 +240,7 @@ public:
             case kAmpMaster: controls.amp.master = fromRange(n, 0.0, 1.0); break;
             case kAmpRoom: controls.amp.room = fromRange(n, 0.0, 1.0); break;
             case kMic0On: controls.amp.mics[0].on = n >= 0.5f; break;
-            case kMic0Type: controls.amp.mics[0].type = toDiscrete(n, 8); break;
+            case kMic0Type: controls.amp.mics[0].type = toDiscrete(n, 10); break;
             case kMic0Pos: controls.amp.mics[0].position = fromRange(n, 0.0, 0.15); break;
             case kMic0Dist: controls.amp.mics[0].distance = fromRange(n, 0.01, 1.0); break;
             case kMic0Angle: controls.amp.mics[0].angle = fromRange(n, 0.0, 0.5 * kPi); break;
@@ -240,7 +248,7 @@ public:
             case kMic0Pan: controls.amp.mics[0].pan = fromRange(n, -1.0, 1.0); break;
             case kMic0Phase: controls.amp.mics[0].phaseInvert = n >= 0.5f; break;
             case kMic1On: controls.amp.mics[1].on = n >= 0.5f; break;
-            case kMic1Type: controls.amp.mics[1].type = toDiscrete(n, 8); break;
+            case kMic1Type: controls.amp.mics[1].type = toDiscrete(n, 10); break;
             case kMic1Pos: controls.amp.mics[1].position = fromRange(n, 0.0, 0.15); break;
             case kMic1Dist: controls.amp.mics[1].distance = fromRange(n, 0.01, 1.0); break;
             case kMic1Angle: controls.amp.mics[1].angle = fromRange(n, 0.0, 0.5 * kPi); break;
@@ -365,6 +373,14 @@ public:
             case kLookahead:
                 r.reach = Reach::NewNotes;
                 r.reason = "Lookahead buffers subsequent incoming MIDI events";
+                return r;
+            case kTimingSync:
+                r.reach = Reach::NewNotes;
+                r.reason = "Articulation timing sync scales subsequent bends, slides, vibrato and strums";
+                return r;
+            case kArticulationTiming:
+                r.reach = Reach::NewNotes;
+                r.reason = "Articulation timing scales subsequent bends, slides, vibrato and strums";
                 return r;
             case kAmpModel:
                 r.with = {{kAmpOn, 1.0f}, {kCabOn, 1.0f}};

@@ -32,6 +32,8 @@ struct BasstraControls
     // clean Precision DI) to 1 a worn one whose wound strings' top dies
     // within 150 ms (BassString::setStringAge).
     double stringAge = 0.0;
+    bool timingSync = false;      // false: Free (0.5x..2.0x), true: Tempo Sync (1/32..1/4)
+    double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8 Sync)
     BassAmpSettings amp {};
 
     bool operator==(const BasstraControls& o) const noexcept
@@ -39,7 +41,9 @@ struct BasstraControls
         return circuit == o.circuit && pickMetres == o.pickMetres && pick == o.pick
             && strumSeconds == o.strumSeconds && releaseNoise == o.releaseNoise
             && playerNoise == o.playerNoise && outputDecibels == o.outputDecibels
-            && lookahead == o.lookahead && stringAge == o.stringAge && amp == o.amp;
+            && lookahead == o.lookahead && stringAge == o.stringAge
+            && timingSync == o.timingSync && articulationTiming == o.articulationTiming
+            && amp == o.amp;
     }
 };
 
@@ -158,13 +162,14 @@ public:
     // -100 to +100 cents on every string; not played, so never held back by
     // the lookahead.
     void setMasterTune(double cents) noexcept;
+    void setTempoBpm(double bpm) noexcept;
     void allNotesOff() noexcept;
 
     void render(float* left, float* right, int samples) noexcept;
     void render(float* out, int samples) noexcept;
-    // What the output is delayed by: the lookahead's, when on, and the
-    // output limiter's 2 ms.
-    int latencySamples() const noexcept { return latency + limiter.DelaySamples(); }
+    // What the output is delayed by: the lookahead's, when on, the output
+    // limiter's 2 ms, and the amp's oversampling halfband filter when engaged.
+    int latencySamples() const noexcept { return latency + limiter.DelaySamples() + amp->delaySamples(); }
     // render() gives the jack's volts; the host reads this many as full
     // scale. Electry's guitar takes 10 V, where its ordinary playing reads
     // -11 VU on Reason's meter, as its owner asked (2026-11-25). The bass's
@@ -382,11 +387,18 @@ private:
     void placePluckingHand(int stringIndex) noexcept;
     void liftPluckingHand(int stringIndex) noexcept;
     void controlUpdate() noexcept;
+    double timingDurationScale() const noexcept;
+    double slideTimingScale() const noexcept;
+    double bendTimingScale() const noexcept;
+    double vibratoRateHz() const noexcept;
+    double vibratoDelayScaledSeconds() const noexcept;
+    double effectiveStrumSeconds(double baseSeconds, double velocity) const noexcept;
 
     std::unique_ptr<BasstraEngine> guitar;
     std::unique_ptr<BassAmp> amp;
     BasstraControls current;
     double sampleRate = 48000.0;
+    double tempoBpm = 120.0;
     double outputGain = 1.0;
     protocodus::OutputStage<2> limiter;
     Articulation latched = Articulation::sustain;

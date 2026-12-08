@@ -3881,6 +3881,42 @@ void testVelocityReach()
           "a chord's notes each reach by their own key's force");
 }
 
+void testArticulationTiming()
+{
+    auto measureBendAtMs = [](bool sync, double timing, double bpm, double measureSeconds) {
+        basstra::BasstraControls c;
+        c.timingSync = sync;
+        c.articulationTiming = timing;
+        BasstraPerformer p;
+        p.prepare(rate);
+        p.setTempoBpm(bpm);
+        p.setControls(c);
+        p.noteOn(0, BasstraPerformer::firstArticulationKey + 5, 100); // Bend
+        p.noteOn(0, 38, 100, 1); // D2 explicitly on A string (5th fret)
+        std::vector<float> buf(static_cast<size_t>(measureSeconds * rate));
+        p.render(buf.data(), static_cast<int>(buf.size()));
+        return p.engine().fundamentalHz(1);
+    };
+
+    // Free timing: 0.0 (0.5x duration) completes bend before 150 ms; 1.0 (2.0x) is still near start pitch.
+    const double freeFastHz = measureBendAtMs(false, 0.0, 120.0, 0.15);
+    const double freeSlowHz = measureBendAtMs(false, 1.0, 120.0, 0.15);
+    check(freeFastHz > freeSlowHz * 1.08,
+          "Free articulationTiming 0.0 bends faster than 1.0");
+
+    // Tempo Sync: 160 BPM completes 1/16 bend faster than 80 BPM at 115 ms.
+    const double syncFastBpmHz = measureBendAtMs(true, 0.25, 160.0, 0.115);
+    const double syncSlowBpmHz = measureBendAtMs(true, 0.25, 80.0, 0.115);
+    check(syncFastBpmHz > syncSlowBpmHz * 1.06,
+          "Tempo Sync bend follows host BPM");
+
+    // Extreme BPM and division bounds stay finite and physical.
+    const double extremeSlow = measureBendAtMs(true, 1.0, 40.0, 0.65);
+    const double extremeFast = measureBendAtMs(true, 0.0, 240.0, 0.06);
+    check(extremeSlow > 50.0 && extremeFast > 50.0,
+          "Extreme articulation timing bounds remain physical");
+}
+
 } // namespace
 
 int main()
@@ -3939,6 +3975,7 @@ int main()
     testRepluckInsideLift();
     testStringAgeControl();
     testVelocityReach();
+    testArticulationTiming();
     if (failures == 0)
         std::printf("BasstraPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

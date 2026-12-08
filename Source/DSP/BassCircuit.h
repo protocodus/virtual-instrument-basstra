@@ -57,9 +57,10 @@ public:
     // those (README, Known gaps).
     static constexpr double potOhms = 250e3;
     static constexpr double toneFarads = 0.047e-6;
-    // Voiced within the reported range: 3 m of cable at about 100 pF/m.
-    // Lemme gives 300 to 1000 pF for ordinary instrument cables.
-    static constexpr double cableFarads = 300e-12;
+    // Voiced within the reported range: ~4.7 m of cable at about 100 pF/m
+    // (Lemme gives 300 to 1000 pF for ordinary instrument cables), placing the
+    // loaded split-coil roll-off for concrete core harmonics and less >4 kHz fizz.
+    static constexpr double cableFarads = 470e-12;
     // The standard instrument-amplifier input.
     static constexpr double ampInputOhms = 1e6;
     // Numerical conventions, not voicing: a closed contact and each end of a

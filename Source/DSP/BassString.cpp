@@ -156,9 +156,9 @@ constexpr double landingShare = 0.55;
 // recording's as the benchmark reads them (2.5 to 6 kHz 1.52 under, 6 to 16
 // kHz 1.52 over; phrase_spectrum 1.92 at most). Voiced, an estimate.
 constexpr double pickBevelMetres = 0.00055;
-constexpr double pickWrapDepth = 0.12;
-constexpr double pickPlainScrapeDepth = 0.15;
-constexpr double pickEdgeClickDepth = 0.23;
+constexpr double pickWrapDepth = 0.10;
+constexpr double pickPlainScrapeDepth = 0.12;
+constexpr double pickEdgeClickDepth = 0.17;
 constexpr double pickEdgeClickSpan = 0.65;
 constexpr double pickScrapeRefSeconds = 0.00075;
 // A plucking fingertip on a round wound string. The pad leaves the string

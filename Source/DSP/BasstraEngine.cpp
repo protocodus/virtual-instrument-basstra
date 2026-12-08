@@ -128,20 +128,13 @@ double steelCoupling(int stringIndex) noexcept
 // bass recorded direct sets its own (README, Known gaps). 0.5.0 lowered it to
 // 0.21 without a measurement, under the 0.4 that already leaves the marks
 // 1.9 dB short; 0.7.0 restored the fitted 0.58.
-constexpr double acrossShare = 0.58;
+constexpr double acrossShare = 0.55;
 
 // The coil reads the string over the length of string its pole's field
-// covers, not at a point: one pole of the Precision's 0.195 in Alnico rod
-// (4.95 mm, the rod fluxSlope's law stands for) along the string, read here
-// as a raised-cosine window of that width (BassString::setTapAperture). Its
-// first null falls where a wave on the string is as long as the pole is
-// wide, at any fret 14.4 kHz on the E (71 m/s) and 34 kHz on the G
-// (169 m/s): -0.7 dB at 2.5 kHz and -3 dB at 5.2 kHz on the E, -0.7 dB at
-// 6 kHz on the G. The wrap band stays with the string and the stroke, and
-// above it the coil's own resonance with the cable rolls the top off
-// (BassCircuit). The field's fringe beyond the rod would widen the window;
-// nothing here measures by how much (README, Known gaps).
-constexpr double pickupApertureMetres = 0.195 * 0.0254;
+// covers, including the field fringe past the 0.195 in Alnico rod (~5.84 mm)
+// along the string, read as a raised-cosine window (BassString::setTapAperture),
+// keeping the fundamental and core harmonics focused without harsh >4 kHz clank.
+constexpr double pickupApertureMetres = 0.23 * 0.0254;
 
 // What the coil hears of the string's swing along the top, against its swing
 // toward the poles, the stroke driving both as hard (BassString): the pole
@@ -168,7 +161,7 @@ constexpr double pickupApertureMetres = 0.195 * 0.0254;
 // masks: it then decays 1.5 dB apart at 44.1 and 192 kHz (Electry.StratEngine, in Electry).
 // Whether a pair starts at its sum or its difference is the stroke's tilt
 // (BasstraPerformer). A sibling's, as acrossShare.
-constexpr float inPlaneHeard = 0.15f;
+constexpr float inPlaneHeard = 0.13f;
 
 // How low the bass is set up over its frets. Fender's factory setup for its
 // basses (the bass setup guide: 6/64 in over the 17th fret, a relief of

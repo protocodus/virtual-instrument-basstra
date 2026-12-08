@@ -439,6 +439,74 @@ void testIndependentAmpAndCabinetModes()
     check(cabVu > -16.0 && cabVu < -5.0 && cabPk <= -0.4, "cab-only DI->cabinet tracks nominal level");
 }
 
+void testTenMicsDelaySamplesAndBypassBoundaries()
+{
+    BassAmp amp;
+    amp.prepare(kRate);
+    BassAmpSettings s;
+    s.on = false;
+    s.cabinetOn = false;
+    amp.setSettings(s);
+    check(amp.delaySamples() == 0, "delaySamples is 0 in bypass");
+
+    s.cabinetOn = true;
+    amp.setSettings(s);
+    check(amp.delaySamples() == 0, "delaySamples is 0 in cab-only bypass");
+
+    s.on = true;
+    amp.setSettings(s);
+    check(amp.delaySamples() > 0, "delaySamples reflects 2x halfband filter when amp is on at 48 kHz");
+
+    for (int micType : {8, 9})
+    {
+        BasstraPerformer p;
+        p.prepare(kRate);
+        auto c = p.controls();
+        c.amp.on = true;
+        c.amp.cabinetOn = true;
+        c.amp.model = BassAmpModel::SolidPunch;
+        c.amp.cabinet = BassCabinetModel::Cab410;
+        c.amp.mics[0] = {true, micType, 0.0, 0.04, 0.0, 1.0, 0.0, false};
+        c.amp.mics[1].on = false;
+        p.setControls(c);
+        p.noteOn(0, 28, 100, 0);
+        std::vector<float> L(12000), R(12000);
+        p.render(L.data(), R.data(), 12000);
+        const double db = rmsDb(L, 1000, 10000);
+        check(std::isfinite(db) && db > -40.0, "new mic type produces finite nominal output");
+    }
+
+    // OFF -> ON -> OFF bypass boundary crossfade check (no step click).
+    BassAmp fadeAmp;
+    fadeAmp.prepare(kRate);
+    BassAmpSettings fs;
+    fs.on = false;
+    fs.cabinetOn = false;
+    fadeAmp.setSettings(fs);
+    std::vector<float> in(9600), L(9600), R(9600);
+    for (int i = 0; i < 9600; ++i)
+        in[static_cast<size_t>(i)] = static_cast<float>(0.3 * std::sin(2.0 * kPi * 98.0 * i / kRate));
+    fadeAmp.process(in.data(), L.data(), R.data(), 2400);
+    float prev = L[2399];
+    fs.on = true;
+    fs.cabinetOn = true;
+    fadeAmp.setSettings(fs);
+    fadeAmp.process(in.data() + 2400, L.data() + 2400, R.data() + 2400, 2400);
+    fs.on = false;
+    fs.cabinetOn = false;
+    fadeAmp.setSettings(fs);
+    fadeAmp.process(in.data() + 4800, L.data() + 4800, R.data() + 4800, 4800);
+    float maxJump = 0.0f;
+    for (int i = 2400; i < 9600; ++i)
+    {
+        maxJump = std::max(maxJump, std::abs(L[static_cast<size_t>(i)] - prev));
+        prev = L[static_cast<size_t>(i)];
+        check(std::isfinite(L[static_cast<size_t>(i)]) && std::isfinite(R[static_cast<size_t>(i)]),
+              "bypass toggle stays finite");
+    }
+    check(maxJump < 0.08f, "OFF -> ON -> OFF bypass crossfades cleanly without step clicks");
+}
+
 } // namespace
 
 int main()
@@ -449,6 +517,7 @@ int main()
     testGainStagingAndOutputPlacement();
     testMicVolumePanAndPhase();
     testIndependentAmpAndCabinetModes();
+    testTenMicsDelaySamplesAndBypassBoundaries();
     if (failures == 0)
         std::printf("Basstra.BassAmp: all checks passed\n");
     return failures == 0 ? 0 : 1;

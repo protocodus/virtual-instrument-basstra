@@ -31,7 +31,7 @@ enum class BassCabinetModel : int
 struct BassMicPlacement
 {
     bool on = true;
-    int type = 5;             // 0..7 in ProtocodusDSP::rigs::kMicrophoneList
+    int type = 5;             // 0..9 in ProtocodusDSP::rigs::kMicrophoneList
     double position = 0.0;    // metres off-axis from cone centre (0..0.15)
     double distance = 0.03;   // metres from grille (0.01..1.0)
     double angle = 0.0;       // radians toward cone axis (0..pi/2)
@@ -91,6 +91,7 @@ public:
     const BassAmpSettings& settings() const noexcept { return currentSettings; }
 
     void process(const float* in, float* left, float* right, int samples) noexcept;
+    int delaySamples() const noexcept { return stage.DelaySamples(); }
 
 private:
     protocodus::dsp::rigs::AmpStage stage {};

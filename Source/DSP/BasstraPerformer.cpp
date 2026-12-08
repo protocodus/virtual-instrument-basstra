@@ -891,7 +891,7 @@ void BasstraPerformer::reset() noexcept
     wheel = wheelTarget = palmOffset = 0.0;
     vibratoDepth = vibratoTarget = vibratoPhase = 0.0;
     applyPalm();
-    vibratoCycleHz = vibratoHz;
+    vibratoCycleHz = vibratoRateHz();
     vibratoCycleDepth = 1.0;
     vibratoHold = 0;
     wobble = wobbleSeed;
@@ -952,12 +952,60 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
         ? clamp(controls.outputDecibels, -24.0, 12.0) : 0.0;
     current.stringAge = math::IsFinite(controls.stringAge)
         ? clamp(controls.stringAge, 0.0, 1.0) : 0.0;
+    current.timingSync = controls.timingSync;
+    current.articulationTiming = math::IsFinite(controls.articulationTiming)
+        ? clamp(controls.articulationTiming, 0.0, 1.0) : 0.5;
     guitar->setControls(current.circuit);
     guitar->setStringAge(current.stringAge);
     amp->setSettings(current.amp);
     current.amp = amp->settings();
     outputGain = math::Pow(10.0, current.outputDecibels / 20.0);
     applyPalm();
+}
+
+void BasstraPerformer::setTempoBpm(double bpm) noexcept
+{
+    tempoBpm = math::IsFinite(bpm) ? clamp(bpm, 40.0, 240.0) : 120.0;
+}
+
+double BasstraPerformer::timingDurationScale() const noexcept
+{
+    if (!current.timingSync)
+        return math::Pow(2.0, 2.0 * current.articulationTiming - 1.0);
+
+    static constexpr double beats[5] = {0.125, 0.25, 1.0 / 3.0, 0.5, 1.0};
+    const int idx = clamp(static_cast<int>(math::Floor(current.articulationTiming * 4.0 + 0.5)), 0, 4);
+    // 1/8 note at 120 BPM = 0.25 s = 1.0x nominal duration scale.
+    return (240.0 * beats[idx]) / tempoBpm;
+}
+
+double BasstraPerformer::slideTimingScale() const noexcept
+{
+    return clamp(timingDurationScale(), 0.35, 2.2);
+}
+
+double BasstraPerformer::bendTimingScale() const noexcept
+{
+    constexpr double nominalTotal = bendDelaySeconds + bendRiseSeconds;
+    const double clampedTotal = clamp(nominalTotal * timingDurationScale(), 0.04, 0.60);
+    return clampedTotal / nominalTotal;
+}
+
+double BasstraPerformer::vibratoRateHz() const noexcept
+{
+    const double scale = timingDurationScale();
+    return clamp(scale > 1e-6 ? vibratoHz / scale : vibratoHz, 3.5, 8.5);
+}
+
+double BasstraPerformer::vibratoDelayScaledSeconds() const noexcept
+{
+    return vibratoDelaySeconds * clamp(timingDurationScale(), 0.4, 2.0);
+}
+
+double BasstraPerformer::effectiveStrumSeconds(double baseSeconds, double velocity) const noexcept
+{
+    const double scaled = strumTravelSeconds(baseSeconds, velocity) * clamp(timingDurationScale(), 0.40, 2.0);
+    return scaled > 0.045 ? 0.045 : scaled;
 }
 
 void BasstraPerformer::setMasterTune(double cents) noexcept
@@ -1745,7 +1793,7 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
         st.slideTo = fret;
         st.slideStart = now;
         st.slideLength = static_cast<std::int64_t>(
-            (slideBaseSeconds + slideSecondsPerFret * math::Abs(fret - from)) * sampleRate);
+            (slideBaseSeconds + slideSecondsPerFret * math::Abs(fret - from)) * slideTimingScale() * sampleRate);
     }
     cancelEvents(s, EventKind::strike);
     st.note = p.note;
@@ -2067,7 +2115,7 @@ void BasstraPerformer::startStroke() noexcept
     double velocity = 0.0;
     for (int i = 0; i < count; ++i)
         velocity += notes[i].velocity;
-    const double travel = strumTravelSeconds(current.strumSeconds, velocity / count);
+    const double travel = effectiveStrumSeconds(current.strumSeconds, velocity / count);
 
     std::array<int, BasstraEngine::stringCount> stringFor {};
     std::array<bool, BasstraEngine::stringCount> held {};
@@ -2340,7 +2388,7 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
         {
             const double frets = math::Abs(fret - from);
             const auto glide = static_cast<std::int64_t>(
-                (slideBaseSeconds + slideSecondsPerFret * frets) * sampleRate);
+                (slideBaseSeconds + slideSecondsPerFret * frets) * slideTimingScale() * sampleRate);
             const std::int64_t maxShift = available - minPress;
             const std::int64_t desiredShift = glide < maxShift ? glide : maxShift;
             if (desiredShift >= minShift)
@@ -2704,13 +2752,14 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         st.slideTo = e.fret + e.slideFrets;
         st.slideStart = now;
         st.slideLength = static_cast<std::int64_t>(
-            (slideBaseSeconds + slideSecondsPerFret * e.slideFrets) * sampleRate);
+            (slideBaseSeconds + slideSecondsPerFret * e.slideFrets) * slideTimingScale() * sampleRate);
     }
     if (e.bendSemitones > 0.0 && !damping)
     {
+        const double bendScale = bendTimingScale();
         st.bendSemitones = e.bendSemitones;
-        st.bendStart = now + static_cast<std::int64_t>(bendDelaySeconds * sampleRate);
-        st.bendLength = static_cast<std::int64_t>(bendRiseSeconds * sampleRate);
+        st.bendStart = now + static_cast<std::int64_t>(bendDelaySeconds * bendScale * sampleRate);
+        st.bendLength = static_cast<std::int64_t>(bendRiseSeconds * bendScale * sampleRate);
     }
     if (!st.keyDown && !st.sustained && !st.strumHeld && st.note >= 0)
         release(s);
@@ -2765,8 +2814,8 @@ void BasstraPerformer::startVibrato() noexcept
                 st.vibratoSettleStart = now;
             }
     vibratoPhase = 0.0;
-    vibratoHold = static_cast<std::int64_t>(vibratoDelaySeconds * sampleRate);
-    vibratoCycleHz = vibratoHz * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
+    vibratoHold = static_cast<std::int64_t>(vibratoDelayScaledSeconds() * sampleRate);
+    vibratoCycleHz = vibratoRateHz() * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
     vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
 }
 
@@ -2789,7 +2838,7 @@ void BasstraPerformer::controlUpdate() noexcept
         if (vibratoPhase > 2.0 * pi)
         {
             vibratoPhase -= 2.0 * pi;
-            vibratoCycleHz = vibratoHz * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
+            vibratoCycleHz = vibratoRateHz() * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
             vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
         }
     }
