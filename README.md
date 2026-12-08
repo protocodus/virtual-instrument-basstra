@@ -11,6 +11,12 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.0.3 — 2026-12-08 — ProtocodusDSP v0.26.0 adoption and setter NaN safety
+
+- **Shared DSP primitives (`ProtocodusDSP` v0.26.0 / `2fcb6b8`).** Adopted `QuinticStep`/`QuinticDerivative` and `SettlingGlide` in `BasstraPerformer` (bit-identical), `PolyBlep<double>` in `BassString::rubbing`, and `DesignResonator` in `BassNeck::prepare` (introducing ~1 ULP rounding differences in neck resonator coefficients and wrap-ridge PolyBLEP).
+- **Setter & damper impedance sanitization (`BassString`, `BasstraEngine`).** `BassString` (`prepare`, `setTuning`, `setDamper`) and `BasstraEngine` (`prepare`, `setBend`) clamp finite out-of-range inputs and fall back cleanly on `NaN`/`Inf` or non-positive rates, and `BassString::placeDampers` guards against `spec == nullptr` and `!(characteristicImpedance > 0.0)`.
+- **Level parity vs. 3.0.2.** `BasstraLevels` remains unchanged at `-11.00 VU` typical (`-2.81 dBFS` peak before the limiter) and `-1.77 VU` loudest (`-0.85 dBFS` peak).
+
 ### 3.0.2 — 2026-12-07 — open-join bleed fade and NaN safety
 
 - **Open-join bleed fade (`BassString`).** When a fretted note lifts toward an open string, the saddle-end DC bleed now fades smoothly to zero over the 1.8 ms lift and stays off until the open-join drain completes (moving open-join render tails by up to `-38.1 dBFS` peak, `-52.9 dB` RMS).
