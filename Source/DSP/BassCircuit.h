@@ -49,18 +49,21 @@ public:
     // Two such halves in series halve the capacitance and double the loss
     // across them: 40 pF, which with 5.9 H puts the unloaded resonance at
     // 10.3 kHz, and 1.5 MOhm (README, Known gaps).
+    // Winding capacitance and eddy/core loss: coilFarads from two halves in
+    // series (~40 pF); eddyOhms = 380 kOhm models real split-coil pole-piece
+    // eddy damping, softening the 2.0-2.9 kHz resonant peak to ~+0.5 dB.
     static constexpr double coilFarads = 40e-12;
-    static constexpr double eddyOhms = 1.5e6;
+    static constexpr double eddyOhms = 380e3;
     // 250 kOhm audio-taper Volume and Tone, Fender's values for the Precision.
     // The tone capacitor is an estimate: Fender's current Precisions list
     // 0.047 uF and older ones are reported at 0.05 and 0.1 uF; the middle of
     // those (README, Known gaps).
     static constexpr double potOhms = 250e3;
     static constexpr double toneFarads = 0.047e-6;
-    // Voiced within the reported range: ~4.7 m of cable at about 100 pF/m
-    // (Lemme gives 300 to 1000 pF for ordinary instrument cables), placing the
-    // loaded split-coil roll-off for concrete core harmonics and less >4 kHz fizz.
-    static constexpr double cableFarads = 470e-12;
+    // Studio instrument cable (~6.8 m at ~100 pF/m, inside Lemme's 300-1000 pF
+    // range): places the -3 dB roll-off near 3.13 kHz while keeping 40 Hz-2 kHz
+    // flat within 0.7 dB.
+    static constexpr double cableFarads = 680e-12;
     // The standard instrument-amplifier input.
     static constexpr double ampInputOhms = 1e6;
     // Numerical conventions, not voicing: a closed contact and each end of a

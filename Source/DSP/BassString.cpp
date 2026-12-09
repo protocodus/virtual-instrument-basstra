@@ -94,20 +94,21 @@ constexpr double steelModulus = 207e9;
 // 17).
 //
 // String age (setStringAge, 0 fresh to 1 worn) adds the wraps' lowpass of
-// a worn set, wornWrapLoss at wrapHz, on top of the fresh table: 400, 250,
-// 80 and 40 dB/s on the E, A, D and G, thick strings dulling first. At
-// the worn end the E's and A's 800 Hz to 5 kHz over 60 to 200 ms falls
-// toward Eksternal II's worn E and A, whose top is gone 150 ms into a note,
-// and away from Sound On Sound's fresh clean Precision DI, which the fresh
+// a worn set, wornWrapLoss at wrapHz, on top of the fresh table (1.5, 0.5,
+// 0.25, 0.15 dB/s fresh wrap friction loss; worn adds 400, 250, 80 and
+// 40 dB/s on the E, A, D and G, thick strings dulling first). At the worn
+// end the E's and A's 800 Hz to 5 kHz over 60 to 200 ms falls toward
+// Eksternal II's worn E and A, whose top is gone 150 ms into a note, and
+// away from Sound On Sound's fresh clean Precision DI, which the fresh
 // default keeps: on the P-bass benchmark's open E at velocity 80 it reads
 // -28.3 dB of the note fresh and -38.9 worn (the open A -28.9 and -34.0;
 // Eksternal II's E and A about -42 to -45). Voiced to those two recordings,
 // an estimate (README, Known gaps).
 constexpr BassString::Construction strings[BassString::stringCount] = {
-    {41.2034447, 3.3465e-2, 7.80e-5, 12.0, 6.6, 2240.0, 2.2, 0.0, true, 0.53e-3, 400.0},  // E1 .105
-    {55.0000000, 2.2329e-2, 5.45e-5, 60.0, 7.2, 2240.0, 2.2, 0.0, true, 0.41e-3, 250.0},  // A1 .085
-    {73.4161920, 1.3390e-2, 4.08e-5, 62.0, 6.9, 2240.0, 2.2, 0.0, true, 0.29e-3, 80.0},   // D2 .065
-    {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.0, true, 0.17e-3, 40.0},   // G2 .045
+    {41.2034447, 3.3465e-2, 7.80e-5, 12.0, 6.6, 2240.0, 2.2, 1.5,  true, 0.53e-3, 400.0},  // E1 .105
+    {55.0000000, 2.2329e-2, 5.45e-5, 60.0, 7.2, 2240.0, 2.2, 0.5,  true, 0.41e-3, 250.0},  // A1 .085
+    {73.4161920, 1.3390e-2, 4.08e-5, 62.0, 6.9, 2240.0, 2.2, 0.25, true, 0.29e-3, 80.0},   // D2 .065
+    {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.15, true, 0.17e-3, 40.0},   // G2 .045
 };
 
 // A finger rubbing along a string (BassString::rub): the share of its
@@ -159,6 +160,8 @@ constexpr double landingShare = 0.55;
 // it from 0.26 to 0.23: the outro's six bands stand within 2.0 dB of the
 // recording's as the benchmark reads them (2.5 to 6 kHz 1.52 under, 6 to 16
 // kHz 1.52 over; phrase_spectrum 1.92 at most). Voiced, an estimate.
+// Calibrated for electric bass wound strings so plectrum edge click and wrap
+// scrape keep crisp definition without excess >1.2 kHz / >3.5 kHz hash.
 constexpr double pickBevelMetres = 0.00055;
 constexpr double pickWrapDepth = 0.10;
 constexpr double pickPlainScrapeDepth = 0.12;
@@ -175,9 +178,11 @@ constexpr double pickScrapeRefSeconds = 0.00075;
 // stroke, scaled by BasstraPerformer, the finger's 2.5 to 6 kHz in its first
 // 15 ms rises up to 3 dB (the A's 5th fret at velocity 90: -40.7 to -37.9 dB
 // of the whole) and stays 4.7 dB under a picked note's there; at 0.04 it
-// stood over the pick's (the iteration-4 measure, 2026-12-03).
+// stood over the pick's (the iteration-4 measure, 2026-12-03). Commit 2
+// scales this depth to 0.006 to keep subtle finger wrap grain while
+// avoiding excess >2 kHz fizz.
 constexpr double fleshSlipMetres = 0.0013;
-constexpr double fleshGrainDepth = 0.012;
+constexpr double fleshGrainDepth = 0.006;
 // The fingertip that lets a fretted string up (setFingerEnd, leave) is not
 // only flesh to rub against: its pulp, pressed onto the string, holds the
 // end where the finger is, a spring of stiffness that falls with the load

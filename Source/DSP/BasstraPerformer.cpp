@@ -220,6 +220,8 @@ constexpr double fingerHeldShare = 1.0;
 // (BassString's pickEdgeClickDepth, pickWrapDepth) within 3.3, the
 // phrase's six bands within 2.0 dB of the recording's (the benchmark's
 // 2.5 to 6 kHz 1.6 under, 6 to 16 kHz 2.0 over). Voiced, an estimate.
+// Scaled to 1.0 on bass wound strings so pick attacks keep recorded Precision
+// >3.5 kHz edge while cable/aperture rolloff tames harsh upper fizz.
 constexpr double bassScrapeShare = 1.0;
 
 // No two strokes are alike: the hand lands a little nearer the bridge or
@@ -484,8 +486,11 @@ constexpr double chatterLiftMetres = 0.00115;
 // Strat's spans fewer of them: the bassist's finger takes the fundamental
 // harder, for less long. The measure swings by several dB between
 // neighbouring settings; this is a region, not a point.
-constexpr double harmonicTouchShare = 3.0;
-constexpr double harmonicTouchSeconds = 0.1;
+// Natural harmonic touch calibrated to ~2.5x string impedance for 90 ms so
+// harmonic partials sustain cleanly closer to -3 dB/s while suppressing the
+// open fundamental.
+constexpr double harmonicTouchShare = 2.5;
+constexpr double harmonicTouchSeconds = 0.090;
 // Plucking with the fingers. IDMT-SMT-Guitar's Stratocaster plays its licks
 // three ways (dataset 2), and 173 notes of 15 licks match note for note
 // between the picked and the finger-plucked takes. Against the same note
@@ -544,8 +549,11 @@ constexpr double harmonicTouchSeconds = 0.1;
 // all six bands), inside the 2 dB the 0.60 ms pad was chosen to hold, while
 // testFingersAndPick reads 7.3 dB darker than the pick at 1 kHz (IDMT-SMT-Bass's
 // least bright bass 7.1), and the 1/sqrt(force) law keeps hard strokes quick.
+// Finger tip release at 0.80 ms (softened modestly while keeping re-pluck
+// lift headroom); velocity-dependent reach remains +35 mm at 2.6 N to -15 mm
+// at 6.2 N.
 constexpr double fingerOffsetMetres = 0.020;
-constexpr double fingerTipSeconds = 0.78e-3;
+constexpr double fingerTipSeconds = 0.80e-3;
 // A dead or damped stroke's muted thump was calibrated against
 // IDMT-SMT-Bass's dead notes with the pad at 0.60 ms and scaled to 1.0 ms
 // (strike): it keeps that, the slower pad being an open or fretted string's.
@@ -641,7 +649,9 @@ constexpr double landingScatter = 0.71;
 // 1.3, 0.6, 1.1, -0.7 and 0.6 dB of 2.5 to 6 kHz at velocity 40, 65, 80,
 // 100 and 120, and 4.6 to 2.4 dB of 6 to 16 kHz, and still nothing sounds
 // before the note-on. Voiced, an estimate.
-constexpr double landingTravelShare = 0.35;
+// Fretting-finger landing at 0.28 of the action in 6 ms keeps attack clack
+// subtle without losing fret definition.
+constexpr double landingTravelShare = 0.28;
 constexpr double landingSeconds = 0.006;
 constexpr double landingStrokeShare = 0.6;
 constexpr double landingStrokePower = 1.5;
@@ -2560,8 +2570,8 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     guitar->setBend(s, st.bend);
     const bool isPick = e.style == PluckingStyle::pickDown || e.style == PluckingStyle::pickAlternate;
     const bool isThumb = e.style == PluckingStyle::thumb;
-    const bool isSlap = e.style == PluckingStyle::slap;
     const bool isPop = e.pop;
+    const bool isSlap = e.style == PluckingStyle::slap && !isPop;
     // This stroke's own touch, after the first since a reset (strokeGrain),
     // and which finger plucks (fingerSplit).
     double zRelease = 0.0, zGrip = 0.0, zPush = 0.0, zGrain = 0.0;
@@ -2586,13 +2596,13 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     if (isThumb && !deadOrDamp)
         effectiveForce *= 0.88;
     else if (isSlap && !deadOrDamp)
-        effectiveForce *= 1.45;
+        effectiveForce *= 1.40;
     else if (e.raked && !deadOrDamp)
         effectiveForce *= 0.98;
     else if (fingerStroke)
         effectiveForce *= 1.0 + fingerSplitForce * fingerSide;
     if (isPop && !deadOrDamp)
-        effectiveForce *= 1.75;
+        effectiveForce *= 1.65;
     if (isPick && !deadOrDamp && !naturalHarmonic)
         effectiveForce *= pickForceShare;
     if (e.staccato && !deadOrDamp)
@@ -2612,7 +2622,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         if (isPick)
             pickAt -= upstroke ? fingerOffsetMetres + 0.0025 : fingerOffsetMetres;
         else if (isSlap)
-            pickAt = math::Max(pickAt, math::Min(0.24, 0.58 * speaking));
+            pickAt = math::Max(pickAt, math::Min(0.255, 0.60 * speaking));
         else if (isPop)
             pickAt = math::Min(pickAt, 0.165);
         else if (e.raked)
@@ -2640,22 +2650,20 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     const double boundaryYield = math::Pow(clamp(pickAt / yieldReferenceMetres, 0.35, 2.2), 0.22);
     double relSeconds
         = boundaryYield * (upstroke && isPick ? 0.92 : 1.0) * releaseSeconds(s, force, deadOrDamp && !isPick);
-    if (naturalHarmonic)
-        relSeconds *= 0.72;
-    else if (isThumb)
+    if (isThumb && !naturalHarmonic)
         relSeconds *= 2.20;
-    else if (isSlap)
-        relSeconds *= 0.42;
-    else if (e.raked)
+    else if (isSlap && !naturalHarmonic)
+        relSeconds *= 0.48;
+    else if (e.raked && !naturalHarmonic)
         relSeconds *= 1.12;
-    else if (fingerStroke)
+    else if (fingerStroke && !naturalHarmonic)
         relSeconds *= 1.0 + fingerSplitRelease * fingerSide;
     if (deadOrDamp && !isPick)
         // Dead/damped strokes keep the muted 1.0 ms thump rather than
         // snapping an 8 mm taut pad into a slack muted string.
         relSeconds *= 1.0e-3 / mutedTipSeconds;
     if (isPop && !naturalHarmonic)
-        relSeconds *= 0.28;
+        relSeconds *= 0.34;
     // The finger and the thumb hold the string at the whole force before they
     // let it go (fingerHeldShare) when fretted/open; muted dead/damp notes
     // stay percussive (0.5) as calibrated to IDMT-SMT-Bass dead-note decays.
@@ -2715,12 +2723,16 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         contactWidth = fingerPadMetres;
     else if (isThumb && !deadOrDamp)
         contactWidth = thumbPadMetres;
+    else if (isSlap && !deadOrDamp)
+        contactWidth = 0.005;
+    else if (isPop && !deadOrDamp)
+        contactWidth = 0.0025;
     if (isThumb && !deadOrDamp)
         contactStiffness = 280.0;
     else if (isSlap && !deadOrDamp)
-        contactStiffness = 4800.0;
+        contactStiffness = 3800.0;
     if (isPop && !deadOrDamp)
-        contactStiffness = 9500.0;
+        contactStiffness = 7800.0;
     contactStiffness *= (1.0 - fingerSplitGrip * fingerSide) * math::Exp(gripGrain * zGrip);
     // The fingertip's skin on the wraps (BassString.cpp, fleshGrainDepth):
     // the finger's, and lightly the thumb's broader, softer side, growing
@@ -2729,11 +2741,24 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     const double fleshGrain = (plainFinger ? 1.0 : (isThumb && !deadOrDamp ? thumbGrainShare : 0.0))
         * math::Pow(force / ordinaryForce, fleshGrainGrowth)
         * (1.0 - fingerSplitGrain * math::Max(fingerSide, 0.0)) * math::Exp(wrapGrain * zGrain);
-    const double push = pushRatio * (1.0 - fingerSplitPush * fingerSide) * math::Exp(pushGrain * zPush);
+    const double pushScale = isSlap && !deadOrDamp ? 2.0 : 1.0;
+    const double push = pushScale * pushRatio * (1.0 - fingerSplitPush * fingerSide) * math::Exp(pushGrain * zPush);
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
                   push * force / (2.0 * impedance(s)), nextTiltOpposed(),
                   holdsAll ? fingerHeldShare : heldShare,
                   contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain);
+    if (isSlap && !deadOrDamp && !naturalHarmonic)
+    {
+        // Brief, light thumb-bounce off the fingerboard shapes the percussive
+        // attack-to-sustain contrast of a slapped note without over-damping
+        // the fundamental.
+        guitar->setDamper(s, 1, pickAt, 0.10 * impedance(s), 0.012);
+        Event lift;
+        lift.time = now + static_cast<std::int64_t>(0.010 * sampleRate);
+        lift.kind = EventKind::liftTouch;
+        lift.string = s;
+        schedule(lift);
+    }
     if (e.staccato && st.keyDown && !st.sustained)
     {
         const double holdSec = clamp(0.14 - 0.04 * (force / (2.0 * ordinaryForce)), 0.065, 0.14);

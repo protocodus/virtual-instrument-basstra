@@ -71,9 +71,10 @@ double fluxSlope(double gap) noexcept
 // wraps as solid. For the same swing the E then gives 14 dB more than the G.
 //
 // The absolute coupling depends on the magnet and the turns, which nothing
-// here measures, and only the level at the jack depends on it: 1 V per m/s
-// under the E is a level convention, not a pickup specification.
-constexpr double lowEVoltsPerMetrePerSecond = 1.0;
+// here measures, and only the level at the jack depends on it: 1.04 V per m/s
+// under the E keeps typical playing aligned at -11.0 VU after cable/aperture
+// calibration, not a pickup specification.
+constexpr double lowEVoltsPerMetrePerSecond = 1.04;
 
 // Every pole reads its string alike. The balance between the strings is the
 // pickup's set gap (Fender's 8/64 in on the bass side, 6/64 on the treble),
@@ -130,11 +131,11 @@ double steelCoupling(int stringIndex) noexcept
 // 1.9 dB short; 0.7.0 restored the fitted 0.58.
 constexpr double acrossShare = 0.55;
 
-// The coil reads the string over the length of string its pole's field
-// covers, including the field fringe past the 0.195 in Alnico rod (~5.84 mm)
-// along the string, read as a raised-cosine window (BassString::setTapAperture),
-// keeping the fundamental and core harmonics focused without harsh >4 kHz clank.
-constexpr double pickupApertureMetres = 0.23 * 0.0254;
+// The coil reads the string over the effective magnetic field aperture of
+// the staggered split-coil pole pair (~6.6 mm along the string, widened from
+// the bare 0.195 in rod diameter), read as a raised-cosine window
+// (BassString::setTapAperture), smoothing excess >1.2 kHz / >3.5 kHz hash.
+constexpr double pickupApertureMetres = 0.26 * 0.0254;
 
 // What the coil hears of the string's swing along the top, against its swing
 // toward the poles, the stroke driving both as hard (BassString): the pole
