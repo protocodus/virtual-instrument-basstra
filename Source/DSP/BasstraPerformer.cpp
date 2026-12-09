@@ -2842,7 +2842,8 @@ void BasstraPerformer::controlUpdate() noexcept
             vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
         }
     }
-    const double rock = vibratoCycleDepth * (0.5 - 0.5 * math::Cos(vibratoPhase));
+    double rock = 0.0;
+    bool haveRock = false;
     const auto settleLength = static_cast<std::int64_t>(pressSeconds * sampleRate);
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
@@ -2966,7 +2967,7 @@ void BasstraPerformer::controlUpdate() noexcept
         const double depth = latched == Articulation::vibrato && vibratoDepth < latchedVibratoSemitones
             ? latchedVibratoSemitones
             : vibratoDepth;
-        double stringRock = rock;
+        double stringRock = 0.0;
         if (st.vibratoFrom > 0.0)
         {
             if (settleLength > 0 && now - st.vibratoSettleStart < settleLength)
@@ -2975,6 +2976,17 @@ void BasstraPerformer::controlUpdate() noexcept
                                    / static_cast<double>(settleLength)));
             else
                 st.vibratoFrom = 0.0;
+        }
+        if (depth != 0.0 && st.vibratoFrom == 0.0)
+        {
+            if (!haveRock)
+            {
+                rock = vibratoPhase != 0.0
+                    ? vibratoCycleDepth * (0.5 - 0.5 * math::Cos(vibratoPhase))
+                    : 0.0;
+                haveRock = true;
+            }
+            stringRock = rock;
         }
         double playerPull = st.channel != 0 ? channelBend[static_cast<size_t>(st.channel)] : 0.0;
         if (st.channel == 0 || st.wheelPull > 0.0 || st.wheelMotion > 0.0)
@@ -2990,7 +3002,7 @@ void BasstraPerformer::controlUpdate() noexcept
             playerPull = st.wheelPull;
         }
         const double semitones = playerPull + pushed + depth * stringRock;
-        const double ratio = math::Pow(2.0, semitones / 12.0);
+        const double ratio = semitones == 0.0 ? 1.0 : math::Pow(2.0, semitones / 12.0);
         if (ratio != st.bend)
         {
             guitar->setBend(s, ratio);
@@ -3005,49 +3017,54 @@ void BasstraPerformer::render(float* left, float* right, int samples) noexcept
         return;
     if (pendingCount > 0)
         startStroke();
-    int done = 0;
-    while (done < samples)
+    constexpr int kMaxChunk = 256;
+    const float outGain = static_cast<float>(outputGain);
+    int outerDone = 0;
+    while (outerDone < samples)
     {
-        if (now % BasstraEngine::controlPeriod == 0)
-            controlUpdate();
-        if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time <= now)
-        {
-            while (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time <= now)
-            {
-                const Midi m = delayed[static_cast<size_t>(delayedHead)];
-                delayedHead = (delayedHead + 1) % maxMidi;
-                --delayedCount;
-                dispatch(m);
-            }
-            if (pendingCount > 0)
-                startStroke();
-        }
-        while (eventCount > 0 && events[0].time <= now)
-        {
-            const Event e = events[0];
-            for (int i = 1; i < eventCount; ++i)
-                events[static_cast<size_t>(i - 1)] = events[static_cast<size_t>(i)];
-            --eventCount;
-            runEvent(e);
-        }
-        constexpr std::int64_t kMaxChunk = 256;
-        std::int64_t chunk = samples - done;
-        if (chunk > kMaxChunk)
-            chunk = kMaxChunk;
-        const std::int64_t toControl = BasstraEngine::controlPeriod - now % BasstraEngine::controlPeriod;
-        chunk = chunk < toControl ? chunk : toControl;
-        if (eventCount > 0 && events[0].time - now < chunk)
-            chunk = events[0].time - now;
-        if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
-            chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
-        const int n = static_cast<int>(chunk);
+        const int blockSamples = math::Min(samples - outerDone, kMaxChunk);
         float dry[kMaxChunk];
-        guitar->process(dry, n);
-        float* outL = left + done;
-        float* outR = right + done;
-        amp->process(dry, outL, outR, n);
-        const float outGain = static_cast<float>(outputGain);
-        for (int i = 0; i < n; ++i)
+        int blockDone = 0;
+        while (blockDone < blockSamples)
+        {
+            if (now % BasstraEngine::controlPeriod == 0)
+                controlUpdate();
+            if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time <= now)
+            {
+                while (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time <= now)
+                {
+                    const Midi m = delayed[static_cast<size_t>(delayedHead)];
+                    delayedHead = (delayedHead + 1) % maxMidi;
+                    --delayedCount;
+                    dispatch(m);
+                }
+                if (pendingCount > 0)
+                    startStroke();
+            }
+            while (eventCount > 0 && events[0].time <= now)
+            {
+                const Event e = events[0];
+                for (int i = 1; i < eventCount; ++i)
+                    events[static_cast<size_t>(i - 1)] = events[static_cast<size_t>(i)];
+                --eventCount;
+                runEvent(e);
+            }
+            std::int64_t chunk = blockSamples - blockDone;
+            const std::int64_t toControl = BasstraEngine::controlPeriod - now % BasstraEngine::controlPeriod;
+            chunk = chunk < toControl ? chunk : toControl;
+            if (eventCount > 0 && events[0].time - now < chunk)
+                chunk = events[0].time - now;
+            if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
+                chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
+            const int n = static_cast<int>(chunk);
+            guitar->process(dry + blockDone, n);
+            blockDone += n;
+            now += chunk;
+        }
+        float* outL = left + outerDone;
+        float* outR = right + outerDone;
+        amp->process(dry, outL, outR, blockSamples);
+        for (int i = 0; i < blockSamples; ++i)
         {
             // The limiter runs on every sample, silence included, so its
             // delay line stays one look-ahead long.
@@ -3056,8 +3073,7 @@ void BasstraPerformer::render(float* left, float* right, int samples) noexcept
             outL[i] = frame[0];
             outR[i] = frame[1];
         }
-        done += n;
-        now += chunk;
+        outerDone += blockSamples;
     }
 }
 

@@ -361,6 +361,8 @@ public:
                                     double coefficient) noexcept;
     // The loss filter k (1 + zero z^-1) / (1 + pole z^-1).
     static double lossPhaseDelay(double omega, double zero, double pole) noexcept;
+    static double lossPhaseDelay(double omega, double sine, double cosine,
+                                 double zero, double pole) noexcept;
 
 private:
     static constexpr int railSize = 8192;
@@ -384,6 +386,7 @@ private:
         float weight[8] {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     };
     static LoopTap loopTapAt(double position) noexcept;
+    static void loopTapPair(double first, double second, LoopTap& a, LoopTap& b) noexcept;
 
     // One plane of the swing: its rails and its fret end's filter states.
     struct Plane
@@ -409,6 +412,8 @@ private:
     double positionSamples(double metres) const noexcept;
     float readRight(const Plane& plane, const Tap& tap) const noexcept;
     float readRight(const Plane& plane, const LoopTap& tap) const noexcept;
+    void readRightPair(const LoopTap& polesTap, const LoopTap& topTap,
+                       float& polesOut, float& topOut) const noexcept;
     float readLeft(const Plane& plane, const Tap& tap) const noexcept;
     void readPickupPair(const Tap& tap, float& towardPoles, float& alongTop) const noexcept;
     void clearLeft(int fromPosition, int toPosition) noexcept;
@@ -453,6 +458,7 @@ private:
     // stretchSamplesPerJoule times that energy, measured every control period
     // and ramped between.
     double stretchSamplesPerJoule = 0.0;
+    double stretchStiffness = 0.0;
     double stretch = 0.0;
     double stretchStep = 0.0;
     int stretchCountdown = 0;
@@ -479,6 +485,7 @@ private:
     // The wraps: a one-pole lowpass (1 - p) / (1 - p z^-1), unity at DC.
     float wrapPole = 0.0f;
     protocodus::dsp::math::Complex wrapResponse(double omega) const noexcept;
+    protocodus::dsp::math::Complex wrapResponse(double sine, double cosine) const noexcept;
     // The neck process() plays on, this string alone at its fret.
     BassNeck ownNeck;
     void placeOnOwnNeck() noexcept;

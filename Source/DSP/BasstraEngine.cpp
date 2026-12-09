@@ -248,6 +248,14 @@ constexpr double oversampleBelowHz = 64000.0;
 // 19 kHz. It delays the jack by 15.5 of the host's samples, 0.35 ms there.
 constexpr double halfbandBeta = 6.76;
 
+// Precomputed exact action geometry constants (matching math::Pow / math::Hypot
+// in actionMetres and actionStretchMetres to 0 ULP, with zero static-init guards).
+constexpr double actionFromNut1 = 0x1.8d11422ea2c46p-5;
+constexpr double actionFromNut17 = 0x1.148a04e32f282p-1;
+constexpr double actionNutMetres = 0x1.bd018a633a6eap-12;
+constexpr double actionSaddleMetres = 0x1.d1bb2d29d7a3ep-9;
+constexpr double actionBaseHypotMetres = 0x1.ba2a85a91747bp-1;
+
 } // namespace
 
 double BasstraEngine::coilMetres(int stringIndex) noexcept
@@ -337,6 +345,7 @@ void BasstraEngine::prepare(double sampleRate) noexcept
         string.prepare(stringRate, s, controlPeriod * oversampling);
         string.setTapAperture(pickupApertureMetres);
         string.setTaps({coilMetres(s)});
+        gapSetSpeaking[static_cast<size_t>(s)] = string.fretMetres(gapSetFret);
         steel[static_cast<size_t>(s)] = static_cast<float>(steelCoupling(s));
         // Two loops of the open string slackened to a quarter of its
         // tension, the longest the string can be.
@@ -440,12 +449,14 @@ const double BasstraEngine::fretPressMetres = 25.3e-6;
 // saddle, the height grows along the string; the neck's relief is left out.
 double BasstraEngine::actionMetres(double fret) noexcept
 {
+    if (fret == 0.0)
+        return actionNutMetres;
+    if (fret >= 1.0e8)
+        return actionSaddleMetres;
     constexpr double atFirst = 0.0006, atSeventeenth = 6.0 / 64.0 * 0.0254;
-    const auto fromNut = [](double f) {
-        return BassString::scaleMetres * (1.0 - math::Pow(2.0, -f / 12.0));
-    };
-    return atFirst + (atSeventeenth - atFirst) * (fromNut(fret) - fromNut(1.0))
-        / (fromNut(17.0) - fromNut(1.0));
+    const double fromNut = BassString::scaleMetres * (1.0 - math::Pow(2.0, -fret / 12.0));
+    return atFirst + (atSeventeenth - atFirst) * (fromNut - actionFromNut1)
+        / (actionFromNut17 - actionFromNut1);
 }
 
 double BasstraEngine::actionStretchMetres(double fret) noexcept
@@ -453,10 +464,10 @@ double BasstraEngine::actionStretchMetres(double fret) noexcept
     if (fret <= 0.0)
         return 0.0;
     const double length = BassString::scaleMetres;
-    const double nut = actionMetres(0.0), saddle = actionMetres(1e9);
     const double toFret = length * (1.0 - math::Pow(2.0, -fret / 12.0));
-    return math::Hypot(toFret, nut) + math::Hypot(length - toFret, saddle)
-        - math::Hypot(length, saddle - nut);
+    return math::Hypot(toFret, actionNutMetres)
+        + math::Hypot(length - toFret, actionSaddleMetres)
+        - actionBaseHypotMetres;
 }
 
 void BasstraEngine::setFret(int stringIndex, double fret, bool glide) noexcept
@@ -584,9 +595,9 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
     // quieter; at the 12th fret 0.7 and 0.6 mm, 2.1 and 1.9 dB. Electry
     // checked the same geometry against Strats recorded direct, whose notes
     // climb the neck so.
-    const double saddle = actionMetres(1e9);
-    const double end = fret > 0.0 ? 0.0 : actionMetres(0.0);
-    const double setSpeaking = fretMetres(stringIndex, gapSetFret);
+    const double saddle = actionSaddleMetres;
+    const double end = fret > 0.0 ? 0.0 : actionNutMetres;
+    const double setSpeaking = gapSetSpeaking[static_cast<size_t>(stringIndex)];
     for (int c = 0; c < coilCount; ++c)
     {
         const double x = coilMetres(stringIndex);
@@ -842,7 +853,8 @@ void BasstraEngine::process(float* jackVolts, int samples) noexcept
     {
         if (phase == 0)
             applyPending();
-        phase = (phase + 1) % controlPeriod;
+        static_assert((controlPeriod & (controlPeriod - 1)) == 0, "controlPeriod must be power of 2");
+        phase = (phase + 1) & (controlPeriod - 1);
 
         if (oversampling == 1)
         {
