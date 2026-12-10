@@ -228,10 +228,10 @@ TopRead readTop(const std::vector<float>& y, double rate, double f0, PartialHz p
     return best;
 }
 
-// The neck's admittance under `fret` at f, toward the poles: the sum over
-// its modes of g (w/Q) s / (s^2 + (w/Q) s + w^2) at s = j 2 pi f, g the
-// mode's conductance at that fret.
-std::complex<double> neckAdmittance(double f, double fret)
+// The neck's admittance under string `string` at `fret` at f, toward the
+// poles: the sum over its modes of g (w/Q) s / (s^2 + (w/Q) s + w^2) at
+// s = j 2 pi f, g the mode's conductance under that string at that fret.
+std::complex<double> neckAdmittance(int string, double f, double fret)
 {
     const std::complex<double> s(0.0, 2.0 * pi * f);
     std::complex<double> y = 0.0;
@@ -240,7 +240,7 @@ std::complex<double> neckAdmittance(double f, double fret)
         const auto& mode = BassNeck::resonances[static_cast<size_t>(k)];
         const double w = 2.0 * pi * mode.hz;
         const double band = w / mode.q;
-        y += BassNeck::conductance(k, fret) * band * s / (s * s + band * s + w * w);
+        y += BassNeck::conductance(k, string, fret) * band * s / (s * s + band * s + w * w);
     }
     return y;
 }
@@ -248,26 +248,26 @@ std::complex<double> neckAdmittance(double f, double fret)
 // The fret seen by a partial at f on a string of impedance z, the string
 // alone on the neck: the end reflects -(1 - zY) / (1 + zY). Returned
 // without the sign.
-std::complex<double> fretReflection(double z, double f, double fret)
+std::complex<double> fretReflection(int string, double z, double f, double fret)
 {
-    const std::complex<double> y = neckAdmittance(f, fret);
+    const std::complex<double> y = neckAdmittance(string, f, fret);
     return (1.0 - z * y) / (1.0 + z * y);
 }
 
 // The yielding fret's pull on partial f of a note at f0, as a fraction of its
 // frequency: the loop takes out the fret's phase delay at the fundamental, so
 // only the difference is left, once a round trip.
-double neckPull(double z, double f, double f0, double fret)
+double neckPull(int string, double z, double f, double f0, double fret)
 {
-    const double residual = -std::arg(fretReflection(z, f, fret)) / (2.0 * pi * f)
-        + std::arg(fretReflection(z, f0, fret)) / (2.0 * pi * f0);
+    const double residual = -std::arg(fretReflection(string, z, f, fret)) / (2.0 * pi * f)
+        + std::arg(fretReflection(string, z, f0, fret)) / (2.0 * pi * f0);
     return 1.0 / (1.0 + residual * f0) - 1.0;
 }
 
 // What the yielding fret takes from partial f over the given seconds, dB.
-double neckLoss(double z, double f, double f0, double seconds, double fret)
+double neckLoss(int string, double z, double f, double f0, double seconds, double fret)
 {
-    return -decibels(std::abs(fretReflection(z, f, fret))) * f0 * seconds;
+    return -decibels(std::abs(fretReflection(string, z, f, fret))) * f0 * seconds;
 }
 
 // The table's decays at the fundamental, the eighth harmonic and the top,
@@ -292,7 +292,7 @@ void testDecay()
             const double t60 = 60.0 * 1.5 / (decibels(early) - decibels(late));
             const double want = 60.0
                 / (60.0 / (n == 1 ? spec.t60Fundamental : spec.t60EighthHarmonic) + wrapLoss(spec, rate, partialHz(n))
-                   + neckLoss(string->impedance(), partialHz(n), spec.openHz, 1.0, 0.0));
+                   + neckLoss(s, string->impedance(), partialHz(n), spec.openHz, 1.0, 0.0));
             const double error = std::abs(t60 / want - 1.0);
             worst = error > worst ? error : worst;
         }
@@ -425,7 +425,7 @@ void testSecondPlane()
                 const double fp = peakFrequency(poles, rate, 0.2, 2.0, fn, 3.0);
                 // Searched about where it should be. The fret yields only
                 // under the swing toward the poles, which it pulls.
-                const double split = (1.0 + want) * (1.0 - neckPull(z, fn, f0, fret)) - 1.0;
+                const double split = (1.0 + want) * (1.0 - neckPull(s, z, fn, f0, fret)) - 1.0;
                 const double ft = peakFrequency(top, rate, 0.2, 2.0, fp * (1.0 + split), 1.0);
                 const double error = std::abs((ft / fp - 1.0) / split - 1.0);
                 worstSplit = error > worstSplit ? error : worstSplit;
@@ -436,7 +436,7 @@ void testSecondPlane()
                 // Against the poles' whole loss: at the bass's dead spots the
                 // neck takes up to nine tenths of it, and the difference would
                 // read the neck's own half-percent (testNeck) as tens.
-                const double d = std::abs(lostTop - (lostPoles - neckLoss(z, fp, f0, 1.5, fret))) / lostPoles;
+                const double d = std::abs(lostTop - (lostPoles - neckLoss(s, z, fp, f0, 1.5, fret))) / lostPoles;
                 worstDecay = d > worstDecay ? d : worstDecay;
             }
         }
@@ -524,7 +524,7 @@ void testDamperGeometryHasNoHistory()
         }
 }
 
-double dashpotDecayPerSecond(double impedance, double resistance, double x,
+double dashpotDecayPerSecond(int string, double impedance, double resistance, double x,
                              double length, double waveSpeed);
 
 void testFractionalContactResistance()
@@ -556,7 +556,7 @@ void testFractionalContactResistance()
             {
                 const double actual = loss(resistance) - free;
                 const double expected = 20.0 / std::log(10.0)
-                    * dashpotDecayPerSecond(impedance, resistance, x,
+                    * dashpotDecayPerSecond(0, impedance, resistance, x,
                                              BassString::scaleMetres, speed);
                 std::printf("%.0f Hz fractional contact %.1f: %.3f dB/s, theory %.3f\n",
                             rate, fraction, actual, expected);
@@ -614,87 +614,85 @@ void testFingerForceDoesNotFollowThePick()
         }
 }
 
-// The same sum over Fleischer's Action Bass as he measured it, the reading
-// the instrument's neck is drawn from (BassString.cpp).
-std::complex<double> actionBassAdmittance(double f, double fret)
-{
-    const std::complex<double> s(0.0, 2.0 * pi * f);
-    std::complex<double> y = 0.0;
-    for (int k = 0; k < BassNeck::actionBassModes; ++k)
-    {
-        const auto& mode = BassNeck::actionBass[static_cast<size_t>(k)];
-        const double w = 2.0 * pi * mode.hz;
-        const double band = w / mode.q;
-        y += BassNeck::actionBassReading(k, fret) * band * s / (s * s + band * s + w * w);
-    }
-    return y;
-}
-
 void testNeckConductance()
 {
     // Fleischer's conductance at the frets the strings play (Part II, Figs.
-    // 69 to 72, ms/kg, read to a digit): the E at the 7th fret 4 at 61.5 Hz,
-    // the A at the 5th 2 at 73.5 Hz and far more at its 147 Hz second
-    // partial, the D at the 4th 2 at 92.5 Hz, the G at the 3rd 9 at
-    // 116.5 Hz; at the 12th fret all four under 0.5. The Action Bass's table
-    // is read off his landscape along the centre line (BassString.cpp), not
-    // off these points, so it meets them within a quarter.
-    //
-    // Basstra's neck is a stiffer custom-shop neck drawn from that reading
-    // (BassString.cpp): it yields at every one of those dead spots less than
-    // the copy did, so none of them goes dead, but it still yields, keeping
-    // the wood's coupling (testNeck): at least a tenth of the copy's at each,
-    // and at the first bending, which it keeps, at least half.
-    struct Point { int string; double fret, hz, fleischer; };
-    double worst = 0.0, highest = 0.0, lowest = 1e9;
-    bool firstBendingKept = true;
+    // 69 to 72, ms/kg as printed, read to a digit): the E at the 7th fret 4
+    // at 61.5 Hz, the A at the 5th 2 at 73.5 Hz and far more at its 147 Hz
+    // second partial, the D at the 4th 2 at 92.5 Hz, the G at the 3rd 9 at
+    // 116.5 Hz; at the 12th fret all four under 0.5. Every one is 3.16 times
+    // too large (Fleischer 2006; BassString.cpp). The neck is read off his
+    // landscape along the centre line and his nut curves under each string,
+    // not off these points, so it meets them within a quarter. Until 3.5.0
+    // this compared the printed values with the printed landscape, and asked
+    // the "custom-shop" neck 0.8.0 drew from it to yield less than that at
+    // each: the correction is why the copy's dead spots had seemed too deep.
+    const double tooLarge = 3.16;
+    struct Point { int string; double fret, hz, printed; };
+    double worst = 0.0;
     for (const Point p : {Point {0, 7, 61.5, 4.0}, Point {1, 5, 73.5, 2.0}, Point {2, 4, 92.5, 2.0},
-                          Point {3, 3, 116.5, 9.0}, Point {1, 5, 147.0, 0.0}})
+                          Point {3, 3, 116.5, 9.0}})
     {
-        const double reading = 1000.0 * actionBassAdmittance(p.hz, p.fret).real();
-        const double g = 1000.0 * neckAdmittance(p.hz, p.fret).real();
-        std::printf("neck: string %d fret %.0f at %.1f Hz, Action Bass %.1f ms/kg (Fleischer %s), "
-                    "this neck %.1f\n", p.string, p.fret, p.hz, reading,
-                    p.fleischer > 0.0 ? std::to_string(static_cast<int>(p.fleischer)).c_str() : "far more",
-                    g);
-        if (p.fleischer > 0.0)
-            worst = std::max(worst, std::abs(reading / p.fleischer - 1.0));
-        highest = std::max(highest, g / reading);
-        lowest = std::min(lowest, g / reading);
-        if (p.hz < 70.0)
-            firstBendingKept = firstBendingKept && g > 0.5 * reading;
+        const double g = 1000.0 * neckAdmittance(p.string, p.hz, p.fret).real();
+        std::printf("neck: string %d fret %.0f at %.1f Hz, %.2f ms/kg (Fleischer %.2f)\n", p.string,
+                    p.fret, p.hz, g, p.printed / tooLarge);
+        worst = std::max(worst, std::abs(g * tooLarge / p.printed - 1.0));
     }
-    check(worst < 0.25, "the Action Bass's reading yields at the dead spots as Fleischer measured");
-    const double second = 1000.0 * actionBassAdmittance(147.0, 5.0).real();
-    const double first = 1000.0 * actionBassAdmittance(73.5, 5.0).real();
-    check(second > 2.0 * first, "on the Action Bass the A's second partial at the 5th fret meets the neck far more");
-    std::printf("neck: this neck yields %.2f to %.2f of the Action Bass's at its dead spots\n", lowest, highest);
-    check(highest < 1.0, "the stiffer neck yields less than the copy at each of its dead spots");
-    check(lowest > 0.1 && firstBendingKept, "the stiffer neck still couples to the strings");
+    check(worst < 0.25, "the neck yields at the dead spots as Fleischer measured");
+    const double second = 1000.0 * neckAdmittance(1, 147.0, 5.0).real();
+    const double first = 1000.0 * neckAdmittance(1, 73.5, 5.0).real();
+    check(second > 2.0 * first, "the A's second partial at the 5th fret meets the neck far more");
     double twelfth = 0.0;
     for (int s = 0; s < BassString::stringCount; ++s)
-        twelfth = std::max(twelfth, 1000.0 * neckAdmittance(equalTempered(openNotes[s] + 12), 12.0).real());
+        twelfth = std::max(twelfth, 1000.0 * neckAdmittance(s, equalTempered(openNotes[s] + 12), 12.0).real());
     std::printf("neck: at the 12th fret %.2f ms/kg at most\n", twelfth);
-    check(twelfth < 0.5, "the neck holds still under the 12th fret's notes");
+    check(twelfth < 0.5 / tooLarge, "the neck holds still under the 12th fret's notes");
 
-    // Its third bending (BassString.cpp) stands where the Zenodo 21701071
-    // Precisions put it: their 12th fret's 3rd partials decay in 2.2 to
-    // 5.5 s, the D's at 440 Hz among them, while the G's 2nd partial there,
-    // 392 Hz, keeps 7.9 and 13.8 s. The neck takes the D's partial at least
-    // four times as hard; at 367 Hz and Q 3 it took the G's harder.
-    const double d3 = 1000.0 * neckAdmittance(3.0 * equalTempered(openNotes[2] + 12), 12.0).real();
-    const double g2 = 1000.0 * neckAdmittance(2.0 * equalTempered(openNotes[3] + 12), 12.0).real();
+    // At the nut under each string, the second bending's two peaks (Part II,
+    // Fig. 27, ms/kg as printed): the twist gives the 114 Hz one to the E's
+    // and A's side and the 141 Hz one to the G's. The neck's sum over its
+    // modes reads the small ones up to a quarter high, by the other peak's
+    // skirt.
+    const double printedAtNut[2][4] = {{15.5, 19.0, 7.5, 3.5}, {2.0, 4.5, 8.0, 16.0}};
+    double worstAtNut = 0.0;
+    for (int k = 0; k < 2; ++k)
+        for (int s = 0; s < BassString::stringCount; ++s)
+        {
+            const double hz = BassNeck::resonances[static_cast<size_t>(1 + k)].hz;
+            const double g = 1000.0 * neckAdmittance(s, hz, 0.0).real();
+            worstAtNut = std::max(worstAtNut, std::abs(g * tooLarge / printedAtNut[k][s] - 1.0));
+        }
+    std::printf("neck: at the nut within %.0f %% of Fleischer's curves under each string\n", 100.0 * worstAtNut);
+    check(worstAtNut < 0.25, "the nut yields under each string as Fleischer measured");
+    // The shapes' signs (Part II, Fig. 16): the second bending's two move
+    // the frets past their node against the nut, on every string.
+    bool signs = true;
+    for (int s = 0; s < BassString::stringCount; ++s)
+        signs = signs && BassNeck::shape(1, s, 3.0) > 0.0 && BassNeck::shape(1, s, 15.0) < 0.0
+            && BassNeck::shape(2, s, 3.0) > 0.0 && BassNeck::shape(2, s, 15.0) < 0.0;
+    check(signs, "the second bending changes sign at its node along the neck");
+    // The dead spot players know on this neck, the G string's 6th and 7th
+    // frets, is the G's alone: there the E string's side of the neck moves
+    // under half as much in the 141 Hz mode.
+    check(BassNeck::conductance(2, 3, 6.0) > 2.0 * BassNeck::conductance(2, 0, 6.0),
+          "the neck's twist gives the 141 Hz mode to the G's side");
+
+    // The resonance near 433 Hz (BassString.cpp) stands where the Zenodo
+    // 21701071 Precisions put it: their 12th fret's 3rd partials decay in
+    // 2.2 to 5.5 s, the D's at 440 Hz among them, while the G's 2nd partial
+    // there, 392 Hz, keeps 7.9 and 13.8 s. The neck takes the D's partial at
+    // least four times as hard; at 367 Hz and Q 3 it took the G's harder.
+    const double d3 = 1000.0 * neckAdmittance(2, 3.0 * equalTempered(openNotes[2] + 12), 12.0).real();
+    const double g2 = 1000.0 * neckAdmittance(3, 2.0 * equalTempered(openNotes[3] + 12), 12.0).real();
     std::printf("neck: at the 12th fret the D's 3rd partial meets %.2f ms/kg, the G's 2nd %.2f\n", d3, g2);
-    check(d3 > 4.0 * g2, "the third bending takes the 12th fret's 3rd partials and spares the G's 2nd");
+    check(d3 > 4.0 * g2, "the 433 Hz resonance takes the 12th fret's 3rd partials and spares the G's 2nd");
 }
 
 void testNeck()
 {
     // Partials at the Action Bass's dead spots: what the poles' swing loses
-    // over the top's is what the string equation gives a fret that yields.
-    // The custom-shop neck no longer makes them dead (testNeckConductance),
-    // but the wood still takes at least 1.5 dB/s of each there: the coupling
-    // is kept, not removed.
+    // over the top's is what the string equation gives a fret that yields,
+    // at least 1.5 dB/s of each there.
     const double rate = 48000.0;
     struct Case { int string, fret, n; };
     double worst = 0.0, least = 1e9;
@@ -720,7 +718,7 @@ void testNeck()
                               - decibels(magnitude(poles, rate, 1.8, 0.5, fp)))
             - (decibels(magnitude(top, rate, 0.3, 0.5, ft))
                - decibels(magnitude(top, rate, 1.8, 0.5, ft)));
-        const double theory = neckLoss(string->impedance(), fp, f0, 1.5, c.fret);
+        const double theory = neckLoss(c.string, string->impedance(), fp, f0, 1.5, c.fret);
         std::printf("neck: string %d fret %d partial %d at %.0f Hz loses %.2f dB/s more toward "
                     "the poles, string theory %.2f\n",
                     c.string, c.fret, c.n, fp, extra / 1.5, theory / 1.5);
@@ -728,7 +726,7 @@ void testNeck()
         worst = e > worst ? e : worst;
         least = theory < least ? theory : least;
     }
-    check(least > 1.5 * 1.5, "the neck still takes a share of sustain at the copy's dead spots");
+    check(least > 1.5 * 1.5, "the neck takes a share of sustain at the copy's dead spots");
     check(worst < 0.05, "the fret yields as the string equation says");
 }
 
@@ -758,7 +756,7 @@ void testPerSecondLoss()
             const double fn = peakFrequency(y, rate, n * f0 * std::sqrt((1.0 + b * n * n) / (1.0 + b)), 3.0);
             f = fn;
             const double lost = decibels(magnitude(y, rate, 0.3, 0.5, fn)) - decibels(magnitude(y, rate, 1.8, 0.5, fn));
-            decay[fret == 0 ? 0 : 1] = lost / 1.5 - neckLoss(string->impedance(), fn, f0, 1.0, fret);
+            decay[fret == 0 ? 0 : 1] = lost / 1.5 - neckLoss(s, string->impedance(), fn, f0, 1.0, fret);
         }
         const double want = (2.0 - a) * BassString::fretFingerLoss;
         const double ratio = decay[1] / decay[0];
@@ -825,7 +823,7 @@ void testTouchHarmonic()
 // s = j k c. The amplitude falls as exp(-Im(k) c t). The E's fundamental
 // sits on the neck's 39 Hz bending at the nut, which takes 2.8 dB/s of it
 // and gives a dashpot near the saddle 0.5 % more than rigid ends do.
-double dashpotDecayPerSecond(double impedance, double resistance, double x,
+double dashpotDecayPerSecond(int string, double impedance, double resistance, double x,
                              double length, double waveSpeed)
 {
     using Complex = std::complex<double>;
@@ -842,7 +840,7 @@ double dashpotDecayPerSecond(double impedance, double resistance, double x,
         {
             const auto& mode = BassNeck::resonances[static_cast<size_t>(m)];
             const double w = 2.0 * pi * mode.hz, band = w / mode.q;
-            admittance += BassNeck::conductance(m, 0.0) * band * s / (s * s + band * s + w * w);
+            admittance += BassNeck::conductance(m, string, 0.0) * band * s / (s * s + band * s + w * w);
         }
         return j * k * yNut + admittance * impedance * slopeNut;
     };
@@ -897,7 +895,7 @@ void testPalm()
             const double x = samples * sampleA;
             const double extra = decayOn(1, x, resistance, 0.0) - undampedA;
             const double want = 20.0 / std::log(10.0)
-                * dashpotDecayPerSecond(impedanceA, resistance, x, BassString::scaleMetres,
+                * dashpotDecayPerSecond(1, impedanceA, resistance, x, BassString::scaleMetres,
                                         waveSpeedA);
             std::printf("dashpot %.1f kg/s at %.1f mm: %.3f dB/s, string theory %.3f dB/s\n",
                         resistance, 1000.0 * x, extra, want);
@@ -910,7 +908,7 @@ void testPalm()
     double want = 0.0;
     for (int k = 16; k <= 24; ++k)
         want += 20.0 / std::log(10.0)
-            * dashpotDecayPerSecond(impedance, resistance / 9.0, k * sample,
+            * dashpotDecayPerSecond(0, impedance, resistance / 9.0, k * sample,
                                     BassString::scaleMetres, waveSpeed);
     const double extra = decayDbPerSecond(20.0 * sample, resistance, 9.0 * sample) - undamped;
     std::printf("contact %.1f kg/s over %.1f mm: %.3f dB/s, its points %.3f dB/s\n", resistance,
@@ -1259,7 +1257,7 @@ void testNearSaddleMidpointDashpot()
     const double xHalf = 7.5 * sample;
     const double extraHalf = decayDbPerSecond(xHalf, 0.5) - undamped;
     const double wantHalf = 20.0 / std::log(10.0)
-        * dashpotDecayPerSecond(impedance, 0.5, xHalf, BassString::scaleMetres, waveSpeed);
+        * dashpotDecayPerSecond(0, impedance, 0.5, xHalf, BassString::scaleMetres, waveSpeed);
     std::printf("fractional midpoint dashpot (7.5 samples): %.3f dB/s, string theory %.3f dB/s\n",
                 extraHalf, wantHalf);
     check(std::abs(extraHalf / wantHalf - 1.0) < 0.01,

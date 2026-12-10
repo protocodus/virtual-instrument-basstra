@@ -296,116 +296,136 @@ const double BassString::plainPerSecondShare = 0.36;
 // fretted trip's loss takes 1.04; the open strings keep theirs.
 const double BassString::fretFingerLoss = 1.04;
 
-// The neck is not rigid under the fret. Fleischer drove a Precision copy's
-// neck at each fret square to the fingerboard and read its conductance from
-// 25 to 275 Hz (the Action Bass, 86 cm scale, 20 frets, the neck screwed on:
-// "Dead Spots of Electric Basses I", Beitraege zur Vibro- und Psychoakustik
-// 2/99, Fig. 43, the nut and frets 1 to 12; Part II, 1/00, Fig. 30, to fret
-// 19, along the fingerboard's centre line between the A and D strings). The
-// landscape reads as four resonances whose height follows the fret. The
-// neck's first bending on the body, at 39 Hz (Q about 5), barely moves at
-// the nut and most at frets 6 to 9. Its second bending is a pair, a sharp
-// one at 114 Hz (Q about 20) and a broad one at 141 Hz (Q about 10), each 10
-// to 14 ms/kg from the nut to the 5th fret, gone at the node near the 10th to
-// 12th, and back at 2.5 to 4 ms/kg from the 13th fret up. Under them lies a
-// broad floor, centred at 100 Hz at Q 0.5. Each row below is a mode's peak
-// conductance at the nut and frets 1 to 19, read off those curves (Fig. 43
-// to the 12th fret, Fig. 30 above it); the 20th fret takes the 19th's. The
-// neck's modes above 275 Hz are not measured (README, Known gaps).
+// The instrument is not rigid under the fret. Fleischer drove a Precision
+// copy's neck at each fret square to the fingerboard and read its conductance
+// from 25 to 275 Hz (the Action Bass, 86 cm scale, 20 frets, the neck screwed
+// on: "Dead Spots of Electric Basses I", Beitraege zur Vibro- und
+// Psychoakustik 2/99, Fig. 43, the nut and frets 1 to 12; Part II, 1/00,
+// Fig. 30, to fret 19, along the fingerboard's centre line between the A and
+// D strings), then at the nut and at the bridge under each string (Part II,
+// Fig. 27), and drew the shapes the instrument moves in, held by a player
+// (Part II, Fig. 16). They are resonances of the whole instrument, body and
+// neck, and their height follows the fret:
+//  - The first bending at 39 Hz (Q about 5): most at frets 6 to 9, a node at
+//    the nut (Fig. 16; Fig. 27's nut curves have no peak there, only the
+//    skirt of the instrument swinging on the player below 35 Hz, which is
+//    what Fig. 43 reads as 2 ms/kg at the nut).
+//  - The second bending, which the neck's twist splits in two: a sharp one
+//    at 114 Hz (Q about 18) and a broad one at 141 Hz (Q about 12), each
+//    strongest from the nut to the 5th fret, with a node near the 10th and
+//    11th fret and the other sign from there to the body, 2.5 to 4 ms/kg as
+//    printed. At the nut Fig. 27 reads the first 15.5, 19, 7.5 and 3.5 ms/kg
+//    under the E, A, D and G strings and the second 2, 4.5, 8 and 16 ("for
+//    the E1 and A1 strings the conductance maximum occurs at about 115 Hz,
+//    for the D2 string at 115 Hz as well as 140 Hz and for the G2 string at
+//    about 140 Hz"): one twists the E's side down with the bend, the other
+//    the G's.
+//  - A broad floor under them, centred at 100 Hz at Q 0.5.
+// Each row below is a mode's peak conductance at the nut and frets 1 to 19
+// as the reports print it (Fig. 43 to the 12th fret, Fig. 30 above it); the
+// 20th fret takes the 19th's.
 //
-// Part II checks it at the frets the strings play (Figs. 69 to 72, the
-// conductance at each string's fingering points and partials, ms/kg): the E
-// at the 7th fret 4 at 61.5 Hz, the A at the 5th over 2 at 73.5 Hz and far
-// more at its 147 Hz second partial, the D at the 4th 2 at 92.5 Hz, the G at
-// the 3rd 9 at 116.5 Hz; at the 12th fret all four stand under 0.5. The rows
-// below give 3.5, 2.2, 8.9, 2.4 and 7.4 there, and 0.3 to 0.4 at the 12th
-// (BassStringTests). Its decay times (Part II, Fig. 45: T30 by fret on all
-// four strings) put dead spots on the A at frets 5 and 6, where the second
-// partial falls on the 141 Hz mode, and live ones on the A at 7 and the D at
-// 12. Its dead D at the 11th the curves leave unexplained: its fundamental
-// stands under 0.5 ms/kg there, and its second partial, 277 Hz, lies near
-// the neck's third bending, which Fleischer saw in its shape at 295 to 300 Hz
-// (Part I) but whose conductance the curves stop short of. IDMT-SMT-Bass's
-// bass 3 (the strings' table above) agrees where it can be read: pooled over
-// frets 0 to 12, its A and G partials lose 15 and 9 dB/s in the third octave
-// at 140 Hz, against 2 to 5 in the bands beside it.
+// Every value those reports print is 3.16 times too large. Fleischer found
+// in 2004 that the mass compensation unit he had measured with attenuated
+// the force signal by 10 dB, and says so of both bass reports by name
+// ("Korpusschwingungen einer Elektrogitarre", Beitraege 1/06, p. 16: all
+// admittances measured before 18.03.2004 are a factor 3.16 too large). The
+// frequencies and shapes stand; the neck takes the printed readings divided
+// by reportedTooLarge. Until 3.5.0 Basstra took them as printed: 0.7.0's
+// neck made dead spots 3.16 times as deep as the copy's own, and 0.8.0, which
+// judged them too deep by ear and by the P-bass benchmark, replaced the copy
+// by a stiffer "custom-shop" neck whose second bending stood at 0.32 of the
+// printed height, which is the correction, and moved it to 139 and 172 Hz at
+// 0.6 of its Q with a heel held at 0.07, which were estimates. 3.5.0 returns
+// to the instrument Fleischer measured, corrected.
 //
-// The strings share it (BassNeck): each pushes on the neck at its own fret,
-// or the nut if open, and what one moves it by reaches the others at theirs
-// through the modes they share. Only the swing toward the poles, the
-// direction the neck was measured in, sees it. The centre line stands for
-// every string: the neck's twist, which would set the E and G sides apart,
-// is not measured.
+// The body is in these modes and has no port of its own. At the bridge Fig.
+// 27 prints 1.3 ms/kg at the first bending and 0.4 or less above 60 Hz under
+// every string ("apart from the first mode the instrument does hardly move
+// at the bridge"), 0.4 and 0.1 ms/kg corrected. A saddle yielding by that
+// would take 0.5 dB/s of the open E's fundamental, which loses 5 to 8, and
+// under 0.1 of any note above the E's 3rd fret, so the saddle stays rigid
+// (BassString::arrive); Electry's vibrato block measured out the same way.
+// The instrument swinging as a whole on the player (Fig. 27, 25 to 35 Hz)
+// lies under every string and depends on the player, and is left out.
 //
-// Basstra's neck is not the Action Bass's. A budget copy is what Fleischer
-// measured; Basstra models a well-made custom-shop Precision, its neck
-// quartersawn maple, stiffer, seated in a tight pocket, chosen as such necks
-// are for even sustain. No one has published that neck's conductance, so it
-// is Fleischer's landscape changed in the ways stiffness changes a beam, by
-// amounts that are estimates (README, Known gaps), set where the P-bass
-// benchmark (bench_pbass_dry.py, 2026-12-03, velocity 80, every string at
-// frets 0 to 20) finds few notes under 0.6 of their string's median T60: 9
-// against the copy's 25, none of them a fundamental. Six of them the neck
-// leaves there without its third bending (the E's and A's 19th-fret and the
-// G's 15th and 16th-fret 2nd partials, the strings' two planes beating
-// inside the benchmark's fit, and the A's 7th and 8th frets' 35 to 300 Hz).
-// With it (below) the G's 14th-fret 2nd partial, 440 Hz, reads 0.42 of the
-// line and the G's 15th 0.36 (0.48 without it), and the D's 20th-fret 2nd
-// partial and the A's 6th fret's 35 to 300 Hz come to 0.55 and 0.60:
-//  - Bending stiffness 1.5 times the copy's (an estimate for quartersawn
-//    stock against flatsawn, and a stiffer rod): a beam's bending modes rise
-//    as the root of its stiffness, so the second bending's pair moves from
-//    114 and 141 Hz to 139 and 172 Hz. The first bending, the neck rocking on
-//    its joint at 39 Hz, is set by the joint and the body and keeps its
-//    reading.
-//  - The pair stands at 0.32 of the copy's height (pairShare) at 0.6 of its
-//    Q: the dead spots it made on the G at the 3rd to 8th fret and the E
-//    and A above the 15th took a note's fundamental T60 under
-//    0.6 of its string's median; at this height the G's 5th keeps 8.7 s
-//    (4.9 on the copy), the E's 19th 9.0 s (5.1) and the A's 15th 11.1 s
-//    (6.0). The broad floor stands at Fleischer's height (floorShare).
-//  - From the 12th fret to the 16th, where the heel sits in its pocket, the
-//    pair and the floor fall to 0.07 of their reading (heelShare): a tight
-//    pocket holds the neck there.
-//  - The third bending, which Fleischer saw at 295 to 300 Hz and the curves
-//    stop short of, stands at 433 Hz. A neck held tight in its pocket bends
-//    as a beam clamped at one end, whose third bending stands (7.855 /
-//    4.694)^2 = 2.80 times its second (Euler-Bernoulli); over the second
-//    bending's pair (139 and 172 Hz, 154.6 Hz between them) that is 433 Hz.
-//    The copy's looser joint keeps its third at 2.3 times its pair (297 Hz
-//    over 114 and 141). The Zenodo 21701071 Precision sessions bound it from
-//    both sides: their fretted notes lose their 320 to 640 Hz partials 2.0
-//    and 1.9 times as fast at frets 10 to 12 as at the open string (medians
-//    over strings), a loss per reflection at the fret, as a note an octave
-//    up meets its fret twice as often (the strings alone gave 1.05), and
-//    their 12th fret's 3rd partials decay in 2.2 to 5.5 s; yet the G's 12th
-//    fret keeps its 2nd partial, 392 Hz, 7.9 and 13.8 s, so the mode stands
-//    above it: at 367 Hz and Q 3, the copy's 300 Hz raised as its pair is,
-//    that partial decayed in 3.3 s (9.7 without the mode) and the G's 19th
-//    and 20th frets' fundamentals 20 and 26 % sooner. Its Q, unmeasured, is
-//    the copy's broader second bending's (12, Fleischer's reading). Its
-//    height is fitted, not read: at 4.5 ms/kg the 12th fret's 3rd partials
-//    decay in 4.0 to 6.0 s (median 4.6; the D's 5.1, from 13.0 without the
-//    mode), the G's 12th-fret 2nd partial in 8.2 s and its 10th's in 9.6,
-//    and no fundamental on any string or fret loses 1 % (the P-bass
-//    benchmark, 2026-12-03, velocity 80, every fret). The open strings' own
-//    table already holds what the nut takes in that band (BassString's
-//    construction; their 320 to 640 Hz partials lose 8.8 dB/s against the
-//    sessions' 5.9 and 7.0), so it is not added at the nut; toward the heel
-//    it falls with the pair and the floor, to 0.07. Where a partial lands on
-//    it a note loses that partial as over any neck mode: the G's 14th
-//    fret's 2nd partial, 440 Hz, decays in 3.4 s.
-const std::array<BassNeck::Resonance, BassNeck::actionBassModes> BassNeck::actionBass {{
+// The twist is why the strings differ. Under string s at fret f the second
+// bending's two move by the bend on the centre line, which follows the
+// printed row from its height at the nut and changes sign at the node, plus
+// the twist: at the nut what Fig. 27 reads under that string less the four
+// strings' mean (in amplitude, the root of the conductance), falling in
+// proportion to the distance from the nut to nothing at the neck's joint,
+// the 16th fret, where the body holds it. Only the nut's twist is measured;
+// its fall along the neck is an estimate (README, Known gaps). At the nut
+// the neck then reads what Fig. 27 does under each string, and at the frets
+// the strings play it meets Part II's readings (Figs. 69 to 72, corrected):
+// the E at the 7th fret 1.3 ms/kg at 61.5 Hz, the A at the 5th 0.6 at
+// 73.5 Hz and far more at its 147 Hz second partial, the D at the 4th 0.6 at
+// 92.5 Hz, the G at the 3rd 2.8 at 116.5 Hz, all four under 0.16 at the 12th
+// (BassStringTests). At the nut the G's side takes the 141 Hz mode 2.4
+// times as hard as the centre line and the E's side three tenths as hard,
+// so the G's 6th and 7th frets, 139 and 147 Hz, are the dead spot bass
+// players know on such a neck; the 114 Hz mode is the E's and A's, whose
+// second partials meet it (the open A's, 110 Hz).
+//
+// Two recorded Precisions agree with it in kind (Zenodo 21701071, sessions
+// Eksternal I and II, 18 takes of every note on frets 0 to 12, each partial's
+// decay fitted from 0.15 s after the stroke to the mute, medians): the G
+// string's fundamental loses 14 to 26 dB/s at its 3rd and 4th frets in both
+// (117 and 123 Hz) against 3 to 4 from the 7th fret up, the D's 37 at its
+// 6th in one (104 Hz), and the A's second partial 15 to 24 at its 1st to 4th
+// frets (117 to 139 Hz), while the E and A fundamentals show nothing there.
+// The end conductance the deepest of those ask of the neck, rate / (17.37 Z
+// f0), is 9 to 12 ms/kg on the G and D strings' side: the corrected second
+// bending with its twist, 6.4 ms/kg under the G at the 4th fret, on necks
+// whose pair stands lower than the copy's, between 104 and 135 Hz. Their E
+// strings' fundamentals lose 1.5 to 4 and 4.6 to 8 dB/s at frets 1 to 11;
+// Basstra's lost 8.2 to 11.6 on the neck as printed and lose 6.5 to 9.6 on
+// the corrected one (velocity 80, the same fit).
+//
+// The third bending is left out. Fleischer drew its shape at 295 to 300 Hz
+// (Fig. 16: an antinode at the nut, a node between the 2nd and 3rd frets,
+// most at the 7th, a node past the 13th), but his conductance curves stop at
+// 275 Hz, and what is known of its height disagrees. A beam's bending modes
+// share their modal mass, so from the second bending's two it would stand
+// near 2.5 ms/kg at Q 12, and session I's partials at 275 to 294 Hz lose
+// what 2 to 4 ms/kg takes at the nut and at frets 5 to 10; yet Fig. 27's nut
+// curves, which rise by no more than 0.5 ms/kg as printed toward 275 Hz,
+// bound it under 0.7 there at that Q. At 3.0 ms/kg it took the octave of
+// every note whose fundamental the 141 Hz mode takes, and the G's 7th fret
+// fell 20 dB in its first 2 s against 16 without it, where the Action Bass
+// keeps that note 11.5 s to -30 dB against 14.5 for its liveliest (Part II,
+// Fig. 45). README, Known gaps.
+//
+// Above them stands a resonance the same sessions put near 433 Hz. Their
+// fretted notes lose their 320 to 640 Hz partials 2.0 and 1.9 times as fast
+// at frets 10 to 12 as at the open string (medians over strings), a loss per
+// reflection at the fret, as a note an octave up meets its fret twice as
+// often (the strings alone gave 1.05), and their 12th fret's 3rd partials
+// decay in 2.2 to 5.5 s; yet the G's 12th fret keeps its 2nd partial,
+// 392 Hz, 7.9 and 13.8 s, so it stands above that: at 367 Hz and Q 3 that
+// partial decayed in 3.3 s (9.7 without the mode). Fleischer saw a fourth
+// shape at 412 to 500 Hz on his other basses (Part I); 0.8.0 placed this
+// one at 433 Hz as its stiffer neck's third bending. Its Q is the broader
+// second bending's (12), and its height is fitted, not read: at 4.5 ms/kg
+// the 12th fret's 3rd partials decay in 4.0 to 6.0 s (median 4.6; the D's
+// 5.1, from 13.0 without the mode), the G's 12th-fret 2nd partial in 8.2 s
+// and its 10th's in 9.6 (the P-bass benchmark, 2026-12-03, velocity 80,
+// every fret). The open strings' own table already holds what the nut takes
+// in that band (BassString's construction; their 320 to 640 Hz partials lose
+// 8.8 dB/s against the sessions' 5.9 and 7.0), so it is not added at the
+// nut, and from the 12th fret to the 16th it falls to 0.07 (upperHeelShare,
+// fitted with it). Its shape along the neck is not known and stands with
+// one sign.
+//
+// The strings share all of it (BassNeck): each pushes on the modes at its
+// own fret, or the nut if open, and what one moves them by reaches the
+// others at theirs, with the sign the shapes give. Only the swing toward the
+// poles, the direction the neck was measured in, sees it.
+const std::array<BassNeck::Resonance, BassNeck::modeCount> BassNeck::resonances {{
     {39.0, 5.0},
     {114.0, 18.0},
     {141.0, 12.0},
-    {100.0, 0.5},
-}};
-
-const std::array<BassNeck::Resonance, BassNeck::modeCount> BassNeck::resonances {{
-    {39.0, 5.0},
-    {139.0, 10.8},
-    {172.0, 7.2},
     {100.0, 0.5},
     {433.0, 12.0},
 }};
@@ -413,16 +433,17 @@ const std::array<BassNeck::Resonance, BassNeck::modeCount> BassNeck::resonances 
 namespace
 {
 constexpr int measuredFrets = 20; // the nut and frets 1 to 19
-// s/kg, by mode (BassNeck::actionBass) and fret, read off Fleischer's curves
-// as above. 0.5.0 replaced these with values no figure gives: it moved the
-// floor to 72 Hz at Q 1.3 and peaked it at the 7th fret, cut the first
-// bending at frets 6 to 9 to a third, and halved the second bending's pair
-// from the 13th fret up; 0.7.0 restored the reading. Read on the centre line,
-// the A's 7th fret (82 Hz) meets 3.6 ms/kg as the E's dead 7th (62 Hz) does,
-// where Fleischer's decays find it live: the twist that would tell them
-// apart is not measured (README, Known gaps).
-constexpr double actionBassConductance[BassNeck::actionBassModes][measuredFrets] = {
-    {0.002, 0.002, 0.005, 0.008, 0.011, 0.014, 0.016, 0.017, 0.017, 0.016,
+// Fleischer 2006, as above: the bass reports' admittances over the true ones.
+constexpr double reportedTooLarge = 3.16;
+// s/kg as printed, on the centre line by fret: the first bending, the second
+// bending's two and the floor, read off Fleischer's curves as above. 0.5.0
+// replaced these with values no figure gives: it moved the floor to 72 Hz at
+// Q 1.3 and peaked it at the 7th fret, cut the first bending at frets 6 to 9
+// to a third, and halved the second bending's pair from the 13th fret up;
+// 0.7.0 restored the reading. The first bending's nut read 0.002 until 3.5.0
+// (the node, above).
+constexpr double printedConductance[4][measuredFrets] = {
+    {0.0, 0.002, 0.005, 0.008, 0.011, 0.014, 0.016, 0.017, 0.017, 0.016,
      0.013, 0.011, 0.0085, 0.008, 0.007, 0.0065, 0.006, 0.005, 0.0045, 0.004},
     {0.0060, 0.0060, 0.0060, 0.0081, 0.006, 0.004, 0.002, 0.001, 0.0, 0.0,
      0.0, 0.0, 0.0, 0.0025, 0.0035, 0.0038, 0.0033, 0.003, 0.003, 0.0032},
@@ -431,20 +452,19 @@ constexpr double actionBassConductance[BassNeck::actionBassModes][measuredFrets]
     {0.0002, 0.0015, 0.0015, 0.0015, 0.002, 0.002, 0.0035, 0.0035, 0.0035, 0.0015,
      0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003, 0.0003},
 };
-// The custom-shop neck against that reading (the estimates above).
-constexpr double pairShare = 0.32;
-// The broad floor stands at Fleischer's height, capped at 0.0020 s/kg so the
-// unmeasured 0.0035 s/kg bump at frets 6 to 8 does not drop the A, D and G
-// fundamentals below the dead-spot line while frets 0 to 5 keep Fleischer's
-// full floor (+1.4 dB fifth-fret 35-200 Hz drop, 7.5 dB average across the
-// four 5th frets; the P-bass benchmark's boom study, 2026-12-04). The pair's
-// height and the stiffer bending above stay the custom-shop neck's.
-constexpr double floorShare = 1.0;
-constexpr double floorCeilingSiemens = 0.0020;
-constexpr double heelShare = 0.07;
-constexpr double thirdBendingSiemens = 0.0045; // s/kg, frets 1 to 12
-constexpr double thirdBendingNutShare = 0.0;
-constexpr double thirdBendingHeelShare = heelShare;
+// s/kg as printed, the second bending's two at the nut under the E, A, D and
+// G strings (Part II, Fig. 27, each curve's peak).
+constexpr double printedAtNut[2][BassNeck::stringSlots] = {
+    {0.0155, 0.0190, 0.0075, 0.0035},
+    {0.0020, 0.0045, 0.0080, 0.0160},
+};
+// The fret past which each of the two moves against the nut (Fig. 16: the
+// nodes of the 115 and 142 Hz shapes, inside the frets the rows read 0 at).
+constexpr double secondBendingNode[2] = {10.0, 11.0};
+// Where the body takes hold of the neck and its twist ends.
+constexpr double jointFret = 16.0;
+constexpr double upperSiemens = 0.0045; // s/kg, frets 1 to 12
+constexpr double upperHeelShare = 0.07;
 
 double readRow(const double* row, double fret) noexcept
 {
@@ -457,44 +477,54 @@ double readRow(const double* row, double fret) noexcept
     return row[below] + t * (row[below + 1] - row[below]);
 }
 
-// 1 to the 12th fret, falling straight to `share` at the 16th.
-double towardHeel(double fret, double share) noexcept
+// How far along the string a fret lies, as a share of the scale.
+double fromNut(double fret) noexcept
 {
-    if (!(fret > 12.0))
-        return 1.0;
-    return fret >= 16.0 ? share : 1.0 + (share - 1.0) * (fret - 12.0) / 4.0;
+    return fret > 0.0 ? 1.0 - math::Pow(2.0, -fret / 12.0) : 0.0;
 }
 } // namespace
 
-double BassNeck::actionBassReading(int mode, double fret) noexcept
-{
-    return readRow(actionBassConductance[mode < 0 ? 0 : (mode >= actionBassModes ? actionBassModes - 1 : mode)],
-                   fret);
-}
-
-double BassNeck::conductance(int mode, double fret) noexcept
+double BassNeck::shape(int mode, int string, double fret) noexcept
 {
     mode = mode < 0 ? 0 : (mode >= modeCount ? modeCount - 1 : mode);
+    string = string < 0 ? 0 : (string >= stringSlots ? stringSlots - 1 : string);
     switch (mode)
     {
     case 0:
-        return actionBassReading(0, fret);
+    case 3:
+        return math::Sqrt(readRow(printedConductance[mode], fret) / reportedTooLarge);
     case 1:
     case 2:
-        return pairShare * towardHeel(fret, heelShare) * actionBassReading(mode, fret);
-    case 3:
-        return floorShare * towardHeel(fret, heelShare)
-            * math::Min(actionBassReading(3, fret), floorCeilingSiemens);
+    {
+        const double* atNut = printedAtNut[mode - 1];
+        double centre = 0.0;
+        for (int s = 0; s < stringSlots; ++s)
+            centre += math::Sqrt(atNut[s]) / stringSlots;
+        const double* row = printedConductance[mode];
+        const double bend = centre * math::Sqrt(readRow(row, fret) / row[0]);
+        const double twist = (math::Sqrt(atNut[string]) - centre)
+            * math::Max(0.0, 1.0 - fromNut(fret) / fromNut(jointFret));
+        return ((fret > secondBendingNode[mode - 1] ? -bend : bend) + twist) / math::Sqrt(reportedTooLarge);
+    }
     default:
     {
-        const double atFret = thirdBendingSiemens * towardHeel(fret, thirdBendingHeelShare);
         if (!(fret > 0.0))
-            return thirdBendingNutShare * thirdBendingSiemens;
-        // From the nut to the 1st fret, a glide passes between them.
-        return fret < 1.0 ? thirdBendingSiemens * (thirdBendingNutShare + fret * (1.0 - thirdBendingNutShare))
-                          : atFret;
+            return 0.0;
+        // From the nut to the 1st fret, a glide passes between them; from
+        // the 12th to the 16th it falls straight to its share at the heel.
+        const double share = fret < 1.0 ? fret
+            : (fret <= 12.0 ? 1.0
+                            : (fret >= 16.0 ? upperHeelShare
+                                            : 1.0 + (upperHeelShare - 1.0) * (fret - 12.0) / 4.0));
+        return math::Sqrt(upperSiemens * share);
     }
     }
+}
+
+double BassNeck::conductance(int mode, int string, double fret) noexcept
+{
+    const double at = shape(mode, string, fret);
+    return at * at;
 }
 
 const BassString::Construction& BassString::construction(int stringIndex) noexcept
@@ -617,6 +647,7 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     sampleRate = sanitizeSampleRate(rate);
     rampSamples = updateSamples < 1 ? 1 : updateSamples;
     spec = &construction(stringIndex);
+    neckSlot = math::Clamp(stringIndex, 0, stringCount - 1);
     const double openFactor = 2.0 * scaleMetres * spec->openHz;
     const double openTension = spec->kilogramsPerMetre * openFactor * openFactor;
     stretchStiffness = 2.0 * scaleMetres * math::Sqrt(steelModulus * openTension * spec->stiffness / pi);
@@ -2216,7 +2247,7 @@ double BassString::neckPhaseDelay(double omega) const noexcept
         const double at = c * math::Tan(0.5 * omega);
         // Y = G b j at / (w^2 - at^2 + j b at)
         const double re = w * w - at * at, im = bandwidth * at;
-        const double scale = characteristicImpedance * BassNeck::conductance(k, fret) * bandwidth * at
+        const double scale = characteristicImpedance * BassNeck::conductance(k, neckSlot, fret) * bandwidth * at
             / (re * re + im * im);
         zyRe += scale * im;
         zyIm += scale * re;
@@ -2431,7 +2462,7 @@ void BassNeck::place(int slot, double fret, double z) noexcept
     fretAt[s] = fret;
     impedance[s] = load;
     for (int k = 0; k < modeCount; ++k)
-        coupling[static_cast<size_t>(k)][s] = static_cast<float>(math::Sqrt(conductance(k, fret)));
+        coupling[static_cast<size_t>(k)][s] = static_cast<float>(shape(k, slot, fret));
     dirty = true;
 }
 
@@ -2451,8 +2482,9 @@ void BassNeck::solve() noexcept
             m[k][j] = sum;
             load[static_cast<size_t>(k)][static_cast<size_t>(j)] = static_cast<float>(sum);
         }
-    // [A | I] reduced to [I | A^-1]; A is I plus a small positive
-    // semidefinite term, so no pivoting is needed.
+    // [A | I] reduced to [I | A^-1]; A is I plus a positive diagonal times a
+    // positive semidefinite matrix, whatever the shapes' signs, so no
+    // pivoting is needed.
     double a[modeCount][2 * modeCount] {};
     for (int k = 0; k < modeCount; ++k)
     {
@@ -2540,7 +2572,7 @@ void BassNeck::move(const float (&push)[stringSlots], float (&velocity)[stringSl
 
 void BassString::placeOnOwnNeck() noexcept
 {
-    ownNeck.place(0, fret, lifted ? 0.0 : characteristicImpedance);
+    ownNeck.place(neckSlot, fret, lifted ? 0.0 : characteristicImpedance);
 }
 
 void BassString::process(std::array<float, tapCount>& towardPoles,
@@ -2551,9 +2583,9 @@ void BassString::process(std::array<float, tapCount>& towardPoles,
     float push[BassNeck::stringSlots] {};
     float velocity[BassNeck::stringSlots] {};
     if (onFret())
-        push[0] = 2.0f * z * y;
+        push[neckSlot] = 2.0f * z * y;
     ownNeck.move(push, velocity);
-    leave(onFret() ? velocity[0] : 0.0f, towardPoles, alongTop);
+    leave(onFret() ? velocity[neckSlot] : 0.0f, towardPoles, alongTop);
 }
 
 float BassString::arrive() noexcept

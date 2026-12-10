@@ -29,15 +29,17 @@ struct BassSlapPopParams
     double attackPitchSnapDecaySeconds = 0.0;
 };
 
-// The neck under the frets, toward the poles, as a sum of resonances whose
-// strength depends on where along the neck a string meets it: mode k's
-// admittance at fret f is g_k(f) H_k(s), H_k(s) = (w/Q) s / (s^2 + (w/Q) s +
-// w^2) through the bilinear transform warped to its w, and g_k(f) its peak
-// conductance there (BassString.cpp has the measurements). Each string pushes
-// on the neck at its own fret, the nut for an open string, with coupling
-// c = sqrt(g_k(f)) to each mode, and the modes move every string at its own
-// fret by the same couplings, so a string meets the others through the modes
-// it shares with them.
+// The instrument under the frets, toward the poles: the body and neck's
+// resonances as the strings feel them where they are stopped. Mode k moves
+// under string s at fret f by its shape there, phi_k(s, f), signed: the
+// neck's bending changes sign at its nodes along the fingerboard, and its
+// twist sets the E's side apart from the G's. The mode's admittance at that
+// point is phi^2 H_k(s), H_k(s) = (w/Q) s / (s^2 + (w/Q) s + w^2) through the
+// bilinear transform warped to its w, so phi^2 is its peak conductance there
+// (BassString.cpp has the measurements). Each string pushes on the modes at
+// its own fret, the nut for an open string, and the modes move every string
+// at its fret by the same shapes, so a string meets the others through the
+// modes it shares with them, in step or against them as their signs say.
 class BassNeck
 {
 public:
@@ -49,23 +51,20 @@ public:
         double hz;
         double q;
     };
-    // The instrument's neck: the first bending, the second bending's pair,
-    // the floor and the third bending (BassString.cpp).
+    // The first bending, the second bending's pair (each with the neck's
+    // twist), the floor and the resonance near 433 Hz (BassString.cpp).
     static const std::array<Resonance, modeCount> resonances;
-    // Fleischer's Action Bass as he measured it, the first four modes'
-    // reading the neck above is drawn from: resonances and peak conductance
-    // by fret, s/kg.
-    static constexpr int actionBassModes = 4;
-    static const std::array<Resonance, actionBassModes> actionBass;
-    static double actionBassReading(int mode, double fret) noexcept;
-    // Mode k's conductance at its peak where `fret` stops a string, s/kg:
-    // the nut at 0 and below, fractional frets between theirs.
-    static double conductance(int mode, double fret) noexcept;
+    // Mode k's shape under string `string` (0 the low E) where `fret` stops
+    // it, sqrt(s/kg): the nut at 0 and below, fractional frets between
+    // theirs. Its square is the mode's conductance at its peak there, s/kg.
+    static double shape(int mode, int string, double fret) noexcept;
+    static double conductance(int mode, int string, double fret) noexcept;
 
     void prepare(double sampleRate) noexcept;
     void reset() noexcept;
-    // String `slot` meets the neck at `fret` through its impedance, kg/s; an
-    // impedance of 0 takes it off (a string lifted off its fret).
+    // String `slot` (0 the low E) meets the neck at `fret` through its
+    // impedance, kg/s; an impedance of 0 takes it off (a string lifted off
+    // its fret).
     void place(int slot, double fret, double impedance) noexcept;
     // One sample: push[s] is 2 Z y for each string, its impedance times
     // twice the velocity arriving at its fret. Writes the velocity the neck
@@ -92,7 +91,7 @@ private:
         float force2 = 0.0f;
     };
     std::array<Mode, modeCount> modes {};
-    // coupling[k][s] = sqrt(g_k at string s's fret); impedance[s] its load.
+    // coupling[k][s] = mode k's shape at string s's fret; impedance[s] its load.
     std::array<std::array<float, stringSlots>, modeCount> coupling {};
     std::array<float, stringSlots> impedance {};
     std::array<double, stringSlots> fretAt {};
@@ -514,6 +513,9 @@ private:
     protocodus::dsp::math::Complex wrapResponse(double sine, double cosine) const noexcept;
     // The neck process() plays on, this string alone at its fret.
     BassNeck ownNeck;
+    // Which string it is across the neck, 0 the low E (prepare): the neck's
+    // modes move each string's side differently.
+    int neckSlot = 0;
     void placeOnOwnNeck() noexcept;
     // Off the fret, the finger's end: the share of an arriving wave it
     // sends back inverted, (R - Z) / (R + Z). Smoothly ramped so lifting or
