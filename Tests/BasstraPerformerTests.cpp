@@ -3140,7 +3140,12 @@ void testNewKeyswitches030()
         };
         const auto slapD2 = renderSlapPop(false, false, 38, 127, 2);
         const double d2Atk = levelBetween(slapD2, 0.0, 0.020, 30.0, 6000.0);
-        const double d2Sus = levelBetween(slapD2, 0.10, 0.30, 30.0, 6000.0);
+        // 0.10 to 0.30 s. Until 3.5.0 the length given was 0.30, which read
+        // 0.05 s past the 0.35 s render's end: the check passed or failed on
+        // whatever lay after the buffer, and failed when the neck changed
+        // though the stroke had not (10.3 dB before and after, read here).
+        const double d2Sus = levelBetween(slapD2, 0.10, 0.20, 30.0, 6000.0);
+        std::printf("Slap D2 attack over sustain: %.1f dB\n", d2Atk - d2Sus);
         check(d2Atk - d2Sus > 9.0, "Slap D2 delivers strong attack-to-sustain contrast");
 
         const auto popE1 = renderSlapPop(true, false, 28, 127, 0);
