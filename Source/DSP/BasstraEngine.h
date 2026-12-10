@@ -97,10 +97,7 @@ public:
                double contactWidthMetres = 0.0,
                double fleshShape = 0.0,
                double fleshGrainScale = 0.0,
-               const BassString::SlapPopParams& slapPop = {},
-               double skinNewtons = 0.0,
-               double skinFollowSeconds = 0.0,
-               std::uint32_t skinSeed = 1u) noexcept;
+               const BassString::SlapPopParams& slapPop = {}) noexcept;
 
     double fundamentalHz(int stringIndex) const noexcept;
     // Moving under a pickup, from its own stroke or another's through the

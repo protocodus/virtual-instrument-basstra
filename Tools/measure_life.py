@@ -1,6 +1,6 @@
 """How much a bass note moves that no note asks for, on recordings and on
-the model, by one protocol: the measure the Life control's default is fitted
-to (BasstraPerformer.cpp, skinDragShare; BassString.cpp, skinCornerHz).
+the model, by one protocol: its attack between the partials, its top end's
+roughness and its sustain's wobble and wander (README, Known gaps).
 
   python3 -I Tools/measure_life.py recordings <training-set>
   python3 -I Tools/measure_life.py model <RenderBasstra> <work-dir> [--life X]

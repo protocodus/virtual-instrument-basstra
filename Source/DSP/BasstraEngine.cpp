@@ -680,10 +680,7 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
                         double contactWidthMetres,
                         double fleshShape,
                         double fleshGrainScale,
-                        const BassString::SlapPopParams& slapPop,
-                        double skinNewtons,
-                        double skinFollowSeconds,
-                        std::uint32_t skinSeed) noexcept
+                        const BassString::SlapPopParams& slapPop) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
@@ -699,8 +696,7 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
     }
     string.pluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
                  opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale,
-                 contactWidthMetres, fleshShape, fleshGrainScale, slapPop,
-                 skinNewtons, skinFollowSeconds, skinSeed);
+                 contactWidthMetres, fleshShape, fleshGrainScale, slapPop);
     // The rails leave out the deflected rest the pluck starts from, so the
     // coils, which read the string's distance from their poles, take it
     // here: the string under them already stands that far aside.
