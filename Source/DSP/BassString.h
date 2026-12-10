@@ -325,7 +325,14 @@ public:
                double contactWidthMetres = 0.0,
                double fleshShape = 0.0,
                double fleshGrainScale = 0.0,
-               const SlapPopParams& slapPop = {}) noexcept;
+               const SlapPopParams& slapPop = {},
+               double skinNewtons = 0.0,
+               double skinFollowSeconds = 0.0,
+               std::uint32_t skinSeed = 1u) noexcept;
+    // skinNewtons: the RMS of the rough force a fingertip's skin adds as it
+    // drags on the string, from the stroke's start through its release and
+    // then fading over skinFollowSeconds; skinSeed its own noise
+    // (BasstraPerformer's skinDragShare). 0 adds none.
     // The spring between the hand and the string: fitted with the stroke
     // (BasstraPerformer's heldShare and pushRatio) to the attacks of two Strats
     // recorded direct. 400 and 1600 N/m leave the neck pickup's first swing
@@ -369,7 +376,7 @@ public:
         return stickRemaining > 0 || releasePosition < releaseLength || blockedForce != 0.0
             || topBlockedForce != 0.0 || pendingTopForce != 0.0
             || slapThumpRemaining > 0 || slapClackRemaining > 0
-            || fingerActive || pressPosition < pressLength;
+            || fingerActive || pressPosition < pressLength || skinEnvelope > 0.0f;
     }
 
     // Waveguide characteristic impedance sqrt(T mu) at the current tension.
@@ -698,6 +705,37 @@ private:
     double slapThumpAmplitude = 0.0;
 
     int slapClackRemaining = 0;
+    // The plucking fingertip's skin dragging on the string (pluck): its
+    // noise, a velocity, at full level for skinHold samples and then
+    // fading; xorshift32 through a one-pole lowpass (skinCornerHz).
+    float skinVelocity = 0.0f;
+    float skinEnvelope = 0.0f;
+    float skinFade = 0.0f;
+    int skinHold = 0;
+    std::uint32_t skinNoise = 1u;
+    // The shaped draw at or before now and the one after, on the
+    // roughness's clock.
+    float skinDraw = 0.0f, skinDrawNext = 0.0f;
+    double skinClock = 0.0, skinStep = 1.0;
+    float nextSkinDraw() noexcept
+    {
+        skinNoise ^= skinNoise << 13;
+        skinNoise ^= skinNoise >> 17;
+        skinNoise ^= skinNoise << 5;
+        return static_cast<float>(static_cast<std::int32_t>(skinNoise)) * (1.0f / 2147483648.0f);
+    }
+    // The next draw through the lowpass and the floor, both on the clock.
+    float shapedSkinDraw() noexcept
+    {
+        skinLow += skinPole * (nextSkinDraw() - skinLow);
+        skinFloor += skinFloorPole * (skinLow - skinFloor);
+        return skinLow - skinFloor;
+    }
+    float skinLow = 0.0f;
+    float skinFloor = 0.0f;
+    float skinPole = 0.0f;
+    float skinFloorPole = 0.0f;
+    float skinUnit = 1.0f;
     double slapClackTime = 0.0;
     double slapClackAmplitude = 0.0;
     double slapClackMidShare = 0.5;

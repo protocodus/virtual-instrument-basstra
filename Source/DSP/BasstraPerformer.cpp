@@ -279,12 +279,39 @@ constexpr double heldReleaseGrain = 0.15;
 // away), and repeated single notes spread 2.4 dB in their first 100 ms
 // against the default's 1.6 (Tools' scatter measure, 12 takes of 12
 // notes). So Life's default plays every stroke as 3.3.0 did at its default,
-// and Life 0.5 + 0.5 f as 3.3.0 did at Feel f but for a stroke's force and
-// place, which spread up to twice as far. Where the default puts the
+// with the skin's drag beside it, and Life 0.5 + 0.5 f as 3.3.0 did at Feel
+// f but for a stroke's force and place, which spread up to twice as far. Where the default puts the
 // scatter is not fitted: the owner's training set (2026-12-10) holds one
 // take of each pitch at each layer, so it shows no two strokes of one note
 // to set it against (README, Known gaps).
 
+// The plucking fingertip's skin drags on the string as the stroke takes it
+// and as the pad rolls off it: skin on steel sticks and slips at a friction
+// coefficient of 0.3 to 1 (Derler and Gerhardt, "Tribology of skin", Tribol.
+// Lett. 45, 2012), the pressing force the stroke's own, so the string takes
+// a rough force of its own beside the stroke's smooth one, from the
+// stroke's start through its release and the pad's follow-through. How
+// rough (skinDragShare, the rough force's RMS over the stroke's) and for how
+// long after the release (skinFollowSeconds, which stands for the pad's
+// follow-through and the next finger's first brush as much as the skin's
+// last slips) are fitted, an estimate (README, Known gaps), to the
+// Zenodo 21701071 Precision's sessions Eksternal II and Internal (fetched
+// for analysis, never committed), with the corner in BassString.cpp
+// (skinCornerHz). Each note's partials are cut from its first 400 ms (peaks
+// 6 dB proud, +-0.3 f0) and the rest read in bands, dB under the note's
+// 40-800 Hz over its first 100 ms, the median over notes 38 to 50 (the
+// model's at velocity 80). From 10 to 25 ms the sessions hold -78.6 and
+// -80.8 in 0.8-1.3 kHz, -88.6 and -87.7 in 1.3-2, -92.8 and -89.0 in 2-3,
+// -95.2 and -90.7 in 3-4.5; Life 0 holds -84.1, -90.8, -97.6 and -108.2,
+// and here -79.9, -86.9, -88.3 and -92.9, between the sessions in each band
+// from 10 to 200 ms. Above 4.5 kHz it stays 8 to 12 dB under them. The
+// first fit (0.05, flat to 6 kHz) took the owner's training set's share of
+// each band (Tools/measure_life.py) and stood 8 to 14 dB over the sessions
+// from 1.3 to 4.5 kHz; the owner heard it as exaggerated (2026-12-10).
+constexpr double skinDragShare = 0.015;
+constexpr double skinFollowSeconds = 0.030;
+// The thumb's broader, softer side drags less hard on the string.
+constexpr double thumbSkinShare = 0.7;
 // And the plucking fingers alternate (nextPluckFinger), index and middle,
 // which are not alike: the middle finger is the longer and reaches 6 mm
 // further from the bridge than the index from the same hand, with a softer,
@@ -954,6 +981,7 @@ void BasstraPerformer::reset() noexcept
     fretHand = fretHandSeed;
     playerHand = 0xA511E9B3u;
     grain = grainSeed;
+    skin = skinSeed;
     strokePick = 0.0;
     steadyStroke = true;
     lastStroke = -1000000;
@@ -2886,10 +2914,19 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             slapPop.attackPitchSnapDecaySeconds = 0.022;
         }
     }
+    // The fingertip's and the thumb's skin dragging on the string
+    // (skinDragShare), each stroke its own; none from a pick, a slap or a pop.
+    skin ^= skin << 13;
+    skin ^= skin >> 17;
+    skin ^= skin << 5;
+    const double skinNewtons = (plainFinger || isThumb) && !isSlap && !isPop
+        ? current.life / BasstraControls::lifeDefault * skinDragShare * (isThumb ? thumbSkinShare : 1.0) * force
+        : 0.0;
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
                   push * force / (2.0 * impedance(s)), nextTiltOpposed(),
                   effectiveHeld,
-                  contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain, slapPop);
+                  contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain, slapPop,
+                  skinNewtons, skinFollowSeconds, skin);
     if (isSlap && !deadOrDamp && !naturalHarmonic)
     {
         // Let the 4.5 ms thumb impact launch cleanly into the fretboard, then briefly
