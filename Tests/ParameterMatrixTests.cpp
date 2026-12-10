@@ -364,11 +364,12 @@ public:
                 r.reach = Reach::Exempt;
                 return r;
             case kLife:
-                // Life scales each stroke's own touch, drawn as the stroke
-                // starts (BasstraPerformer.cpp, strokeGrain): it shapes the
-                // next stroke, not a held note.
+                // Life scales each stroke's own touch and the fingertip's
+                // drag, both drawn as the stroke starts (BasstraPerformer.cpp,
+                // strokeGrain, skinDragShare): it shapes the next stroke, not
+                // a held note.
                 r.reach = Reach::NewNotes;
-                r.reason = "Life sets each stroke's scatter as it is played";
+                r.reason = "Life sets each stroke's scatter and skin drag as it is played";
                 return r;
             case kLookahead:
                 r.reach = Reach::NewNotes;

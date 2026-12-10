@@ -32,9 +32,12 @@ struct BasstraControls
     // sounding but the strings' own swing. lifeDefault is a professional's
     // hands on a well-kept bass: each stroke's scatter from the last (its
     // force, place, release, grip, grain and tilt, the fretting hand's
-    // landing, rub, press and lift) as voiced since 0.8.0. Between 0 and
-    // the default all of it grows from none; above it the scatter widens as
-    // the Feel control (player noise, 0.3.0 to 3.3.0) widened it from 0 to 1.
+    // landing, rub, press and lift) as voiced since 0.8.0, and the
+    // fingertip's skin dragging on the string as it plucks, fitted to the
+    // owner's training set (BasstraPerformer.cpp, skinDragShare). Between 0
+    // and the default all of it grows from none; above it the scatter widens
+    // as the Feel control (player noise, 0.3.0 to 3.3.0) widened it from 0
+    // to 1, and the drag grows to twice its default.
     static constexpr double lifeDefault = 0.5;
     double life = lifeDefault;
     // How worn the strings are, 0 a fresh set (the default, Sound On Sound's
@@ -375,7 +378,9 @@ private:
     void unprepare() noexcept;
     void runEvent(const Event& e) noexcept;
     void stopRub(int stringIndex) noexcept;
-    void release(int stringIndex) noexcept;
+    // handMoves: the hand may glide on as it lets go (glideShare); not on
+    // all notes off, where nothing moves it.
+    void release(int stringIndex, bool handMoves = true) noexcept;
     void liftRestingHand() noexcept;
     // The playing hands lie across every string but `struck` that holds no
     // note (BasstraPerformer.cpp).
@@ -398,6 +403,15 @@ private:
     }
     // A drawn value from `steady` toward `drawn` as far as Life allows.
     double lifeDraw(double steady, double drawn) const noexcept;
+    // The plucking fingertip's skin on the string (BasstraPerformer.cpp,
+    // skinDragShare): each stroke's own noise.
+    static constexpr std::uint32_t skinSeed = 0x6C8E9CF5u;
+    std::uint32_t skin = skinSeed;
+    // Whether a released finger glides on along its string, how far and
+    // which way (glideShare), on a draw of its own so that no other
+    // stroke's or hand's scatter moves with it.
+    static constexpr std::uint32_t glideSeed = 0x9E3779B1u;
+    std::uint32_t glideHand = glideSeed;
     double strokeForce(int velocity) noexcept;
     static constexpr std::uint32_t scatterSeed = 0x85EBCA6Bu;
     static constexpr std::uint32_t wobbleSeed = 0xC2B2AE35u;

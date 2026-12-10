@@ -111,11 +111,25 @@ constexpr BassString::Construction strings[BassString::stringCount] = {
     {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.15, true, 0.17e-3, 40.0},   // G2 .045
 };
 
-// A finger rubbing along a string (BassString::rub): the share of its
-// pressing force that rises and falls over each wrap, reached at speeds well
-// over ridgeSpeed, and that of the skin's roughness, low-passed at 2 kHz;
-// fitted in BasstraPerformer.
-constexpr double ridgeDepth = 0.04;
+// A finger rubbing along a string (BassString::rub). The force over each
+// wrap grows in proportion to the slide's speed: the squeak of a finger slid
+// along a wound string has an RMS amplitude linear in the sliding speed, as
+// its harmonics' frequency is (Pakarinen, Penttinen and Bank, "Analysis of
+// handling noises on wound strings", JASA 122(6), EL197-EL202, 2007).
+// ridgeGain is that force's share of the pressing force per m/s. It is set
+// against the Rickenbacker training set's seven recorded finger squeaks
+// (Xtras, keys 23 to 34): their loudest 50 ms from 1 to 6 kHz stand 4.8 to
+// 9.1 dB under its mid layer's notes (median 6.1, RMS over a note's first
+// 0.5 s). Their fingers rest on the strings, no note fretted (their 50 to
+// 500 Hz stands 11 to 18 dB under the whole). Taken as moving at a slide's
+// press, 0.6 N, a release glide at a shift's touch (shiftNewtons in
+// BasstraPerformer.cpp) on the E, A and D at frets 5 and 12, velocity 80,
+// reads 10.9 to 13.6 dB under its note there (median 12.0); at the old
+// share, 0.04 of the force above 0.1 m/s, it read 46 to 51 dB under. Which
+// press the recordings were played with is chosen by ear (Docs/decisions.md).
+// The skin's roughness, low-passed at 2 kHz, rises to its share over
+// ridgeSpeed; voiced in BasstraPerformer.
+constexpr double ridgeGain = 2.55;
 constexpr double ridgeSpeed = 0.1;
 constexpr float roughness = 0.02f;
 constexpr double roughHz = 2000.0;
@@ -181,6 +195,17 @@ constexpr double pickScrapeRefSeconds = 0.00075;
 // stood over the pick's (the iteration-4 measure, 2026-12-03). Commit 2
 // scales this depth to 0.006 to keep subtle finger wrap grain while
 // avoiding excess >2 kHz fizz.
+// The skin's own stick and slip (BassString::pluck's skinNewtons): white
+// noise through one pole at skinCornerHz, the fingertip's pulp smoothing
+// the slips. Fitted with BasstraPerformer's skinDragShare to the recorded
+// Precision's attack between its partials, an estimate: a corner at 6 kHz
+// left 1.3 to 4.5 kHz 8 to 14 dB over the recordings' where 0.8 to 1.3 kHz
+// stood at theirs, and at 1 kHz every band from 0.8 to 4.5 kHz falls
+// between the two sessions'.
+constexpr double skinCornerHz = 1000.0;
+// Stick and slip push the string no way on average, so the noise's own slow
+// drift under skinFloorHz is taken off.
+constexpr double skinFloorHz = 100.0;
 constexpr double fleshSlipMetres = 0.0013;
 constexpr double fleshGrainDepth = 0.006;
 // The fingertip that lets a fretted string up (setFingerEnd, leave) is not
@@ -671,6 +696,17 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     damperRampSamples = math::Max(1, static_cast<int>(math::Lround(0.0018 * sampleRate)));
     obstacleLeak = 1.0 - 2.0 * pi * 5.0 / sampleRate;
     obstacleInvRate = 1.0 / sampleRate;
+    // The skin's noise is drawn and shaped on the roughness's clock
+    // (roughClockRate), and the shaped noise read between its draws at the
+    // string's rate, so that one stroke drags the same noise at every host
+    // rate: shaped at the string's own rate, its power per hertz under the
+    // corner moved with that rate, 3 dB from a 48 kHz host to a 192 kHz one.
+    // Through the lowpass, white noise of unit variance keeps c / (2 - c) of
+    // it; skinUnit restores it to one, and the uniform draw's 1/3.
+    skinPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * skinCornerHz / roughClockRate));
+    skinFloorPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * skinFloorHz / roughClockRate));
+    skinUnit = static_cast<float>(math::Sqrt(3.0 * (2.0 - skinPole) / skinPole));
+    skinStep = roughClockRate / sampleRate;
 
     tuned = false;
     designedStiffness = -1.0;
@@ -714,6 +750,9 @@ void BassString::settle() noexcept
     slapClackTime = slapClackAmplitude = slapClackDecayRate = 0.0;
     slapClackMidShare = 0.5;
     pitchSnapOffset = pitchSnapDecay = 0.0;
+    skinEnvelope = skinLow = skinFloor = skinDraw = skinDrawNext = 0.0f;
+    skinHold = 0;
+    skinClock = 0.0;
 }
 
 void BassString::reset() noexcept
@@ -1866,8 +1905,25 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
                         double contactWidthMetres,
                         double fleshShape,
                         double fleshGrainScale,
-                        const SlapPopParams& slapPop) noexcept
+                        const SlapPopParams& slapPop,
+                        double skinNewtons,
+                        double skinFollowSeconds,
+                        std::uint32_t skinSeed) noexcept
 {
+    if (skinNewtons > 0.0 && math::IsFinite(skinNewtons))
+    {
+        // From the stroke's start through its release at full level, then
+        // fading as the pad follows through past the string.
+        skinVelocity = static_cast<float>(skinNewtons / (2.0 * characteristicImpedance));
+        skinEnvelope = 1.0f;
+        skinHold = static_cast<int>(math::Max(0.0, releaseSeconds) * sampleRate) + 1;
+        skinFade = static_cast<float>(math::Exp(-1.0 / (math::Max(skinFollowSeconds, 1e-4) * sampleRate)));
+        skinNoise = skinSeed != 0u ? skinSeed : 1u;
+        skinLow = skinFloor = 0.0f;
+        skinClock = 0.0;
+        skinDraw = 0.0f;
+        skinDrawNext = shapedSkinDraw();
+    }
     if (openJoinPending)
         finishOpenJoin();
     activeContactStiffness = contactStiffnessNewtonsPerMetre > 0.0
@@ -2089,8 +2145,8 @@ float BassString::rubbing() noexcept
     // The flesh rides over each wrap in turn: the force toward the poles
     // dips into the groove and rises on the next wrap, a ramp per wrap that
     // ends at each crest (band-limited, so its top does not fold back), and
-    // grows with speed as the flesh has less time to settle into the
-    // grooves. Every string, plain or wound, adds the skin's own roughness.
+    // grows in proportion to the speed (ridgeGain). Every string, plain or
+    // wound, adds the skin's own roughness.
     const float speed = rubSpeed;
     float f = 0.0f;
     if (spec->wrapMetres > 0.0)
@@ -2104,7 +2160,7 @@ float BassString::rubbing() noexcept
         const double dt = increment < 0.5 ? increment : 0.5;
         if (dt > 0.0)
             saw -= protocodus::dsp::oscillators::PolyBlep<double>(rubPhase, dt);
-        const double sawTerm = ridgeDepth * speed / (speed + ridgeSpeed) * saw;
+        const double sawTerm = ridgeGain * speed * saw;
         if (increment > 0.35)
         {
             const double nyquistFade = increment >= 0.49 ? 0.0 : (0.49 - increment) / 0.14;
@@ -3030,9 +3086,30 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         thumpVel = static_cast<float>(slapThumpAmplitude * math::Sin(pi * u));
         --slapThumpRemaining;
     }
-    const float polesInject = thumpVel != 0.0f ? v + thumpVel : v;
-    const float topVelocity = static_cast<float>(topBlockedForce / (2.0 * characteristicImpedance));
+    float polesInject = thumpVel != 0.0f ? v + thumpVel : v;
+    float topVelocity = static_cast<float>(topBlockedForce / (2.0 * characteristicImpedance));
     injected = {v, injected[0], injected[1]};
+    if (skinEnvelope > 0.0f)
+    {
+        // The skin's rough force, half each way as the stroke's own, in the
+        // stroke's planes; outside the stroke's own record (injected), as
+        // it is no push the stick should feel.
+        skinClock += skinStep;
+        while (skinClock >= 1.0)
+        {
+            skinClock -= 1.0;
+            skinDraw = skinDrawNext;
+            skinDrawNext = shapedSkinDraw();
+        }
+        const float shaped = skinDraw + static_cast<float>(skinClock) * (skinDrawNext - skinDraw);
+        const float rough = skinVelocity * skinEnvelope * skinUnit * shaped;
+        polesInject += rough;
+        topVelocity += topDrive * rough;
+        if (skinHold > 0)
+            --skinHold;
+        else if ((skinEnvelope *= skinFade) < 1e-4f)
+            skinEnvelope = 0.0f;
+    }
     // The stroke drives both planes as hard, the top in its own sense;
     // BasstraEngine weighs what the pickup hears of each.
     auto injectPick = [&](Plane& plane, float val) noexcept {
