@@ -251,7 +251,8 @@ constexpr double forceScatter = 0.10;
 // since a reset now takes its release time, grip and push each times
 // exp(s z), z a standard normal draw of its own (the grain stream, so the
 // streams above draw as before), and its fingertip grain times exp(0.22 z),
-// about a quarter either way; Player noise widens every s by up to twice.
+// about a quarter either way; Life narrows every s to none at 0 and widens
+// it up to twice at 1.
 // No recording isolates these: they are voiced within the release fits
 // above (0.85 to 1.3 ms for the pad within 2.3 dB) and the pick fits'
 // neighbours (400 to 1600 N/m within 0.5 dB), an estimate (README, Known
@@ -260,6 +261,46 @@ constexpr double forceScatter = 0.10;
 // the pick's grip and push carry 0.13 and 0.12 beside a release of 0.10.
 constexpr double releaseGrain = 0.10, gripGrain = 0.13, pushGrain = 0.12, wrapGrain = 0.22;
 constexpr double heldReleaseGrain = 0.15;
+
+// Life (BasstraControls::life) scales every scatter above and below from
+// none at 0 to its voiced width at its default; above the default the extra
+// the Feel control added (player noise, 0.3.0 to 3.3.0: the grain's spread
+// up to twice, the pick's place, grip and release, the fretting hand's
+// landing, rub and press) grows as Feel did from 0 to 1. So Life's default
+// plays every stroke as 3.3.0 did at its default, with the skin's drag
+// beside it, and a session's Feel f is Life 0.5 + 0.5 f. Where the default
+// puts the scatter is not fitted: the owner's training set (2026-12-10)
+// holds one take of each pitch at each layer, so it shows no two strokes of
+// one note to set it against (README, Known gaps).
+
+// The plucking fingertip's skin drags on the string as the stroke takes it
+// and as the pad rolls off it: skin on steel sticks and slips at a friction
+// coefficient of 0.3 to 1 (Derler and Gerhardt, "Tribology of skin", Tribol.
+// Lett. 45, 2012), the pressing force the stroke's own, so the string takes
+// a rough force of its own beside the stroke's smooth one, from the
+// stroke's start through its release and the pad's follow-through. How
+// rough (skinDragShare, the rough force's RMS over the stroke's) and for how
+// long after the release (skinFollowSeconds, which stands for the pad's
+// follow-through and the next finger's first brush as much as the skin's
+// last slips) are fitted to the owner's training set (2026-12-10: Rick-C
+// and Rick-D neck, MDM Jazz Bass 062, Low Fat long), by the protocol at the
+// head of Tools/measure_life.py, an estimate (README, Known gaps). Between
+// the partials in a note's first 100 ms the recordings hold -20 to -24 dB of
+// its 0.8 to 2 kHz and -8 to -22 dB of its 2 to 4 kHz; the model at Life 0
+// holds -40 and -38, -25 and -43, and here -23 and -26, -22 and -23
+// (velocities 64 and 90). From 50 to 150 ms it stands at the Rick's (-30 and
+// -32, against -34 and -31) and 3 to 6 dB under the others'. Its 2 to 6 kHz
+// envelope, a clean click at every period at Life 0 (9 and 11 dB of 1 ms
+// roughness), is as continuous as the recordings' (2.1 and 3.3 dB here, 3.4
+// to 3.6 recorded). Between the sustain's partials it leaves -44 and -42 dB
+// of hiss, the Rick's -43 (its electronics) and the others' -60 the bounds.
+// At this level the drag moves BasstraPerformerTests' finger and palm checks
+// (a palm-muted finger reads brighter at 2 to 6 kHz than a palm-muted pick):
+// the level is the owner's to settle (2026-12-10).
+constexpr double skinDragShare = 0.05;
+constexpr double skinFollowSeconds = 0.030;
+// The thumb's broader, softer side drags less hard on the string.
+constexpr double thumbSkinShare = 0.7;
 // And the plucking fingers alternate (nextPluckFinger), index and middle,
 // which are not alike: the middle finger is the longer and reaches 6 mm
 // further from the bridge than the index from the same hand, with a softer,
@@ -669,15 +710,16 @@ constexpr double slideNewtons = 0.6;
 // recording isolates a rub's level.
 constexpr double rubScatter = landingScatter;
 // Every string of the bass is round wound, and its wraps catch a gliding
-// fingertip from an ordinary touch on, not only as Player noise rises
+// fingertip from an ordinary touch on, not only as Life rises
 // (rubForce): 1.6 times the flesh's force, 4 dB, puts a slide's 1 to 6 kHz
 // 22 dB under the note on the A from the 3rd fret to the 7th, from 26 until
 // 0.8.0. Voiced, an estimate (README, Known gaps).
 constexpr double woundRubShare = 1.6;
 // A player lands a fretted note a little harder than it holds it, and the
 // string goes a little sharp at the attack as it settles (pressForAttack,
-// within 90 ms): every stroke after the first carries 0.3 of the full
-// emphasis Player noise gives, up to 1.5 cents at an ordinary stroke.
+// within 90 ms): at Life's default every stroke after the first carries
+// 0.3 of the emphasis Life 1 adds to it, up to 1.5 cents at an ordinary
+// stroke; Life 0 none.
 // Voiced, an estimate (README, Known gaps).
 constexpr double attackPressBaseline = 0.3;
 // The hand reaches the fret this long before the pick at the latest: the
@@ -928,6 +970,7 @@ void BasstraPerformer::reset() noexcept
     fretHand = fretHandSeed;
     playerHand = 0xA511E9B3u;
     grain = grainSeed;
+    skin = skinSeed;
     strokePick = 0.0;
     steadyStroke = true;
     lastStroke = -1000000;
@@ -964,8 +1007,8 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
         ? clamp(controls.strumSeconds, 0.0, 0.040) : 0.008;
     current.releaseNoise = math::IsFinite(controls.releaseNoise)
         ? clamp(controls.releaseNoise, 0.0, 1.0) : 0.5;
-    current.playerNoise = math::IsFinite(controls.playerNoise)
-        ? clamp(controls.playerNoise, 0.0, 1.0) : 0.0;
+    current.life = math::IsFinite(controls.life)
+        ? clamp(controls.life, 0.0, 1.0) : BasstraControls::lifeDefault;
     current.outputDecibels = math::IsFinite(controls.outputDecibels)
         ? clamp(controls.outputDecibels, -24.0, 12.0) : 0.0;
     current.stringAge = math::IsFinite(controls.stringAge)
@@ -1388,13 +1431,13 @@ void BasstraPerformer::release(int s) noexcept
     guitar->setDamper(s, 1, at, relRes, fingerWidth);
     const double lift = steadyStroke
         ? liftSeconds
-        : logBetween(shortestLiftSeconds, longestLiftSeconds, uniformDraw(fretHand));
+        : lifeDraw(liftSeconds, logBetween(shortestLiftSeconds, longestLiftSeconds, uniformDraw(fretHand)));
     if (st.fret != 0.0)
     {
         const double zScale = releaseLiftScale(s);
         const double flesh = (steadyStroke
             ? steadyLift
-            : logBetween(softestLift, firmestLift, uniformDraw(fretHand))) * zScale;
+            : lifeDraw(steadyLift, logBetween(softestLift, firmestLift, uniformDraw(fretHand)))) * zScale;
         // The finger lets the string up off its fret as it lifts, and the
         // string chatters on it meanwhile (BassString::setFingerEnd), the
         // more the slower it is let up: as Release noise asks.
@@ -1589,6 +1632,9 @@ void BasstraPerformer::dampStrings(bool down) noexcept
 // to 4.0 dB from the recording's, from 4.1 to 5.9.
 bool BasstraPerformer::nextTiltOpposed() noexcept
 {
+    // A perfect hand (Life 0) tilts every stroke as it tilts the first.
+    if (current.life == 0.0)
+        return false;
     // xorshift32; its top bit is even enough from stroke to stroke, and from
     // this seed the first stroke after a reset sets the planes off together.
     tilt ^= tilt << 13;
@@ -1602,7 +1648,14 @@ bool BasstraPerformer::nextTiltOpposed() noexcept
 // a single note measures the controls.
 double BasstraPerformer::nextScatter() noexcept
 {
-    return steadyStroke ? 0.0 : normalDraw(scatter);
+    return steadyStroke ? 0.0 : lifeShare() * normalDraw(scatter);
+}
+
+double BasstraPerformer::lifeDraw(double steady, double drawn) const noexcept
+{
+    // Log-linearly, so that the draws' spread narrows evenly as Life falls
+    // and every draw is the steady value at 0.
+    return steady * math::Pow(drawn / steady, lifeShare());
 }
 
 double BasstraPerformer::strokeForce(int velocity) noexcept
@@ -1878,7 +1931,7 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
     st.struckAt = now;
     st.extraPressMetres = 0.0;
     guitar->setExtraFretPress(s, 0.0);
-    if (fret > 0 && current.playerNoise > 0.0 && latched == Articulation::legato)
+    if (fret > 0 && feel() > 0.0 && latched == Articulation::legato)
         pressForAttack(s, velocityForce(p.velocity));
     st.order = ++orderCounter;
     if (fret > 0)
@@ -2140,10 +2193,10 @@ void BasstraPerformer::startStroke() noexcept
     steadyStroke = lastStroke < 0;
     strokePick = pickScatterMetres * nextScatter();
     const bool isPick = pluckStyle == PluckingStyle::pickDown || pluckStyle == PluckingStyle::pickAlternate;
-    if (isPick && current.playerNoise > 0.0)
-        strokePick *= 1.0 + 0.65 * current.playerNoise;
+    if (isPick)
+        strokePick *= 1.0 + 0.65 * feel();
     const bool palmDown = math::Max(wheel, wheelTarget) > 0.0;
-    palmOffset = palmDown && !steadyStroke ? palmScatter * normalDraw(press) : 0.0;
+    palmOffset = palmDown && !steadyStroke ? lifeShare() * palmScatter * normalDraw(press) : 0.0;
     if (palmDown)
         applyPalm();
     // The stroke keys are the pick's: the fingers pluck a chord from its
@@ -2589,7 +2642,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
                 ? landingStrokeShare * math::Pow(e.force / ordinaryForce, landingStrokePower)
                 : 1.0;
             const double landingScale
-                = (dur / pressSeconds) * handScale(landingScatter) * (1.0 + 0.5 * current.playerNoise) * stroke;
+                = (dur / pressSeconds) * handScale(landingScatter) * (1.0 + 0.5 * feel()) * stroke;
             guitar->press(s, e.fret, BasstraEngine::actionMetres(e.fret), dur, landingScale);
             st.fret = e.fret;
             st.place = e.place;
@@ -2632,7 +2685,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         guitar->setDamper(s, 1, e.touchMetres, e.touchResistance, e.touchWidth);
         if (e.landing && e.fret > 0.0 && e.touchResistance == 0.0 && e.touchWidth == 0.0)
             guitar->press(s, e.fret, landingTravelShare * BasstraEngine::actionMetres(e.fret), landingSeconds,
-                          handScale(landingScatter) * (1.0 + 0.5 * current.playerNoise)
+                          handScale(landingScatter) * (1.0 + 0.5 * feel())
                               * landingStrokeShare * math::Pow(math::Abs(e.force) / ordinaryForce, landingStrokePower));
     }
     st.struckAt = now;
@@ -2648,7 +2701,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     double zRelease = 0.0, zGrip = 0.0, zPush = 0.0, zGrain = 0.0;
     if (!steadyStroke)
     {
-        const double spread = 1.0 + current.playerNoise;
+        const double spread = lifeShare() + feel();
         zRelease = spread * normalDraw(grain);
         zGrip = spread * normalDraw(grain);
         zPush = spread * normalDraw(grain);
@@ -2758,13 +2811,13 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     const bool plainFinger = !isPick && !isThumb && !isSlap && !isPop;
     const bool holdsAll = (plainFinger || isThumb) && !deadOrDamp;
     relSeconds *= math::Exp((holdsAll ? heldReleaseGrain : releaseGrain) * zRelease);
-    if (current.playerNoise > 0.0 && isPick)
+    if (feel() > 0.0 && isPick)
     {
         // The edge can catch or slip sooner as the pick rotates in the grip.
         // This varies the existing physical contact, including on an open string.
-        relSeconds *= 1.0 + 0.22 * current.playerNoise * (2.0 * uniformDraw(playerHand) - 1.0);
+        relSeconds *= 1.0 + 0.22 * feel() * (2.0 * uniformDraw(playerHand) - 1.0);
     }
-    if ((current.playerNoise > 0.0 || !steadyStroke) && st.fretted && e.touchResistance == 0.0 && !damping)
+    if (current.life > 0.0 && (feel() > 0.0 || !steadyStroke) && st.fretted && e.touchResistance == 0.0 && !damping)
         pressForAttack(s, force);
     if (isPick && wheel > 0.0)
     {
@@ -2852,10 +2905,19 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             slapPop.attackPitchSnapDecaySeconds = 0.022;
         }
     }
+    // The fingertip's and the thumb's skin dragging on the string
+    // (skinDragShare), each stroke its own; none from a pick, a slap or a pop.
+    skin ^= skin << 13;
+    skin ^= skin >> 17;
+    skin ^= skin << 5;
+    const double skinNewtons = (plainFinger || isThumb) && !isSlap && !isPop
+        ? current.life / BasstraControls::lifeDefault * skinDragShare * (isThumb ? thumbSkinShare : 1.0) * force
+        : 0.0;
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
                   push * force / (2.0 * impedance(s)), nextTiltOpposed(),
                   effectiveHeld,
-                  contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain, slapPop);
+                  contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain, slapPop,
+                  skinNewtons, skinFollowSeconds, skin);
     if (isSlap && !deadOrDamp && !naturalHarmonic)
     {
         // Let the 4.5 ms thumb impact launch cleanly into the fretboard, then briefly
@@ -2911,7 +2973,7 @@ void BasstraPerformer::pressForAttack(int s, double force) noexcept
     // Its axial stiffness sets the pitch rise separately on each string.
     auto& st = strings[static_cast<size_t>(s)];
     const double grip = 0.6 + 0.4 * uniformDraw(playerHand);
-    st.extraPressMetres = 12e-6 * (attackPressBaseline + current.playerNoise) * grip
+    st.extraPressMetres = 12e-6 * (lifeShare() * attackPressBaseline + feel()) * grip
         * clamp(force / ordinaryForce, 0.0, 1.4);
     guitar->setExtraFretPress(s, st.extraPressMetres);
 }
@@ -2922,22 +2984,20 @@ double BasstraPerformer::rubForce(int s, double newtons) noexcept
     // strings, from a player's ordinary touch on (woundRubShare).
     const bool wound = BassString::construction(s).wound;
     const double baseline = newtons * handScale(rubScatter) * (wound ? woundRubShare : 1.0);
-    if (current.playerNoise == 0.0)
-        return baseline;
     const double friction = wound ? 3.0 : 0.65;
-    return baseline * (1.0 + friction * current.playerNoise);
+    return baseline * (1.0 + friction * feel());
 }
 
 double BasstraPerformer::nextPlace() noexcept
 {
     return steadyStroke ? placeShare
-                        : clamp(placeShare * math::Exp(placeScatter * normalDraw(fretHand)),
+                        : clamp(placeShare * math::Exp(lifeShare() * placeScatter * normalDraw(fretHand)),
                                 nearestPlace, farthestPlace);
 }
 
 double BasstraPerformer::handScale(double logSpread) noexcept
 {
-    return steadyStroke ? 1.0 : math::Exp(logSpread * normalDraw(fretHand));
+    return steadyStroke ? 1.0 : math::Exp(lifeShare() * logSpread * normalDraw(fretHand));
 }
 
 // A newly fretted note: the hand rocks from it afresh, after the pick. Any
@@ -2955,8 +3015,8 @@ void BasstraPerformer::startVibrato() noexcept
             }
     vibratoPhase = 0.0;
     vibratoHold = static_cast<std::int64_t>(vibratoDelayScaledSeconds() * sampleRate);
-    vibratoCycleHz = vibratoRateHz() * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
-    vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
+    vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * normalDraw(wobble));
+    vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * normalDraw(wobble));
 }
 
 void BasstraPerformer::controlUpdate() noexcept
@@ -2978,8 +3038,8 @@ void BasstraPerformer::controlUpdate() noexcept
         if (vibratoPhase > 2.0 * pi)
         {
             vibratoPhase -= 2.0 * pi;
-            vibratoCycleHz = vibratoRateHz() * math::Exp(-vibratoPeriodScatter * normalDraw(wobble));
-            vibratoCycleDepth = math::Exp(vibratoDepthScatter * normalDraw(wobble));
+            vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * normalDraw(wobble));
+            vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * normalDraw(wobble));
         }
     }
     double rock = 0.0;

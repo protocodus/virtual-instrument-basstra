@@ -98,7 +98,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 c.pick = static_cast<double>(in.Scalar());
                 c.strumSeconds = static_cast<double>(in.Scalar());
                 c.releaseNoise = static_cast<double>(in.Scalar());
-                c.playerNoise = static_cast<double>(in.Scalar());
+                c.life = static_cast<double>(in.Scalar());
                 c.outputDecibels = static_cast<double>(in.Scalar()) * 24.0;
                 performer.setControls(c);
                 break;

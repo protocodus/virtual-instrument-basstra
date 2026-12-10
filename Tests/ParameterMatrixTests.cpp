@@ -23,7 +23,7 @@ enum ParamIndex : std::size_t
     kPick,
     kStrumSeconds,
     kReleaseNoise,
-    kPlayerNoise,
+    kLife,
     kOutputDb,
     kStringAge,
     kLookahead,
@@ -94,7 +94,7 @@ public:
             {"pick", 0, 0.5f},
             {"strumSeconds", 0, normRange(0.008, 0.0, 0.040)},
             {"releaseNoise", 0, 0.5f},
-            {"playerNoise", 0, 0.0f},
+            {"life", 0, 0.5f},
             {"outputDecibels", 0, normRange(0.0, -24.0, 12.0)},
             {"stringAge", 0, 0.0f},
             {"lookahead", 2, 0.0f},
@@ -173,7 +173,7 @@ public:
             case kPick: return static_cast<float>(controls.pick);
             case kStrumSeconds: return normRange(controls.strumSeconds, 0.0, 0.040);
             case kReleaseNoise: return static_cast<float>(controls.releaseNoise);
-            case kPlayerNoise: return static_cast<float>(controls.playerNoise);
+            case kLife: return static_cast<float>(controls.life);
             case kOutputDb: return normRange(controls.outputDecibels, -24.0, 12.0);
             case kStringAge: return static_cast<float>(controls.stringAge);
             case kLookahead: return controls.lookahead ? 1.0f : 0.0f;
@@ -221,7 +221,7 @@ public:
             case kPick: controls.pick = fromRange(n, 0.0, 1.0); break;
             case kStrumSeconds: controls.strumSeconds = fromRange(n, 0.0, 0.040); break;
             case kReleaseNoise: controls.releaseNoise = fromRange(n, 0.0, 1.0); break;
-            case kPlayerNoise: controls.playerNoise = fromRange(n, 0.0, 1.0); break;
+            case kLife: controls.life = fromRange(n, 0.0, 1.0); break;
             case kOutputDb: controls.outputDecibels = fromRange(n, -24.0, 12.0); break;
             case kStringAge: controls.stringAge = fromRange(n, 0.0, 1.0); break;
             case kLookahead: controls.lookahead = n >= 0.5f; break;
@@ -363,12 +363,13 @@ public:
                 // and BasstraPerformerTests' testReleaseNoise hears the scale.
                 r.reach = Reach::Exempt;
                 return r;
-            case kPlayerNoise:
-                // Since 0.8.0 every stroke after the first carries its own
-                // touch, which Player noise widens (BasstraPerformer.cpp,
-                // strokeGrain): it shapes each later stroke, not a held note.
+            case kLife:
+                // Life scales each stroke's own touch and the fingertip's
+                // drag, both drawn as the stroke starts (BasstraPerformer.cpp,
+                // strokeGrain, skinDragShare): it shapes the next stroke, not
+                // a held note.
                 r.reach = Reach::NewNotes;
-                r.reason = "Humanization applies on subsequent strikes";
+                r.reason = "Life sets each stroke's scatter and skin drag as it is played";
                 return r;
             case kLookahead:
                 r.reach = Reach::NewNotes;

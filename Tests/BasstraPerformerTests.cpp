@@ -388,13 +388,13 @@ void testStrums()
 void testPickTiming()
 {
     for (const bool lookahead : {false, true})
-        for (const double feel : {0.0, 0.25, 1.0})
+        for (const double feel : {0.0, 0.5, 0.625, 1.0}) // Life; 0.5 and 0.625 were Player noise 0 and 0.25
             for (const double spread : {0.0, 0.00325})
                 for (const bool pick : {false, true})
                 {
                     auto p = makePerformer();
                     basstra::BasstraControls controls;
-                    controls.playerNoise = feel;
+                    controls.life = feel;
                     controls.lookahead = lookahead;
                     controls.strumSeconds = spread;
                     p->setControls(controls);
@@ -411,7 +411,7 @@ void testPickTiming()
                         render(*p, 0.037, 17);
                         p->noteOn(0, openNote[s], 90, s);
                         check(onsets(*p, latency + 1)[static_cast<size_t>(s)] == latency,
-                              "single strokes keep their MIDI frames at every Player Feel setting");
+                              "single strokes keep their MIDI frames at every Life setting");
                         p->noteOff(0, openNote[s]);
                     }
                     // isDriven includes the DC-blocked stroke's tail. Let that
@@ -419,7 +419,7 @@ void testPickTiming()
                     render(*p, 1.7);
                     p->noteOn(0, openNote[0], 100, 0);
                     check(onsets(*p, latency + 1)[0] == latency,
-                          "a repick keeps its MIDI frame at every Player Feel setting");
+                          "a repick keeps its MIDI frame at every Life setting");
                     render(*p, 0.073, 31);
 
                     // A stroke downward that skips the D: only the distance
@@ -430,7 +430,7 @@ void testPickTiming()
                     const auto chord = onsets(*p, latency + static_cast<int>(std::lround(2 * travel * rate)) + 1);
                     for (const int s : {1, 3})
                         check(chord[static_cast<size_t>(s)] == latency + std::lround((s - 1) * travel * rate),
-                              "a chord has only the explicit strum distance at every Player Feel setting");
+                              "a chord has only the explicit strum distance at every Life setting");
                 }
 }
 
@@ -2133,27 +2133,30 @@ void testSoloStrings()
     }
 }
 
-void testPlayerNoise()
+void testLife()
 {
-    const auto setup = [](double noise) {
+    const auto setup = [](double life) {
         auto p = makePerformer();
         auto c = p->controls();
-        c.playerNoise = noise;
+        c.life = life;
         p->setControls(c);
         return p;
     };
     auto dry = setup(-0.5), wet = setup(2.0);
-    check(dry->controls().playerNoise == 0.0 && wet->controls().playerNoise == 1.0
-              && !(dry->controls() == wet->controls()),
-          "player noise is normalized and participates in the controls snapshot");
+    check(dry->controls().life == 0.0 && wet->controls().life == 1.0
+              && !(dry->controls() == wet->controls())
+              && basstra::BasstraControls {}.life == basstra::BasstraControls::lifeDefault,
+          "Life is normalized, defaults to its default and participates in the controls snapshot");
     const auto idle = render(*wet, 0.1);
     check(std::all_of(idle.begin(), idle.end(), [](float x) { return x == 0.0f; }),
           "the moving hands are silent at rest");
 
-    // The force of a fretted attack stretches its own string. A lighter
+    // The force of a fretted attack stretches its own string, more as Life
+    // rises over its default, where the first stroke takes none. A lighter
     // stroke or a lower setting reduces the rise; the finger then settles.
+    // Life 0.725 is Player noise 0.45 before 3.4.0 (0.5 + 0.5 x 0.45).
     const auto excessCents = [&](int string, int fret, int velocity, double amount, bool harmonic) {
-        auto a = setup(0.0), b = setup(amount);
+        auto a = setup(basstra::BasstraControls::lifeDefault), b = setup(amount);
         if (harmonic)
         {
             a->noteOn(0, harmonicKey, 90);
@@ -2171,12 +2174,13 @@ void testPlayerNoise()
         }
         return cents;
     };
-    const auto soft = excessCents(0, 5, 45, 0.45, false);
-    const auto hard = excessCents(0, 5, 119, 0.45, false);
+    const double moderate = 0.725;
+    const auto soft = excessCents(0, 5, 45, moderate, false);
+    const auto hard = excessCents(0, 5, 119, moderate, false);
     const auto full = excessCents(0, 5, 127, 1.0, false);
     const auto open = excessCents(0, 0, 119, 1.0, false);
     const auto harmonic = excessCents(0, 12, 119, 1.0, true);
-    std::printf("Player Noise fret pressure at 7 ms: soft %.2f, firm %.2f cents (45%%); full %.2f; settled %.4f\n",
+    std::printf("Life's fret pressure at 7 ms: soft %.2f, firm %.2f cents (0.725); full %.2f; settled %.4f\n",
                 soft[0], hard[0], full[0], full[1]);
     check(soft[0] > 0.0 && soft[0] < hard[0] && hard[0] < full[0] && full[0] < 9.0
               && std::abs(full[1]) < 0.001 && open[0] == 0.0 && harmonic[0] == 0.0,
@@ -2199,9 +2203,9 @@ void testPlayerNoise()
         }
         return signal;
     };
-    const auto a = phrase(0.0, 97);
-    const auto b = phrase(0.45, 97);
-    check(b == phrase(0.45, 251), "plucking and fretting gestures are deterministic across host block sizes");
+    const auto a = phrase(basstra::BasstraControls::lifeDefault, 97);
+    const auto b = phrase(moderate, 97);
+    check(b == phrase(moderate, 251), "plucking and fretting gestures are deterministic across host block sizes");
     double difference = 0.0, sum = 0.0;
     for (size_t i = 0; i < a.size(); ++i)
     {
@@ -2209,9 +2213,9 @@ void testPlayerNoise()
         sum += a[i] * a[i];
     }
     const double relative = decibels(difference / sum);
-    std::printf("Player Noise on a phrase on the E at 45%%: difference %.1f dB relative to it\n", relative);
+    std::printf("Life on a phrase on the E at 0.725: difference %.1f dB relative to its default\n", relative);
     check(std::isfinite(relative) && relative > -38.0,
-          "player noise audibly changes a played phrase at a moderate setting");
+          "Life audibly changes a played phrase at a moderate setting");
 }
 
 // What a reset forgets and what it keeps. It starts the sound and the held
@@ -2443,12 +2447,12 @@ void testOpenPullOffAndBentLegato()
 
 void testConnectedLookaheadFretNoise()
 {
-    const auto phrase = [](double releaseNoise, double playerNoise, int block) {
+    const auto phrase = [](double releaseNoise, double life, int block) {
         auto p = makePerformer();
         auto c = p->controls();
         c.lookahead = true;
         c.releaseNoise = releaseNoise;
-        c.playerNoise = playerNoise;
+        c.life = life;
         p->setControls(c);
         std::vector<float> out;
         const auto append = [&](const std::vector<float>& chunk) { out.insert(out.end(), chunk.begin(), chunk.end()); };
@@ -2461,7 +2465,7 @@ void testConnectedLookaheadFretNoise()
         append(render(*p, 0.10, block));
         return out;
     };
-    const auto a = phrase(0.0, 0.0, 128);
+    const auto a = phrase(0.0, basstra::BasstraControls::lifeDefault, 128);
     const auto b = phrase(1.0, 1.0, 128);
     const auto b2 = phrase(1.0, 1.0, 257);
     double diff = 0.0;
@@ -2572,8 +2576,8 @@ void testAllControlsAndKeyswitchesHaveSoundImpact()
           "strum speed has audible impact");
     check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.releaseNoise = 1.0; }))) > 1e-4,
           "release noise has audible impact");
-    check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.playerNoise = 1.0; }))) > 1e-4,
-          "player noise has audible impact");
+    check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.life = 1.0; }))) > 1e-4,
+          "Life has audible impact");
     check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.outputDecibels = -6.0; }))) > 1e-3,
           "output gain has audible impact");
     check(rmsDiff(renderControls(base), renderControls(with([](auto& c) { c.lookahead = true; }))) > 1e-3,
@@ -4000,7 +4004,7 @@ int main()
     testLookahead();
     testFrettingHandScatter();
     testReleaseNoise();
-    testPlayerNoise();
+    testLife();
     testLookaheadAndEventInvariants();
     testRubStopsOnInterrupt();
     testOpenPullOffAndBentLegato();

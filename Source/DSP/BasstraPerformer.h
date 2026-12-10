@@ -27,7 +27,19 @@ struct BasstraControls
     // each note before it is plucked: it lands on the fret, sliding along
     // the string from the last one when it was there (BasstraPerformer).
     bool lookahead = false;
-    double playerNoise = 0.0;     // extra plucking and fretting-hand movement, 0 to 1
+    // Life, 0 to 1: how much the hands and the strings move that no note
+    // asks for. 0 is a machine's perfection, every stroke alike and nothing
+    // sounding but the strings' own swing. lifeDefault is a professional's
+    // hands on a well-kept bass: each stroke's scatter from the last (its
+    // force, place, release, grip, grain and tilt, the fretting hand's
+    // landing, rub, press and lift) as voiced since 0.8.0, and the
+    // fingertip's skin dragging on the string as it plucks, fitted to the
+    // owner's training set (BasstraPerformer.cpp, skinDragShare). Between 0
+    // and the default all of it grows from none; above it the scatter widens
+    // as the Feel control (player noise, 0.3.0 to 3.3.0) widened it from 0
+    // to 1, and the drag grows to twice its default.
+    static constexpr double lifeDefault = 0.5;
+    double life = lifeDefault;
     // How worn the strings are, 0 a fresh set (the default, Sound On Sound's
     // clean Precision DI) to 1 a worn one whose wound strings' top dies
     // within 150 ms (BassString::setStringAge).
@@ -41,7 +53,7 @@ struct BasstraControls
     {
         return circuit == o.circuit && pickMetres == o.pickMetres && pick == o.pick
             && strumSeconds == o.strumSeconds && releaseNoise == o.releaseNoise
-            && playerNoise == o.playerNoise && outputDecibels == o.outputDecibels
+            && life == o.life && outputDecibels == o.outputDecibels
             && lookahead == o.lookahead && stringAge == o.stringAge
             && timingSync == o.timingSync && articulationTiming == o.articulationTiming
             && oversampling == o.oversampling && amp == o.amp;
@@ -372,6 +384,24 @@ private:
     bool nextTiltOpposed() noexcept;
     static constexpr std::uint32_t tiltSeed = 0x9E3779B9u;
     double nextScatter() noexcept;
+    // The voiced scatter's share: 0 at Life 0 to 1 at its default and above.
+    double lifeShare() const noexcept
+    {
+        return current.life < BasstraControls::lifeDefault ? current.life / BasstraControls::lifeDefault : 1.0;
+    }
+    // What the Feel control stood at for the same scatter: 0 up to Life's
+    // default, then to 1 at Life 1.
+    double feel() const noexcept
+    {
+        return current.life > BasstraControls::lifeDefault
+            ? (current.life - BasstraControls::lifeDefault) / (1.0 - BasstraControls::lifeDefault) : 0.0;
+    }
+    // A drawn value from `steady` toward `drawn` as far as Life allows.
+    double lifeDraw(double steady, double drawn) const noexcept;
+    // The plucking fingertip's skin on the string (BasstraPerformer.cpp,
+    // skinDragShare): each stroke's own noise.
+    static constexpr std::uint32_t skinSeed = 0x6C8E9CF5u;
+    std::uint32_t skin = skinSeed;
     double strokeForce(int velocity) noexcept;
     static constexpr std::uint32_t scatterSeed = 0x85EBCA6Bu;
     static constexpr std::uint32_t wobbleSeed = 0xC2B2AE35u;
