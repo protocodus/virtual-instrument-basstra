@@ -57,3 +57,39 @@ figures it was built from, which stay sourced beside
 `BasstraPerformer::releaseSeconds`. With it, the owner raised the 0.5.0
 hard-stroke fizz bound in `Tests/BasstraPerformerTests.cpp` from 12 to
 19.5 dB, the least the training set's open A shows, on a decision card.
+
+## 2026-12-10: the neck as Fleischer measured it
+
+**What was decided.** Which neck the strings rest on. Fleischer's 2006
+report says every admittance in his bass reports is printed 3.16 times too
+large (`Source/DSP/BassString.cpp`, BassNeck). 0.8.0's "custom-shop" neck
+stood at a third of the printed height on a stiffer beam, its second bending
+moved up to 139 and 172 Hz. The correction alone settles the height; it does
+not say whether the bass should keep 0.8.0's stiffer neck or return to the
+neck Fleischer measured, string by string, and the two differ where the
+141 Hz mode meets the G string's fundamentals.
+
+**The letters.** A, the shipping engine (`ac30242`, playing as 3.3.0 at its
+defaults): 0.8.0's custom-shop neck. B: the measured neck, each printed
+conductance over 3.16, the second bending's pair at 114 and 141 Hz, each
+string loaded by Fleischer's reading under it at the nut. C: B on a neck 1.5
+times as stiff in bending, 0.8.0's estimate, the pair at 140 and 173 Hz and
+0.82 as high. R, for reference only: the same notes from a recorded Precision
+(Zenodo 21701071, session Eksternal I, each note's longest take). Material:
+six single fingerstyle notes at velocity 90 (the E's 7th fret, the A's 5th,
+the D's 4th and the G's 4th, 7th and 8th), each cut 2.2 s after its onset,
+and a slow line up the neck, the same MIDI for A, B and C. Each group was
+matched on whole-file RMS to A (notes: B -1.41, C -1.55, R -3.28 dB; line:
+B -1.39, C -1.77 dB), then trimmed together to a -1 dBFS peak; B and C ring
+longer, so the match turned them down. Delivered on 2026-12-10 and not
+committed.
+
+**Verdict.** B, by ear: on 2026-12-10 the owner chose "B: the measured neck"
+on the decision card. Two seconds after the stroke the six notes had fallen
+24.4, 16.2, 15.4, 14.4, 15.8 and 17.0 dB in A, 20.1, 9.8, 8.1, 10.8, 13.8 and
+13.9 in B and 20.1, 9.4, 9.4, 10.1, 13.2 and 14.3 in C, against 8.2, 7.5,
+7.8, 7.4, 9.1 and 12.7 in R. The choice licenses shipping Fleischer's neck in
+place of 0.8.0's (3.5.0). It does not make B's estimates measured: the
+twist's fall along the neck, the 433 Hz resonance's height and what is left
+out (the third bending, the body's own motion) stay listed under README,
+Known gaps.

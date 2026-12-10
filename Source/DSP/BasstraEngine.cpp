@@ -356,9 +356,14 @@ std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 // 0.8 s, and the fingers reaching toward the neck at the ordinary stroke
 // (BasstraPerformer.cpp, fingerReach) swing every string a little further;
 // at the old rest the open strings read -0.81, +0.16, +0.09 and +0.09 cents.
+// 3.5.0 re-read them from 2.34, 2.09, 1.54 and 1.72: the neck as measured
+// (BassString.cpp, BassNeck) takes less of the open E, whose fundamental at
+// velocity 80 falls 5.8 dB/s where it fell 8.0, so more of its swing is left
+// to stretch it; at the old rest the open strings read +0.33, -0.09, +0.04
+// and +0.07 cents.
 double BasstraEngine::restPitch(int stringIndex) noexcept
 {
-    constexpr double flatCents[stringCount] = {2.34, 2.09, 1.54, 1.72};
+    constexpr double flatCents[stringCount] = {2.67, 2.00, 1.58, 1.79};
     return math::Pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
