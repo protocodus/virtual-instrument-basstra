@@ -605,6 +605,8 @@ void testTopOctaveAtEveryRate()
     };
     const auto topOverBody = [&](double hostRate) {
         auto engine = makeEngine(hostRate);
+        if (hostRate < 64000.0)
+            engine->setOversampling(2);
         engine->pluck(3, 2.0, 0.10, 0.0001);
         std::vector<float> y(static_cast<size_t>(0.5 * hostRate));
         engine->process(y.data(), static_cast<int>(y.size()));
@@ -782,8 +784,17 @@ void testNonFiniteGuards()
         check(ok, "BasstraEngine renders finite samples after sanitized prepare()");
     }
 
-    // Test at 48 kHz (2x oversampled so the halfband decimator runs).
+    // Test at 48 kHz (explicit 2x oversampled so the halfband decimator runs,
+    // plus verify selectable 1x/2x/4x delaySamples reporting).
     auto engine = makeEngine(48000.0);
+    check(engine->oversamplingFactor() == 1 && engine->delaySamples() == 0,
+          "default 1x oversampling has 0 engine delaySamples");
+    engine->setOversampling(4);
+    check(engine->oversamplingFactor() == 4 && engine->delaySamples() == 19,
+          "4x oversampling reports 19 engine delaySamples at 48 kHz");
+    engine->setOversampling(2);
+    check(engine->oversamplingFactor() == 2 && engine->delaySamples() == 16,
+          "2x oversampling reports 16 engine delaySamples at 48 kHz");
 
     engine->setMasterTune(nan);
     render(*engine, 0.01);

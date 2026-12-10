@@ -34,6 +34,7 @@ struct BasstraControls
     double stringAge = 0.0;
     bool timingSync = false;      // false: Free (0.5x..2.0x), true: Tempo Sync (1/32..1/4)
     double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8 Sync)
+    int oversampling = 1;         // 1 = 1x (default), 2 = 2x, 4 = 4x (syncs engine & amp stage)
     BassAmpSettings amp {};
 
     bool operator==(const BasstraControls& o) const noexcept
@@ -43,7 +44,7 @@ struct BasstraControls
             && playerNoise == o.playerNoise && outputDecibels == o.outputDecibels
             && lookahead == o.lookahead && stringAge == o.stringAge
             && timingSync == o.timingSync && articulationTiming == o.articulationTiming
-            && amp == o.amp;
+            && oversampling == o.oversampling && amp == o.amp;
     }
 };
 
@@ -168,8 +169,12 @@ public:
     void render(float* left, float* right, int samples) noexcept;
     void render(float* out, int samples) noexcept;
     // What the output is delayed by: the lookahead's, when on, the output
-    // limiter's 2 ms, and the amp's oversampling halfband filter when engaged.
-    int latencySamples() const noexcept { return latency + limiter.DelaySamples() + amp->delaySamples(); }
+    // limiter's 2 ms, the string engine's oversampling halfband filter when
+    // engaged, and the amp's oversampling halfband filter when engaged.
+    int latencySamples() const noexcept
+    {
+        return latency + limiter.DelaySamples() + guitar->delaySamples() + amp->delaySamples();
+    }
     // render() gives the jack's volts; the host reads this many as full
     // scale. Electry's guitar takes 10 V, where its ordinary playing reads
     // -11 VU on Reason's meter, as its owner asked (2026-11-25). The bass's
@@ -259,6 +264,7 @@ private:
     enum class EventKind : std::uint8_t
     {
         strike,
+        slapBounce,
         liftTouch,
         leaveString,
         prepare,   // the fretting hand reads the notes due at `due`
@@ -330,7 +336,8 @@ private:
     double velocityForce(int velocity) const noexcept;
     // muted: a dead or damped stroke's pad, at the time its thump was
     // calibrated with (BasstraPerformer.cpp, mutedTipSeconds).
-    double releaseSeconds(int stringIndex, double force, bool muted = false) const noexcept;
+    double releaseSeconds(int stringIndex, double force, bool muted,
+                          PluckingStyle style, bool isPop) const noexcept;
     void startStroke() noexcept;
     bool playOnSoundingString(const Pending& p) noexcept;
     bool playHarmonic(const Pending& p, double force) noexcept;
@@ -400,6 +407,8 @@ private:
     double sampleRate = 48000.0;
     double tempoBpm = 120.0;
     double outputGain = 1.0;
+    double outputGainCurrent = 1.0;
+    double outputGainAlpha = 1.0;
     protocodus::OutputStage<2> limiter;
     Articulation latched = Articulation::sustain;
     Stroke strokes = Stroke::alternate;

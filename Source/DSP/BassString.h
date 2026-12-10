@@ -8,6 +8,27 @@
 namespace basstra
 {
 
+enum class BassPluckTechnique
+{
+    standard = 0,
+    slap,
+    pop
+};
+
+struct BassSlapPopParams
+{
+    BassPluckTechnique technique = BassPluckTechnique::standard;
+    double topPlaneScale = 1.0;
+    double fretImpactStiffness = 0.0;
+    double fretImpactDecaySeconds = 0.0;
+    double fretClearanceScale = 1.0;
+    double slapThumpImpulse = 0.0;
+    double slapClackImpulse = 0.0;
+    double slapClackMidShare = 0.5;
+    double attackPitchSnapCents = 0.0;
+    double attackPitchSnapDecaySeconds = 0.0;
+};
+
 // The neck under the frets, toward the poles, as a sum of resonances whose
 // strength depends on where along the neck a string meets it: mode k's
 // admittance at fret f is g_k(f) H_k(s), H_k(s) = (w/Q) s / (s^2 + (w/Q) s +
@@ -293,6 +314,9 @@ public:
     // With a heldShare the push starts from that share of the slip force,
     // taken up so slowly that the string stands at rest under it, as it does
     // under the whole force without a push.
+    using PluckTechnique = BassPluckTechnique;
+    using SlapPopParams = BassSlapPopParams;
+
     void pluck(double forceNewtons, double metresFromBridge, double releaseSeconds,
                double strokeMetresPerSecond = 0.0, bool opposedPlanes = false,
                double heldShare = 0.0,
@@ -300,7 +324,8 @@ public:
                double wrapScrapeScale = 1.0,
                double contactWidthMetres = 0.0,
                double fleshShape = 0.0,
-               double fleshGrainScale = 0.0) noexcept;
+               double fleshGrainScale = 0.0,
+               const SlapPopParams& slapPop = {}) noexcept;
     // The spring between the hand and the string: fitted with the stroke
     // (BasstraPerformer's heldShare and pushRatio) to the attacks of two Strats
     // recorded direct. 400 and 1600 N/m leave the neck pickup's first swing
@@ -343,6 +368,7 @@ public:
     {
         return stickRemaining > 0 || releasePosition < releaseLength || blockedForce != 0.0
             || topBlockedForce != 0.0 || pendingTopForce != 0.0
+            || slapThumpRemaining > 0 || slapClackRemaining > 0
             || fingerActive || pressPosition < pressLength;
     }
 
@@ -659,6 +685,26 @@ private:
     double pressLanding = 0.0;
     int pressPosition = 0, pressLength = 0;
     float roughPole = 0.0f;
+
+    // Slap & Pop transient fret-crown impact, waveguide thump/clack exciters,
+    // and elastic attack pitch snap (all zero/neutral for standard strokes).
+    double slapImpactEnv = 0.0;
+    double slapImpactDecay = 0.0;
+    double slapFretStiffnessBoost = 0.0;
+    double slapFretClearanceScale = 1.0;
+
+    int slapThumpRemaining = 0;
+    int slapThumpLength = 0;
+    double slapThumpAmplitude = 0.0;
+
+    int slapClackRemaining = 0;
+    double slapClackTime = 0.0;
+    double slapClackAmplitude = 0.0;
+    double slapClackMidShare = 0.5;
+    double slapClackDecayRate = 0.0;
+
+    double pitchSnapOffset = 0.0;
+    double pitchSnapDecay = 0.0;
 
     // Toward the poles: the plane the pick's contact is solved in, the
     // stretch measured on and the pickup's distance follows (kept after hot

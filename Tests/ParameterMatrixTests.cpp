@@ -404,10 +404,12 @@ public:
             case kMic0Dist:
             case kMic0Angle:
             case kMic0Vol:
-            case kMic0Pan:
             case kMic0Phase:
             case kMic1On:
                 r.with = {{kCabOn, 1.0f}};
+                return r;
+            case kMic0Pan:
+                r.with = {{kCabOn, 1.0f}, {kMic0On, 1.0f}, {kMic1On, 1.0f}};
                 return r;
             case kMic1Type:
                 r.with = {{kAmpOn, 1.0f}, {kCabOn, 1.0f}, {kMic1On, 1.0f}, {kMic0On, 0.0f},

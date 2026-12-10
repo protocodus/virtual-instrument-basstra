@@ -241,13 +241,44 @@ constexpr double swingLeakHz = 5.0;
 // between samples (BassCircuit), loses 1.5 to 3.9 dB at 10 to 16 kHz to
 // those lines at 44.1 kHz and under 1 at 88.2. So under this rate the
 // strings and the circuit run at twice the host's.
-constexpr double oversampleBelowHz = 64000.0;
-
 // The halfband lowpass back to the host's rate: a Kaiser-windowed sinc,
 // flat within 0.003 dB to 19 kHz at a 44.1 kHz host (0.3 dB at 20 kHz) and
 // 68 dB down from 25.1 kHz, where anything it lets through folds back above
-// 19 kHz. It delays the jack by 15.5 of the host's samples, 0.35 ms there.
+// 19 kHz. 2x delays the jack by 16 samples (15.5 rounded up); 4x adds the
+// second 8-pair halfband for 19 host samples total latency.
 constexpr double halfbandBeta = 6.76;
+
+int resolveOversampling(int requested, double hostRate) noexcept
+{
+    const int clean = requested >= 4 ? 4 : (requested == 2 ? 2 : 1);
+    if (clean >= 4 && hostRate <= 96000.0)
+        return 4;
+    if (clean >= 2 && hostRate <= 192000.0)
+        return 2;
+    return 1;
+}
+
+template<int Pairs>
+void designKaiserDecimator(protocodus::dsp::oversampling::KaiserHalfband2xN<Pairs, float, 1>& dec, double beta) noexcept
+{
+    const double centre = 2.0 * Pairs - 1.0;
+    const double i0Beta = math::BesselI0(beta);
+    double sum = 0.0;
+    std::array<double, Pairs> outerToInner {};
+    for (int j = 0; j < Pairs; ++j)
+    {
+        const double n = 2.0 * j + 1.0;
+        const double r = n / centre;
+        const double tap = ((j & 1) != 0 ? -1.0 : 1.0) / (pi * n)
+            * math::BesselI0(beta * math::Sqrt(1.0 - r * r)) / i0Beta;
+        outerToInner[static_cast<size_t>(Pairs - 1 - j)] = tap;
+        sum += tap;
+    }
+    for (double& tap : outerToInner)
+        tap *= 0.25 / sum;
+    dec.LoadOuterToInnerTaps(outerToInner, 0.5);
+    dec.SetQuietBypass(true, 0.0);
+}
 
 // Precomputed exact action geometry constants (matching math::Pow / math::Hypot
 // in actionMetres and actionStretchMetres to 0 ULP, with zero static-init guards).
@@ -331,12 +362,26 @@ double BasstraEngine::restPitch(int stringIndex) noexcept
     return math::Pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
 }
 
+void BasstraEngine::setOversampling(int factor) noexcept
+{
+    const int clean = factor >= 4 ? 4 : (factor == 2 ? 2 : 1);
+    requestedOversampling = clean;
+    if (resolveOversampling(clean, hostSampleRate) == oversampling)
+        return;
+    const BassCircuit::Controls savedControls = circuit.controls();
+    const double savedAge = stringAge();
+    prepare(hostSampleRate);
+    setControls(savedControls);
+    if (savedAge != 0.0)
+        setStringAge(savedAge);
+}
+
 void BasstraEngine::prepare(double sampleRate) noexcept
 {
-    sampleRate = sanitizeSampleRate(sampleRate);
-    oversampling = sampleRate < oversampleBelowHz ? 2 : 1;
+    hostSampleRate = sanitizeSampleRate(sampleRate);
+    oversampling = resolveOversampling(requestedOversampling, hostSampleRate);
     // The strings, the coil under them and the circuit run at this rate.
-    stringRate = sampleRate * oversampling;
+    stringRate = hostSampleRate * oversampling;
     for (int s = 0; s < stringCount; ++s)
     {
         BassString& string = strings[static_cast<size_t>(s)];
@@ -371,26 +416,8 @@ void BasstraEngine::prepare(double sampleRate) noexcept
     neck.prepare(stringRate);
     for (int s = 0; s < stringCount; ++s)
         placeOnNeck(s);
-    {
-        const double centre = 2.0 * halfbandPairs - 1.0;
-        const double i0Beta = math::BesselI0(halfbandBeta);
-        double sum = 0.0;
-        std::array<double, halfbandPairs> outerToInner {};
-        for (int j = 0; j < halfbandPairs; ++j)
-        {
-            const double n = 2.0 * j + 1.0;
-            const double r = n / centre;
-            const double tap = ((j & 1) != 0 ? -1.0 : 1.0) / (pi * n)
-                * math::BesselI0(halfbandBeta * math::Sqrt(1.0 - r * r)) / i0Beta;
-            outerToInner[static_cast<size_t>(halfbandPairs - 1 - j)] = tap;
-            sum += tap;
-        }
-        // The pairs carry the other half of the gain at DC.
-        for (double& tap : outerToInner)
-            tap *= 0.25 / sum;
-        decimator.LoadOuterToInnerTaps(outerToInner, 0.5);
-        decimator.SetQuietBypass(true, 0.0);
-    }
+    designKaiserDecimator<halfbandPairs>(decimator, halfbandBeta);
+    designKaiserDecimator<secondStagePairs>(decimator2, halfbandBeta);
     reset();
 }
 
@@ -412,6 +439,7 @@ void BasstraEngine::reset() noexcept
     neck.reset();
     circuit.reset();
     decimator.Reset();
+    decimator2.Reset();
     phase = 0;
 }
 
@@ -651,7 +679,8 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
                         double wrapScrapeScale,
                         double contactWidthMetres,
                         double fleshShape,
-                        double fleshGrainScale) noexcept
+                        double fleshGrainScale,
+                        const BassString::SlapPopParams& slapPop) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
@@ -667,12 +696,12 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
     }
     string.pluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
                  opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale,
-                 contactWidthMetres, fleshShape, fleshGrainScale);
+                 contactWidthMetres, fleshShape, fleshGrainScale, slapPop);
     // The rails leave out the deflected rest the pluck starts from, so the
     // coils, which read the string's distance from their poles, take it
     // here: the string under them already stands that far aside.
     const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
-    const double topSign = opposedPlanes ? -1.0 : 1.0;
+    const double topSign = (opposedPlanes ? -1.0 : 1.0) * math::Clamp(slapPop.topPlaneScale, 0.0, 1.0);
     for (int c = 0; c < coilCount; ++c)
     {
         const double rest = string.restingDeflection(held, coilMetres(stringIndex)) * stringRate;
@@ -850,20 +879,56 @@ double BasstraEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
 
 void BasstraEngine::process(float* jackVolts, int samples) noexcept
 {
+    if (!jackVolts || samples <= 0)
+        return;
+    static_assert((controlPeriod & (controlPeriod - 1)) == 0, "controlPeriod must be power of 2");
+    if (oversampling == 1)
+    {
+        for (int i = 0; i < samples; ++i)
+        {
+            if (phase == 0)
+                applyPending();
+            phase = (phase + 1) & (controlPeriod - 1);
+            float emf[coilCount] {};
+            stepStrings(emf);
+            const float out = static_cast<float>(stepCircuit(emf));
+            jackVolts[i] = math::IsFinite(out) ? out : 0.0f;
+        }
+        return;
+    }
+    if (oversampling == 4)
+    {
+        for (int i = 0; i < samples; ++i)
+        {
+            if (phase == 0)
+                applyPending();
+            phase = (phase + 1) & (controlPeriod - 1);
+            float sub[4] {};
+            for (int k = 0; k < 4; ++k)
+            {
+                float emf[coilCount] {};
+                stepStrings(emf);
+                sub[k] = static_cast<float>(stepCircuit(emf));
+            }
+            if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1])
+                || !math::IsFinite(sub[2]) || !math::IsFinite(sub[3]))
+            {
+                decimator2.Reset();
+                decimator.Reset();
+                jackVolts[i] = 0.0f;
+                continue;
+            }
+            const float m0 = decimator2.Decimate(sub[0], sub[1]);
+            const float m1 = decimator2.Decimate(sub[2], sub[3]);
+            jackVolts[i] = decimator.Decimate(m0, m1);
+        }
+        return;
+    }
     for (int i = 0; i < samples; ++i)
     {
         if (phase == 0)
             applyPending();
-        static_assert((controlPeriod & (controlPeriod - 1)) == 0, "controlPeriod must be power of 2");
         phase = (phase + 1) & (controlPeriod - 1);
-
-        if (oversampling == 1)
-        {
-            float emf[coilCount] {};
-            stepStrings(emf);
-            jackVolts[i] = static_cast<float>(stepCircuit(emf));
-            continue;
-        }
         float sub[2] {};
         for (int k = 0; k < 2; ++k)
         {

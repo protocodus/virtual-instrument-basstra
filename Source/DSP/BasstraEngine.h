@@ -27,6 +27,16 @@ public:
     static double coilMetres(int stringIndex) noexcept;
 
     void prepare(double sampleRate) noexcept;
+    void setOversampling(int factor) noexcept;
+    int oversamplingFactor() const noexcept { return oversampling; }
+    int delaySamples() const noexcept
+    {
+        if (oversampling <= 1)
+            return 0;
+        if (oversampling == 2)
+            return decimator.LatencySamples();
+        return static_cast<int>(decimator.BaseRateDelaySamples() + 0.5 * decimator2.BaseRateDelaySamples() + 0.5);
+    }
     void reset() noexcept;
     void setControls(const BassCircuit::Controls& controls) noexcept;
     const BassCircuit::Controls& controls() const noexcept { return circuit.controls(); }
@@ -86,7 +96,8 @@ public:
                double wrapScrapeScale = 1.0,
                double contactWidthMetres = 0.0,
                double fleshShape = 0.0,
-               double fleshGrainScale = 0.0) noexcept;
+               double fleshGrainScale = 0.0,
+               const BassString::SlapPopParams& slapPop = {}) noexcept;
 
     double fundamentalHz(int stringIndex) const noexcept;
     // Moving under a pickup, from its own stroke or another's through the
@@ -145,17 +156,18 @@ private:
     std::array<double, stringCount> gapSetSpeaking {};
     float swingLeak = 1.0f;
     float swingSteps = 0.0f; // table steps per (m/s) sample of swing
-    double stringRate = 96000.0; // the strings', coils' and circuit's rate
+    double hostSampleRate = 44100.0;
+    double stringRate = 44100.0; // the strings', coils' and circuit's rate
+    int requestedOversampling = 1; // 1 (default), 2, or 4 (clamped so stringRate <= 384 kHz)
+    int oversampling = 1;
+    static constexpr int halfbandPairs = 16;
+    static constexpr int secondStagePairs = 8;
+    protocodus::dsp::oversampling::KaiserHalfband2xN<halfbandPairs, float, 1> decimator {};
+    protocodus::dsp::oversampling::KaiserHalfband2xN<secondStagePairs, float, 1> decimator2 {};
     BassBridge fixedBridge;
     bool bridgeMoved = false;
     BassCircuit circuit;
     int phase = 0;
-
-    // Under 64 kHz the bass runs at twice the host's rate (BasstraEngine.cpp)
-    // and a halfband lowpass takes the jack back down to it.
-    int oversampling = 1;
-    static constexpr int halfbandPairs = 16;
-    protocodus::dsp::oversampling::KaiserHalfband2xN<halfbandPairs, float, 1> decimator {};
 };
 
 } // namespace basstra

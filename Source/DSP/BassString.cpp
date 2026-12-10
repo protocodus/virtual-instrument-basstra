@@ -673,6 +673,16 @@ void BassString::settle() noexcept
     historySquares = 0.0;
     obstacleDisp = 0.0;
     obstacleEcho = 0.0;
+    slapImpactEnv = 0.0;
+    slapImpactDecay = 0.0;
+    slapFretStiffnessBoost = 0.0;
+    slapFretClearanceScale = 1.0;
+    slapThumpRemaining = slapThumpLength = 0;
+    slapThumpAmplitude = 0.0;
+    slapClackRemaining = 0;
+    slapClackTime = slapClackAmplitude = slapClackDecayRate = 0.0;
+    slapClackMidShare = 0.5;
+    pitchSnapOffset = pitchSnapDecay = 0.0;
 }
 
 void BassString::reset() noexcept
@@ -1824,7 +1834,8 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
                         double wrapScrapeScale,
                         double contactWidthMetres,
                         double fleshShape,
-                        double fleshGrainScale) noexcept
+                        double fleshGrainScale,
+                        const SlapPopParams& slapPop) noexcept
 {
     if (openJoinPending)
         finishOpenJoin();
@@ -1841,7 +1852,72 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     pendingTopForce += topDrive * (forceEnd - force);
     forceHeld -= forceEnd;
     force = forceEnd = 0.0;
-    topDrive = opposedPlanes ? -1.0f : 1.0f;
+    if (slapPop.technique == PluckTechnique::standard && slapPop.topPlaneScale == 1.0)
+    {
+        topDrive = opposedPlanes ? -1.0f : 1.0f;
+    }
+    else
+    {
+        const float topMag = static_cast<float>(clamp(slapPop.topPlaneScale, 0.0, 1.0));
+        topDrive = opposedPlanes ? -topMag : topMag;
+    }
+    if (slapPop.technique != PluckTechnique::standard
+        && (slapPop.fretImpactStiffness > 0.0 || slapPop.fretClearanceScale < 1.0)
+        && slapPop.fretImpactDecaySeconds > 0.0)
+    {
+        const double impedanceShare = spec
+            ? (spec->kilogramsPerMetre * spec->openHz) / (strings[0].kilogramsPerMetre * strings[0].openHz)
+            : 1.0;
+        slapImpactEnv = 1.0;
+        slapImpactDecay = math::Exp(-1.0 / (slapPop.fretImpactDecaySeconds * sampleRate));
+        slapFretStiffnessBoost = math::Max(0.0, slapPop.fretImpactStiffness) * impedanceShare;
+        slapFretClearanceScale = clamp(slapPop.fretClearanceScale, 0.05, 1.0);
+    }
+    else
+    {
+        slapImpactEnv = 0.0;
+        slapImpactDecay = 0.0;
+        slapFretStiffnessBoost = 0.0;
+        slapFretClearanceScale = 1.0;
+    }
+    if (slapPop.technique == PluckTechnique::slap && slapPop.slapThumpImpulse > 0.0)
+    {
+        slapThumpLength = math::Max(1, static_cast<int>(math::Lround(0.0065 * sampleRate)));
+        slapThumpRemaining = slapThumpLength;
+        slapThumpAmplitude = slapPop.slapThumpImpulse / (2.0 * characteristicImpedance);
+    }
+    else
+    {
+        slapThumpRemaining = slapThumpLength = 0;
+        slapThumpAmplitude = 0.0;
+    }
+    if (slapPop.technique != PluckTechnique::standard && slapPop.slapClackImpulse > 0.0)
+    {
+        constexpr double clackDurationSec = 0.0038;
+        slapClackRemaining = math::Max(1, static_cast<int>(math::Lround(clackDurationSec * sampleRate)));
+        slapClackTime = 0.0;
+        slapClackAmplitude = slapPop.slapClackImpulse / (2.0 * characteristicImpedance);
+        slapClackMidShare = clamp(slapPop.slapClackMidShare, 0.0, 1.0);
+        slapClackDecayRate = 1.0 / 0.00085;
+    }
+    else
+    {
+        slapClackRemaining = 0;
+        slapClackTime = slapClackAmplitude = slapClackDecayRate = 0.0;
+    }
+    if (slapPop.technique != PluckTechnique::standard && slapPop.attackPitchSnapCents > 0.0
+        && slapPop.attackPitchSnapDecaySeconds > 0.0)
+    {
+        const double ratio = math::Pow(2.0, -clamp(slapPop.attackPitchSnapCents, 0.0, 80.0) / 1200.0);
+        const double maxSafe = 0.04 * math::Max(loopDelay - leftLength, 10.0);
+        pitchSnapOffset = math::Min(loopDelay * (1.0 - ratio), maxSafe);
+        pitchSnapDecay = math::Exp(-1.0 / (slapPop.attackPitchSnapDecaySeconds * sampleRate));
+    }
+    else
+    {
+        pitchSnapOffset = 0.0;
+        pitchSnapDecay = 0.0;
+    }
     // The stretch is measured on a grid counted from the latest pluck, so a
     // string played again after silence sounds as a new one does.
     stretchCountdown = recountCountdown = 0;
@@ -2551,8 +2627,14 @@ float BassString::arrive() noexcept
     if (stretchCountdown-- == 0)
         measureStretch();
     stretch += stretchStep;
+    if (pitchSnapOffset > 0.0)
+    {
+        pitchSnapOffset *= pitchSnapDecay;
+        if (pitchSnapOffset < 1e-6)
+            pitchSnapOffset = 0.0;
+    }
     // Both planes share the string's tension, and so its stretch.
-    const double readAt = loopDelay - stretch - leftLength;
+    const double readAt = loopDelay - stretch - pitchSnapOffset - leftLength;
     const double topAt = readAt - topShortfall + neckDelay;
     if (topAt != top.loopTapPosition && readAt != poles.loopTapPosition)
     {
@@ -2908,6 +2990,15 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
     if (math::Abs(topBlockedForce) < 1e-9)
         topBlockedForce = 0.0;
     const float v = static_cast<float>(blockedForce / (2.0 * characteristicImpedance));
+    float thumpVel = 0.0f;
+    if (slapThumpRemaining > 0)
+    {
+        const double u = static_cast<double>(slapThumpLength - slapThumpRemaining + 1)
+            / static_cast<double>(slapThumpLength + 1);
+        thumpVel = static_cast<float>(slapThumpAmplitude * math::Sin(pi * u));
+        --slapThumpRemaining;
+    }
+    const float polesInject = thumpVel != 0.0f ? v + thumpVel : v;
     const float topVelocity = static_cast<float>(topBlockedForce / (2.0 * characteristicImpedance));
     injected = {v, injected[0], injected[1]};
     // The stroke drives both planes as hard, the top in its own sense;
@@ -2921,8 +3012,8 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         for (int k = 0; k < pickSpreadCount; ++k)
             inject(plane, pickSpread[static_cast<size_t>(k)], pickSpreadWeight[static_cast<size_t>(k)] * val);
     };
-    if (v != 0.0f)
-        injectPick(poles, v);
+    if (polesInject != 0.0f)
+        injectPick(poles, polesInject);
     if (topVelocity != 0.0f)
         injectPick(top, topVelocity);
     if (fingerActive)
@@ -2990,7 +3081,22 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         // saddle, which the clearance is measured from, so what its travel
         // moves the crown's point is not a swing toward the frets.
         pressLine = pressLine * obstacleLeak + static_cast<double>(fretMotion) * dt * obstacleLineShare;
-        const double start = obstacleDisp * obstacleLeak - obstacleClearance - pressLine;
+        double effClearance = obstacleClearance;
+        double effStiffness = obstacleStiffness;
+        if (slapImpactEnv > 0.0)
+        {
+            effClearance = math::Max(0.05 * obstacleClearance,
+                                     obstacleClearance * (1.0 + (slapFretClearanceScale - 1.0) * slapImpactEnv));
+            effStiffness = obstacleStiffness + slapFretStiffnessBoost * slapImpactEnv;
+            slapImpactEnv *= slapImpactDecay;
+            if (slapImpactEnv < 1e-6)
+            {
+                slapImpactEnv = 0.0;
+                slapFretStiffnessBoost = 0.0;
+                slapFretClearanceScale = 1.0;
+            }
+        }
+        const double start = obstacleDisp * obstacleLeak - effClearance - pressLine;
         const double free = start + v * dt;
         float dv = 0.0f;
         double end = free;
@@ -3004,7 +3110,7 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             const double twoZ = 2.0 * characteristicImpedance;
             // The row's stiffness at a penetration p is K p (setFretObstacle),
             // read from 9 um so that a first graze still relaxes.
-            const auto stiff = [&](double p) { return obstacleStiffness * math::Max(p, crownGrazeMetres); };
+            const auto stiff = [&](double p) { return effStiffness * math::Max(p, crownGrazeMetres); };
             const auto relax = [&](double k, double c) {
                 const double rest = twoZ * v / k;
                 return rest + (from - rest) * math::Exp(-k * span / (twoZ + c));
@@ -3031,7 +3137,7 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             else
                 end = free;
         }
-        obstacleDisp = end + obstacleClearance + pressLine;
+        obstacleDisp = end + effClearance + pressLine;
         obstacleEcho = dv;
         if (dv != 0.0f)
         {
@@ -3040,6 +3146,36 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             poles.left[l] += near;
             poles.right[r1] += far;
             poles.left[l1] += far;
+        }
+    }
+
+    if (slapClackRemaining > 0)
+    {
+        slapClackTime += 1.0 / sampleRate;
+        const double tau = slapClackTime * slapClackDecayRate;
+        const double env = tau * math::Exp(1.0 - tau);
+        const double midMode = math::Sin(2.0 * pi * 2050.0 * slapClackTime);
+        const double highMode = math::Sin(2.0 * pi * 4150.0 * slapClackTime + 0.45);
+        const float clackVel = static_cast<float>(
+            slapClackAmplitude * env
+            * (slapClackMidShare * midMode + (1.0 - slapClackMidShare) * highMode));
+        --slapClackRemaining;
+        if (obstacleClearance > 0.0)
+        {
+            const size_t r = static_cast<size_t>((write - obstaclePosition) & railMask);
+            const size_t l = static_cast<size_t>((write + leftOffset + obstaclePosition) & railMask);
+            const size_t r1 = static_cast<size_t>((write - obstaclePosition - 1) & railMask);
+            const size_t l1 = static_cast<size_t>((write + leftOffset + obstaclePosition + 1) & railMask);
+            const float near = static_cast<float>(1.0 - obstacleFraction) * clackVel;
+            const float far = static_cast<float>(obstacleFraction) * clackVel;
+            poles.right[r] += near;
+            poles.left[l] += near;
+            poles.right[r1] += far;
+            poles.left[l1] += far;
+        }
+        else
+        {
+            injectPick(poles, clackVel);
         }
     }
 
@@ -3065,7 +3201,7 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             towardPoles[idx] = 0.50f * pC + 0.25f * (pL + pR);
             alongTop[idx] = 0.50f * tC + 0.25f * (tL + tR);
         }
-        towardPoles[idx] -= coilPickOverlap[idx] * v;
+        towardPoles[idx] -= coilPickOverlap[idx] * polesInject;
         alongTop[idx] -= coilPickOverlap[idx] * topVelocity;
     }
 

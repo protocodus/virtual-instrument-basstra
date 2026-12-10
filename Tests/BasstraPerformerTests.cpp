@@ -3122,6 +3122,43 @@ void testNewKeyswitches030()
     check((sl.second - sl.first) > (f.second - f.first) + 4.0, "Slap (14) adds percussive brightness");
     check((po.second - po.first) > (f.second - f.first) + 6.0, "Pop (15) adds bright upper snap");
 
+    // Commercial Slap / Pop / Ghost regression checks against real MDM Jazz Bass metrics:
+    {
+        auto renderSlapPop = [](bool popNote, bool dead, int note, int vel, int string) {
+            auto p = makePerformer();
+            p->noteOn(0, BasstraPerformer::slapKey, 100);
+            if (popNote)
+                p->noteOn(0, BasstraPerformer::popKey, 100);
+            if (dead)
+                p->noteOn(0, 1, 100); // dead note keyswitch
+            p->noteOn(0, note, vel, string);
+            return render(*p, 0.35);
+        };
+        const auto slapD2 = renderSlapPop(false, false, 38, 127, 2);
+        const double d2Atk = levelBetween(slapD2, 0.0, 0.020, 30.0, 6000.0);
+        const double d2Sus = levelBetween(slapD2, 0.10, 0.30, 30.0, 6000.0);
+        check(d2Atk - d2Sus > 9.0, "Slap D2 delivers strong attack-to-sustain contrast");
+
+        const auto popE1 = renderSlapPop(true, false, 28, 127, 0);
+        const double popMid = levelBetween(popE1, 0.0, 0.035, 500.0, 1200.0);
+        const double popClack = levelBetween(popE1, 0.0, 0.035, 1200.0, 3000.0);
+        check(popClack - popMid > 6.0, "Pop exhibits distinct 1.2-3 kHz fret-slam clack hump");
+
+        const auto deadFin = [&]() {
+            auto p = makePerformer();
+            p->noteOn(0, BasstraPerformer::fingerKey, 100);
+            p->noteOn(0, 1, 100);
+            p->noteOn(0, 33, 120, 1);
+            return render(*p, 0.12);
+        }();
+        const auto deadSlap = renderSlapPop(false, true, 33, 120, 1);
+        const auto deadPop = renderSlapPop(true, true, 33, 120, 1);
+        const double dfHi = levelBetween(deadFin, 0.0, 0.035, 1200.0, 6000.0);
+        const double dsHi = levelBetween(deadSlap, 0.0, 0.035, 1200.0, 6000.0);
+        const double dpHi = levelBetween(deadPop, 0.0, 0.035, 1200.0, 6000.0);
+        check(dsHi - dfHi > 4.0 && dpHi - dfHi > 4.0, "Ghost/Dead Slap & Pop preserve percussive crack over dead finger");
+    }
+
     auto popCheck = makePerformer();
     popCheck->noteOn(0, BasstraPerformer::slapKey, 1);
     check(popCheck->pluckingStyle() == BasstraPerformer::PluckingStyle::slap, "pluckingStyle reports slap");

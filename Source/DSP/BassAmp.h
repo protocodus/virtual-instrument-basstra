@@ -61,6 +61,7 @@ struct BassAmpSettings
     double contour = 0.5; // 0..1 (vintage warm < 0.5 < modern scoop/presence)
     double master = 0.5;  // 0..1
     double room = 0.25;   // 0..1 studio living-room ambience
+    int oversampling = 1; // 1 = 1x (default), 2 = 2x, 4 = 4x
     std::array<BassMicPlacement, 2> mics {{
         {true, 5, 0.0, 0.03, 0.0, 1.0, 0.0, false},
         {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}
@@ -71,7 +72,8 @@ struct BassAmpSettings
         return on == o.on && cabinetOn == o.cabinetOn && model == o.model && channel == o.channel
             && cabinet == o.cabinet && gain == o.gain && bass == o.bass
             && middle == o.middle && treble == o.treble && contour == o.contour
-            && master == o.master && room == o.room && mics == o.mics;
+            && master == o.master && room == o.room && oversampling == o.oversampling
+            && mics == o.mics;
     }
 };
 

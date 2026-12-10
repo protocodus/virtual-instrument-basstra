@@ -873,6 +873,7 @@ void BasstraPerformer::prepare(double rate)
     const double controlSeconds = static_cast<double>(BasstraEngine::controlPeriod) / sampleRate;
     pullRise = -math::Expm1(-controlSeconds / 0.014);
     pullRelease = -math::Expm1(-controlSeconds / 0.010);
+    outputGainAlpha = -math::Expm1(-1.0 / (0.005 * sampleRate));
     guitar->prepare(rate);
     amp->prepare(rate);
     protocodus::LimiterSettings limiterSettings = protocodus::kTruePeakLimiter;
@@ -880,6 +881,7 @@ void BasstraPerformer::prepare(double rate)
     limiter.Prepare(rate, {}, limiterSettings);
     reset();
     setControls(current);
+    outputGainCurrent = outputGain;
 }
 
 void BasstraPerformer::reset() noexcept
@@ -929,6 +931,7 @@ void BasstraPerformer::reset() noexcept
     pendingCount = eventCount = 0;
     delayedHead = delayedCount = 0;
     now = 0;
+    outputGainCurrent = outputGain;
     applyPalm();
 }
 
@@ -965,6 +968,9 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
     current.timingSync = controls.timingSync;
     current.articulationTiming = math::IsFinite(controls.articulationTiming)
         ? clamp(controls.articulationTiming, 0.0, 1.0) : 0.5;
+    current.oversampling = controls.oversampling >= 4 ? 4 : (controls.oversampling == 2 ? 2 : 1);
+    current.amp.oversampling = current.oversampling;
+    guitar->setOversampling(current.oversampling);
     guitar->setControls(current.circuit);
     guitar->setStringAge(current.stringAge);
     amp->setSettings(current.amp);
@@ -1045,9 +1051,14 @@ double BasstraPerformer::velocityForce(int velocity) const noexcept
     return ordinaryForce * share(velocity) / share(ordinaryVelocity);
 }
 
-double BasstraPerformer::releaseSeconds(int s, double force, bool muted) const noexcept
+double BasstraPerformer::releaseSeconds(int s, double force, bool muted,
+                                        PluckingStyle style, bool isPop) const noexcept
 {
-    if (fingers)
+    if (isPop)
+        return impedance(s) * (0.45 * gripDepth) / force + 0.16e-3 * math::Sqrt(ordinaryForce / force);
+    if (style == PluckingStyle::slap)
+        return impedance(s) * (0.70 * gripDepth) / force + 0.34e-3 * math::Sqrt(ordinaryForce / force);
+    if (style == PluckingStyle::fingers || style == PluckingStyle::thumb)
     {
         // The pad springs clear as the pick's tip does, in a quarter of its
         // own period, which goes as one over the root of its stiffness, and
@@ -1320,6 +1331,7 @@ void BasstraPerformer::stopRub(int s) noexcept
 void BasstraPerformer::release(int s) noexcept
 {
     StringState& st = strings[static_cast<size_t>(s)];
+    cancelEvents(s, EventKind::slapBounce);
     cancelEvents(s, EventKind::liftTouch);
     cancelEvents(s, EventKind::leaveString);
     // The fretting finger lets go of the fret but stays on the string.
@@ -1495,6 +1507,7 @@ void BasstraPerformer::dampStrings(bool down) noexcept
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
         StringState& st = strings[static_cast<size_t>(s)];
+        cancelEvents(s, EventKind::slapBounce);
         cancelEvents(s, EventKind::liftTouch);
         cancelEvents(s, EventKind::leaveString);
         cancelEvents(s, EventKind::shift);
@@ -1721,6 +1734,7 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
     const double from = lifted ? st.restFret : st.fret;
     cancelEvents(s, EventKind::letGo);
     cancelEvents(s, EventKind::staccatoRelease);
+    cancelEvents(s, EventKind::slapBounce);
     cancelEvents(s, EventKind::liftTouch);
     cancelEvents(s, EventKind::leaveString);
     cancelEvents(s, EventKind::shift);
@@ -1884,6 +1898,7 @@ bool BasstraPerformer::playHarmonic(const Pending& p, double force) noexcept
     cancelEvents(string, EventKind::strike);
     cancelEvents(string, EventKind::letGo);
     cancelEvents(string, EventKind::staccatoRelease);
+    cancelEvents(string, EventKind::slapBounce);
     cancelEvents(string, EventKind::liftTouch);
     cancelEvents(string, EventKind::leaveString);
     cancelEvents(string, EventKind::shift);
@@ -2483,6 +2498,12 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         }
         return;
     }
+    if (e.kind == EventKind::slapBounce)
+    {
+        if (!st.handResting)
+            guitar->setDamper(s, 1, e.touchMetres, e.touchResistance, e.touchWidth);
+        return;
+    }
     if (e.kind == EventKind::liftTouch)
     {
         if (!st.handResting)
@@ -2512,6 +2533,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         else
         {
             cancelEvents(s, EventKind::leaveString);
+            cancelEvents(s, EventKind::slapBounce);
             cancelEvents(s, EventKind::liftTouch);
             stopRub(s);
             // The fingertip leaves the speaking length for the fret.
@@ -2535,7 +2557,10 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     cancelEvents(s, EventKind::press);
     stopRub(s);
     if (damping || e.touchWidth > 0.0 || e.touchResistance == 0.0)
+    {
+        cancelEvents(s, EventKind::slapBounce);
         cancelEvents(s, EventKind::liftTouch);
+    }
     const double speaking = guitar->fretMetres(s, e.fret);
     double pickAt = current.pickMetres + e.pickOffset;
     const bool naturalHarmonic = !damping && e.harmonicPartial >= 2;
@@ -2595,14 +2620,14 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         effectiveForce *= 1.45;
     if (isThumb && !deadOrDamp)
         effectiveForce *= 0.88;
-    else if (isSlap && !deadOrDamp)
-        effectiveForce *= 1.40;
+    else if (isSlap)
+        effectiveForce = math::Abs(effectiveForce) * (deadOrDamp ? 1.05 : 0.78);
     else if (e.raked && !deadOrDamp)
         effectiveForce *= 0.98;
     else if (fingerStroke)
         effectiveForce *= 1.0 + fingerSplitForce * fingerSide;
-    if (isPop && !deadOrDamp)
-        effectiveForce *= 1.65;
+    if (isPop)
+        effectiveForce = -math::Abs(effectiveForce) * (deadOrDamp ? 1.05 : 0.92);
     if (isPick && !deadOrDamp && !naturalHarmonic)
         effectiveForce *= pickForceShare;
     if (e.staccato && !deadOrDamp)
@@ -2648,8 +2673,8 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     // Near the bridge saddle the string's transverse boundary stiffness is
     // higher so the pick slips off more crisply; over the neck it yields longer.
     const double boundaryYield = math::Pow(clamp(pickAt / yieldReferenceMetres, 0.35, 2.2), 0.22);
-    double relSeconds
-        = boundaryYield * (upstroke && isPick ? 0.92 : 1.0) * releaseSeconds(s, force, deadOrDamp && !isPick);
+    double relSeconds = boundaryYield * (upstroke && isPick ? 0.92 : 1.0)
+        * releaseSeconds(s, force, deadOrDamp && !isPick && !isSlap && !isPop, e.style, isPop);
     if (isThumb && !naturalHarmonic)
         relSeconds *= 2.20;
     else if (isSlap && !naturalHarmonic)
@@ -2658,7 +2683,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         relSeconds *= 1.12;
     else if (fingerStroke && !naturalHarmonic)
         relSeconds *= 1.0 + fingerSplitRelease * fingerSide;
-    if (deadOrDamp && !isPick)
+    if (deadOrDamp && !isPick && !isSlap && !isPop)
         // Dead/damped strokes keep the muted 1.0 ms thump rather than
         // snapping an 8 mm taut pad into a slack muted string.
         relSeconds *= 1.0e-3 / mutedTipSeconds;
@@ -2691,23 +2716,9 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     // The flesh's give: the plucking finger's grip (fingerGripStiffness),
     // its pad's release (fingerTipSeconds); the thumb's broader pad softer,
     // the slapping thumb's bone and the popping finger's hook far harder.
-    // 0.5.0 stacked a 4 mm contact, a raised-cosine release blend, a softer
-    // 440 N/m and a weaker push over the pad's fit, none measured; with
-    // 0.5.0's other changes they left the finger 8 to 15 dB under the Zenodo
-    // Precisions at 0.8 to 2.5 kHz (the P-bass benchmark, 2026-12-03), and
-    // 0.7.0 took them off again. The strike those Precisions were then
-    // matched with (fingerHeldShare) had stood in for a quicker pad and a
-    // pad of a fingertip's width, below.
     double contactStiffness = isPick
         ? BassString::contactStiffness * (0.65 + 0.70 * current.pick)
         : fingerGripStiffness;
-    // Only a pick's bevelled edge skims the wraps (BassString.cpp,
-    // pickBevelMetres). Flesh and a thumb's side have no edge to scrape
-    // with: what a slap or a pop adds is its force, its speed and the
-    // string's swing into the frets. The edge's depth by gauge is the
-    // Strat's; a bass's open stroke takes bassScrapeShare of it, and a
-    // stroke braced on the palm, which no bass recording here measures,
-    // keeps more of the Strat's as the palm presses.
     const double wrapScrapeScale = isPick
         ? (bassScrapeShare + (1.0 - bassScrapeShare) * wheel * wheel)
             * (0.18 + 1.05 * current.pick) * (1.0 - 0.65 * wheel * wheel)
@@ -2723,16 +2734,16 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         contactWidth = fingerPadMetres;
     else if (isThumb && !deadOrDamp)
         contactWidth = thumbPadMetres;
-    else if (isSlap && !deadOrDamp)
-        contactWidth = 0.005;
-    else if (isPop && !deadOrDamp)
+    else if (isSlap)
+        contactWidth = deadOrDamp ? 0.004 : 0.0055;
+    else if (isPop)
         contactWidth = 0.0025;
     if (isThumb && !deadOrDamp)
         contactStiffness = 280.0;
-    else if (isSlap && !deadOrDamp)
-        contactStiffness = 3800.0;
-    if (isPop && !deadOrDamp)
-        contactStiffness = 7800.0;
+    else if (isSlap)
+        contactStiffness = deadOrDamp ? 4200.0 : 5200.0;
+    if (isPop)
+        contactStiffness = deadOrDamp ? 6200.0 : 8200.0;
     contactStiffness *= (1.0 - fingerSplitGrip * fingerSide) * math::Exp(gripGrain * zGrip);
     // The fingertip's skin on the wraps (BassString.cpp, fleshGrainDepth):
     // the finger's, and lightly the thumb's broader, softer side, growing
@@ -2741,20 +2752,61 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     const double fleshGrain = (plainFinger ? 1.0 : (isThumb && !deadOrDamp ? thumbGrainShare : 0.0))
         * math::Pow(force / ordinaryForce, fleshGrainGrowth)
         * (1.0 - fingerSplitGrain * math::Max(fingerSide, 0.0)) * math::Exp(wrapGrain * zGrain);
-    const double pushScale = isSlap && !deadOrDamp ? 2.0 : 1.0;
+    const double pushScale = isSlap ? 2.1 : 1.0;
     const double push = pushScale * pushRatio * (1.0 - fingerSplitPush * fingerSide) * math::Exp(pushGrain * zPush);
+    double effectiveHeld = holdsAll ? fingerHeldShare : heldShare;
+    BassString::SlapPopParams slapPop {};
+    if ((isSlap || isPop) && !naturalHarmonic)
+    {
+        const double velScale = clamp(force / ordinaryForce, 0.25, 2.2);
+        const double stringThumpLift = 1.18 + 0.16 * static_cast<double>(s);
+        if (isSlap)
+        {
+            effectiveHeld = 0.0;
+            slapPop.technique = BassString::PluckTechnique::slap;
+            slapPop.topPlaneScale = 0.18;
+            slapPop.fretImpactStiffness = deadOrDamp ? 2.0e9 : 3.6e9;
+            slapPop.fretImpactDecaySeconds = 0.014;
+            slapPop.fretClearanceScale = deadOrDamp ? 0.50 : 0.22;
+            slapPop.slapThumpImpulse = (deadOrDamp ? 10.5 : 22.0) * stringThumpLift * math::Pow(velScale, 1.05);
+            slapPop.slapClackImpulse = (deadOrDamp ? 6.8 : 9.8) * math::Pow(velScale, 1.30);
+            slapPop.slapClackMidShare = 0.24;
+            slapPop.attackPitchSnapCents = deadOrDamp ? 0.0 : 24.0 * clamp(velScale, 0.0, 1.5);
+            slapPop.attackPitchSnapDecaySeconds = 0.018;
+        }
+        else
+        {
+            effectiveHeld = 0.85;
+            slapPop.technique = BassString::PluckTechnique::pop;
+            slapPop.topPlaneScale = 0.28;
+            slapPop.fretImpactStiffness = deadOrDamp ? 2.6e9 : 4.6e9;
+            slapPop.fretImpactDecaySeconds = 0.016;
+            slapPop.fretClearanceScale = deadOrDamp ? 0.45 : 0.24;
+            slapPop.slapThumpImpulse = 0.0;
+            slapPop.slapClackImpulse = (deadOrDamp ? 7.4 : 10.2) * math::Pow(velScale, 1.25);
+            slapPop.slapClackMidShare = 0.48;
+            slapPop.attackPitchSnapCents = deadOrDamp ? 0.0 : 30.0 * clamp(velScale, 0.0, 1.6);
+            slapPop.attackPitchSnapDecaySeconds = 0.022;
+        }
+    }
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
                   push * force / (2.0 * impedance(s)), nextTiltOpposed(),
-                  holdsAll ? fingerHeldShare : heldShare,
-                  contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain);
+                  effectiveHeld,
+                  contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain, slapPop);
     if (isSlap && !deadOrDamp && !naturalHarmonic)
     {
-        // Brief, light thumb-bounce off the fingerboard shapes the percussive
-        // attack-to-sustain contrast of a slapped note without over-damping
-        // the fundamental.
-        guitar->setDamper(s, 1, pickAt, 0.10 * impedance(s), 0.012);
+        // Let the 4.5 ms thumb impact launch cleanly into the fretboard, then briefly
+        // rest the thumb pad (~12 ms) to carve out the punchy slap sustain contrast.
+        Event bounce;
+        bounce.time = now + static_cast<std::int64_t>(0.0045 * sampleRate);
+        bounce.kind = EventKind::slapBounce;
+        bounce.string = s;
+        bounce.touchMetres = pickAt;
+        bounce.touchResistance = 0.90 * impedance(s);
+        bounce.touchWidth = 0.016;
+        schedule(bounce);
         Event lift;
-        lift.time = now + static_cast<std::int64_t>(0.010 * sampleRate);
+        lift.time = now + static_cast<std::int64_t>(0.0165 * sampleRate);
         lift.kind = EventKind::liftTouch;
         lift.string = s;
         schedule(lift);
@@ -3043,7 +3095,17 @@ void BasstraPerformer::render(float* left, float* right, int samples) noexcept
     if (pendingCount > 0)
         startStroke();
     constexpr int kMaxChunk = 256;
-    const float outGain = static_cast<float>(outputGain);
+    const double targetGain = outputGain;
+    const double gainAlpha = outputGainAlpha;
+    auto stepGain = [&]() noexcept -> float {
+        if (outputGainCurrent != targetGain)
+        {
+            outputGainCurrent += gainAlpha * (targetGain - outputGainCurrent);
+            if (math::Abs(targetGain - outputGainCurrent) < 1.0e-6)
+                outputGainCurrent = targetGain;
+        }
+        return static_cast<float>(outputGainCurrent);
+    };
     int outerDone = 0;
     while (outerDone < samples)
     {
@@ -3093,6 +3155,7 @@ void BasstraPerformer::render(float* left, float* right, int samples) noexcept
         {
             // The limiter runs on every sample, silence included, so its
             // delay line stays one look-ahead long.
+            const float outGain = stepGain();
             std::array<float, 2> frame {outL[i] * outGain, outR[i] * outGain};
             limiter.Process(frame);
             outL[i] = frame[0];

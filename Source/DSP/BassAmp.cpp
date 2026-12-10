@@ -28,13 +28,21 @@ constexpr double referenceVoltsAtFullScale = 6.60;
 constexpr double fullScaleRatio = referenceVoltsAtFullScale / BasstraPerformer::voltsAtFullScale;
 constexpr rigs::AmpStageConfig kStageConfig {
     0.72 * fullScaleRatio,   // ampVoltsPerInput
-    0.180 / fullScaleRatio,  // outputVoltsPerPascal (aligns Clean 115/810/410 & OD/Dist to DI -11 VU)
+    0.1273 / fullScaleRatio, // outputVoltsPerPascal (aligns monoSingleMic Clean/OD/Dist to DI -11 VU)
     true,  // useCabinetNormalization (1x15/8x10/4x10)
     0.0,   // warmSeconds (immediate fade-in from cold bypass)
     0.01,  // fadeSeconds (10 ms glitch-free bypass & mode crossfade)
     0.015, // controlSmoothSeconds (15 ms continuous pot & tone-stack slewing)
     0.44 / fullScaleRatio,   // directOutPerSpeakerVolt (Amp Direct Out aligned to DI)
-    1.44 * fullScaleRatio    // directCabinetVoltsPerInput (DI -> Cabinet drive aligned to DI)
+    1.44 * fullScaleRatio,   // directCabinetVoltsPerInput (DI -> Cabinet drive aligned to DI)
+    false, // fastPowerAmp
+    false, // hybridPowerAmpRate
+    false, // adaptiveLeadPreamp
+    true,  // useCaptureRoom (voiced studio/hall DiffuseRoom capture)
+    false, // useSpringReverb
+    false, // enableDualMono
+    true,  // monoSingleMic (automatic mono centering + single-mic unity compensation)
+    true   // buildBassAmps
 };
 
 rigs::Amp toStageAmp(BassAmpModel m) noexcept
@@ -98,6 +106,7 @@ rigs::AmpStageSettings toStageSettings(const BassAmpSettings& s) noexcept
     out.controls.master = s.master;
     out.controls.contour = s.contour;
     out.room = math::IsFinite(s.room) ? math::Clamp(s.room, 0.0, 1.0) : 0.25;
+    out.oversampling = s.oversampling >= 4 ? 4 : (s.oversampling == 2 ? 2 : 1);
     for (std::size_t side = 0; side < 2; ++side)
     {
         const auto& m = s.mics[side];
@@ -121,6 +130,7 @@ BassAmpSettings fromStageSettings(const rigs::AmpStageSettings& s) noexcept
     out.contour = s.controls.contour;
     out.master = s.controls.master;
     out.room = s.room;
+    out.oversampling = s.oversampling;
     for (std::size_t side = 0; side < 2; ++side)
     {
         const auto& m = s.mics[side];

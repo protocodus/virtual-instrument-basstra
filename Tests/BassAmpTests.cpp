@@ -319,6 +319,7 @@ void testGainStagingAndOutputPlacement()
         BasstraPerformer p;
         p.prepare(kRate);
         p.setControls(ctl);
+        p.reset();
         p.noteOn(0, 33, 100);
         std::vector<float> L(24000), R(24000);
         p.render(L.data(), R.data(), 24000);
@@ -333,6 +334,20 @@ void testGainStagingAndOutputPlacement()
                                                  - static_cast<float>(scaleRatio) * aLow[static_cast<size_t>(i)])));
     std::printf("Post-amp outputGain linearity error (-18 vs -6 dB): %.6f V\n", maxRelErr);
     check(maxRelErr < 5.0e-5, "outputDecibels scales strictly post-amp");
+
+    {
+        BasstraPerformer p;
+        p.prepare(kRate);
+        p.setControls(lowOut);
+        p.reset();
+        p.noteOn(0, 33, 100);
+        std::vector<float> L(4800), R(4800);
+        p.render(L.data(), R.data(), 2400);
+        p.setControls(highOut);
+        p.render(L.data() + 2400, R.data() + 2400, 2400);
+        const double stepJump = std::abs(L[2400] - L[2399]);
+        check(stepJump < 0.08, "mid-note outputDecibels change smooths without a step click");
+    }
 
     // 2. Amp channel levels stay near -11 VU without limiter slam
     BasstraControls cleanStudio;
@@ -387,7 +402,7 @@ void testMicVolumePanAndPhase()
         p.render(L.data(), R.data(), 24000);
     };
 
-    std::vector<float> cL, cR, lL, lR, hL, hR, nL, nR;
+    std::vector<float> cL, cR, sL, sR, lL, lR, hL, hR, nL, nR;
     renderStereo({{{true, 5, 0.0, 0.03, 0.0, 1.0, 0.0, false},
                    {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}}}, cL, cR);
     bool centeredMono = true;
@@ -395,15 +410,25 @@ void testMicVolumePanAndPhase()
         centeredMono = centeredMono && std::abs(cL[static_cast<size_t>(i)] - cR[static_cast<size_t>(i)]) < 1e-6f;
     check(centeredMono && rmsDb(cL, 2000, 20000) > -40.0, "centered single mic feeds L and R identically");
 
+    // With monoSingleMic enabled, a lone active mic centers identically (unity compensation) regardless of pan.
     renderStereo({{{true, 5, 0.0, 0.03, 0.0, 1.0, -1.0, false},
-                   {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}}}, lL, lR);
+                   {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}}}, sL, sR);
+    bool singlePanMono = true;
+    for (int i = 0; i < 24000; ++i)
+        singlePanMono = singlePanMono && std::abs(sL[static_cast<size_t>(i)] - sR[static_cast<size_t>(i)]) < 1e-6f
+            && std::abs(sL[static_cast<size_t>(i)] - cL[static_cast<size_t>(i)]) < 1e-5f;
+    check(singlePanMono, "single enabled mic ignores pan and plays centered mono at unity");
+
+    // When both mics are enabled, stereo panning applies normally.
+    renderStereo({{{true, 5, 0.0, 0.03, 0.0, 1.0, -1.0, false},
+                   {true, 6, 0.04, 0.12, 0.0, 0.0, 1.0, false}}}, lL, lR);
     double rightLeak = 0.0;
     for (float v : lR)
         rightLeak = std::max(rightLeak, static_cast<double>(std::abs(v)));
-    check(rmsDb(lL, 2000, 20000) > -40.0 && rightLeak == 0.0, "hard-left mic pan leaves right silent");
+    check(rmsDb(lL, 2000, 20000) > -40.0 && rightLeak == 0.0, "hard-left mic pan leaves right silent when dual mics enabled");
 
     renderStereo({{{true, 5, 0.0, 0.03, 0.0, 0.5, -1.0, false},
-                   {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}}}, hL, hR);
+                   {true, 6, 0.04, 0.12, 0.0, 0.0, 1.0, false}}}, hL, hR);
     const double deltaDb = rmsDb(hL, 2000, 20000) - rmsDb(lL, 2000, 20000);
     check(std::abs(deltaDb - (-6.0206)) < 0.15, "mic volume 0.5 drops level by 6 dB");
 
@@ -454,8 +479,37 @@ void testTenMicsDelaySamplesAndBypassBoundaries()
     check(amp.delaySamples() == 0, "delaySamples is 0 in cab-only bypass");
 
     s.on = true;
+    s.oversampling = 1;
     amp.setSettings(s);
-    check(amp.delaySamples() > 0, "delaySamples reflects 2x halfband filter when amp is on at 48 kHz");
+    check(amp.delaySamples() == 0, "delaySamples is 0 at 1x oversampling when amp is on");
+
+    s.oversampling = 2;
+    amp.setSettings(s);
+    check(amp.delaySamples() == 11, "delaySamples is 11 for 2x halfband filter when amp is on at 48 kHz");
+
+    s.oversampling = 4;
+    amp.setSettings(s);
+    check(amp.delaySamples() == 15, "delaySamples is 15 for 4x halfband filters when amp is on at 48 kHz");
+
+    {
+        BasstraPerformer perf;
+        perf.prepare(kRate);
+        auto pc = perf.controls();
+        pc.lookahead = false;
+        pc.oversampling = 1;
+        pc.amp.on = true;
+        perf.setControls(pc);
+        check(perf.latencySamples() == 96, "Performer latencySamples is 96 (limiter only) at 1x");
+        pc.oversampling = 2;
+        perf.setControls(pc);
+        check(perf.latencySamples() == 96 + 16 + 11, "Performer latencySamples is 123 (limiter + engine 16 + amp 11) at 2x");
+        pc.oversampling = 4;
+        perf.setControls(pc);
+        check(perf.latencySamples() == 96 + 19 + 15, "Performer latencySamples is 130 (limiter + engine 19 + amp 15) at 4x");
+        pc.amp.on = false;
+        perf.setControls(pc);
+        check(perf.latencySamples() == 96 + 19, "Performer latencySamples drops amp delay when amp bypassed at 4x");
+    }
 
     for (int micType : {8, 9})
     {
