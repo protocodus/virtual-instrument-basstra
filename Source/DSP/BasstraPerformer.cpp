@@ -265,13 +265,25 @@ constexpr double heldReleaseGrain = 0.15;
 // Life (BasstraControls::life) scales every scatter above and below from
 // none at 0 to its voiced width at its default; above the default the extra
 // the Feel control added (player noise, 0.3.0 to 3.3.0: the grain's spread
-// up to twice, the pick's place, grip and release, the fretting hand's
-// landing, rub and press) grows as Feel did from 0 to 1. So Life's default
-// plays every stroke as 3.3.0 did at its default, and a session's Feel f is
-// Life 0.5 + 0.5 f. Where the default
-// puts the scatter is not fitted: the owner's training set (2026-12-10)
-// holds one take of each pitch at each layer, so it shows no two strokes of
-// one note to set it against (README, Known gaps).
+// up to twice, the pick's grip and release, the fretting hand's landing, rub
+// and press) grows as Feel did from 0 to 1. Feel left the stroke's force and
+// place at their default's width, so a lively hand never dug in harder or
+// further from the bridge than a professional's, and Life 1 met the frets
+// no more often than its default: on the groove of the owner's Life set
+// (2026-12-10, fingerstyle eighths at velocities 92 and 80) the strings
+// touched their crowns 21, 7 and 1 times on the E, A and D at both. Since
+// 3.4.0 the force and the place (pickScatterMetres, which Feel had widened
+// 1.65 times on the pick only) widen up to twice too: at Life 1 the A
+// string's contact time grows 59 % and the frets' share of the groove 4 to
+// 5 dB in every band from 40 Hz to 12 kHz (what the crowns' removal takes
+// away), and repeated single notes spread 2.4 dB in their first 100 ms
+// against the default's 1.6 (Tools' scatter measure, 12 takes of 12
+// notes). So Life's default plays every stroke as 3.3.0 did at its default,
+// and Life 0.5 + 0.5 f as 3.3.0 did at Feel f but for a stroke's force and
+// place, which spread up to twice as far. Where the default puts the
+// scatter is not fitted: the owner's training set (2026-12-10) holds one
+// take of each pitch at each layer, so it shows no two strokes of one note
+// to set it against (README, Known gaps).
 
 // And the plucking fingers alternate (nextPluckFinger), index and middle,
 // which are not alike: the middle finger is the longer and reaches 6 mm
@@ -1619,7 +1631,7 @@ bool BasstraPerformer::nextTiltOpposed() noexcept
 // a single note measures the controls.
 double BasstraPerformer::nextScatter() noexcept
 {
-    return steadyStroke ? 0.0 : lifeShare() * normalDraw(scatter);
+    return steadyStroke ? 0.0 : (lifeShare() + feel()) * normalDraw(scatter);
 }
 
 double BasstraPerformer::lifeDraw(double steady, double drawn) const noexcept
@@ -2164,8 +2176,6 @@ void BasstraPerformer::startStroke() noexcept
     steadyStroke = lastStroke < 0;
     strokePick = pickScatterMetres * nextScatter();
     const bool isPick = pluckStyle == PluckingStyle::pickDown || pluckStyle == PluckingStyle::pickAlternate;
-    if (isPick)
-        strokePick *= 1.0 + 0.65 * feel();
     const bool palmDown = math::Max(wheel, wheelTarget) > 0.0;
     palmOffset = palmDown && !steadyStroke ? lifeShare() * palmScatter * normalDraw(press) : 0.0;
     if (palmDown)

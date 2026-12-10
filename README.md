@@ -13,7 +13,7 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ### 3.4.0 — 2026-12-10 — Life: one control for how much the hands vary
 
-- **Life replaces Player noise.** One control, 0 to 1, for how much the hands move that no note asks for: each stroke's own touch and the fretting hand's landings, rubs and presses. At 0 the bass plays as a machine would, every stroke alike and no press at the attack. Its default, 0.5, is a professional's hands on a well-kept bass, and plays every stroke as 3.3.0 did. Above it the strokes scatter wider as Player noise widened them from 0 to 1, so Player noise p is Life 0.5 + 0.5 p. `BasstraControls::playerNoise` is gone: a front end maps its control to `life`.
+- **Life replaces Player noise.** One control, 0 to 1, for how much the hands move that no note asks for: each stroke's own touch and the fretting hand's landings, rubs and presses. At 0 the bass plays as a machine would, every stroke alike and no press at the attack. Its default, 0.5, is a professional's hands on a well-kept bass, and plays every stroke as 3.3.0 did. Above it the strokes scatter wider as Player noise widened them from 0 to 1, and their force and place, which Player noise left alone, widen up to twice too, so a lively hand digs in harder now and then and meets the frets more: at Life 1 the frets' share of a fingerstyle groove rises 4 to 5 dB. Player noise p is Life 0.5 + 0.5 p but for that. `BasstraControls::playerNoise` is gone: a front end maps its control to `life`.
 
 ### 3.3.0 — 2026-12-10 — digging in brightens the note, as recorded basses do
 
