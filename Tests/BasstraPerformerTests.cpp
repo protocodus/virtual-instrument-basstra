@@ -3463,6 +3463,71 @@ void testReleaseChatter()
 // to +18.2 dB over the run's fresh first pluck (+10.8 on average), the
 // fading hold +2.8 to +6.8 (+4.5): the rest is the lift's own chatter in the
 // gap ringing on (Release noise 0 leaves the re-plucks at the fresh pluck).
+// The fretting hand moves on as it lets a note go (glideShare): a released
+// fretted finger sometimes glides on along its string before it lifts, and
+// squeaks over the wraps as the recorded fingers do.
+void testReleaseGlides()
+{
+    struct Glides
+    {
+        int count = 0;
+        std::vector<double> levels;
+    };
+    // Notes at velocity 80 on the E, A and D in turn, at frets 5, 7, 9 and
+    // 12 in turn (or open), each held 0.5 s; a glide is a rub still running
+    // 40 ms after the key up, past the release brush's lift (30 ms at most).
+    const auto play = [](double life, double releaseNoise, int notes, bool open) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.life = life;
+        c.releaseNoise = releaseNoise;
+        p->setControls(c);
+        Glides g;
+        for (int k = 0; k < notes; ++k)
+        {
+            const int s = k % 3, note = openNote[s] + (open ? 0 : (k % 4 == 3 ? 12 : 5 + 2 * (k % 4)));
+            p->noteOn(0, note, 80, s);
+            const auto held = render(*p, 0.5);
+            p->noteOff(0, note);
+            const auto early = render(*p, 0.04);
+            const bool gliding = p->engine().isRubbing(s);
+            const auto late = render(*p, 0.26);
+            if (!gliding)
+                continue;
+            ++g.count;
+            std::vector<float> whole(held);
+            whole.insert(whole.end(), early.begin(), early.end());
+            whole.insert(whole.end(), late.begin(), late.end());
+            const auto band = bandPassed(whole, 1000.0, 6000.0);
+            double loudest = -300.0;
+            for (int i = 0; i <= 20; ++i)
+                loudest = std::max(loudest, meanSquareDb(band, 0.5 + 0.01 * i, 0.05));
+            g.levels.push_back(loudest - decibels(energy(held, 0.0, 0.5) / (0.5 * rate)));
+        }
+        return g;
+    };
+    const Glides normal = play(0.5, 0.5, 60, false), lively = play(1.0, 0.5, 24, false),
+                 fewer = play(0.5, 0.5, 24, false), still = play(0.0, 0.5, 24, false),
+                 quiet = play(0.5, 0.0, 24, false), open = play(0.5, 0.5, 24, true);
+    auto levels = normal.levels;
+    std::sort(levels.begin(), levels.end());
+    const double median = levels.empty() ? -300.0 : levels[levels.size() / 2];
+    std::printf("release glides: %d of 60 at Life 0.5; of 24, Life 0.5 %d, Life 1 %d, Life 0 %d, Release noise 0 %d, "
+                "open %d; loudest 50 ms of 1-6 kHz at Life 0.5, median %.1f dB under the note (%.1f to %.1f)\n",
+                normal.count, fewer.count, lively.count, still.count, quiet.count, open.count, -median,
+                levels.empty() ? 0.0 : -levels.back(), levels.empty() ? 0.0 : -levels.front());
+    check(normal.count >= 12 && normal.count <= 30 && lively.count > fewer.count,
+          "a third of the fretted releases glide at Life's default, more at Life 1");
+    check(still.count == 0 && quiet.count == 0 && open.count == 0,
+          "no glide at Life 0, at Release noise 0 or off an open string");
+    // The Rickenbacker set's recorded finger squeaks stand 4.8 to 9.1 dB
+    // under its notes there (ridgeGain, BassString.cpp), read as fingers
+    // moving at a slide's press; a glide at a shift's touch, half of it,
+    // 6 dB under.
+    check(median >= -9.1 - 6.0 && median <= -4.8 - 6.0,
+          "a glide squeaks as the recorded fingers do at a shift's touch");
+}
+
 void testRepluckInsideLift()
 {
     constexpr int notes = 8;
@@ -4036,6 +4101,7 @@ int main()
     testCrownOnsetAcrossRates();
     testRepeatedNotesVary();
     testReleaseChatter();
+    testReleaseGlides();
     testRepluckInsideLift();
     testStringAgeControl();
     testVelocityReach();

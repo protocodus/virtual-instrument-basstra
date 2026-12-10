@@ -111,11 +111,25 @@ constexpr BassString::Construction strings[BassString::stringCount] = {
     {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.15, true, 0.17e-3, 40.0},   // G2 .045
 };
 
-// A finger rubbing along a string (BassString::rub): the share of its
-// pressing force that rises and falls over each wrap, reached at speeds well
-// over ridgeSpeed, and that of the skin's roughness, low-passed at 2 kHz;
-// fitted in BasstraPerformer.
-constexpr double ridgeDepth = 0.04;
+// A finger rubbing along a string (BassString::rub). The force over each
+// wrap grows in proportion to the slide's speed: the squeak of a finger slid
+// along a wound string has an RMS amplitude linear in the sliding speed, as
+// its harmonics' frequency is (Pakarinen, Penttinen and Bank, "Analysis of
+// handling noises on wound strings", JASA 122(6), EL197-EL202, 2007).
+// ridgeGain is that force's share of the pressing force per m/s. It is set
+// against the Rickenbacker training set's seven recorded finger squeaks
+// (Xtras, keys 23 to 34): their loudest 50 ms from 1 to 6 kHz stand 4.8 to
+// 9.1 dB under its mid layer's notes (median 6.1, RMS over a note's first
+// 0.5 s). Their fingers rest on the strings, no note fretted (their 50 to
+// 500 Hz stands 11 to 18 dB under the whole). Taken as moving at a slide's
+// press, 0.6 N, a release glide at a shift's touch (shiftNewtons in
+// BasstraPerformer.cpp) on the E, A and D at frets 5 and 12, velocity 80,
+// reads 10.9 to 13.6 dB under its note there (median 12.0); at the old
+// share, 0.04 of the force above 0.1 m/s, it read 46 to 51 dB under. Which
+// press the recordings were played with is chosen by ear (Docs/decisions.md).
+// The skin's roughness, low-passed at 2 kHz, rises to its share over
+// ridgeSpeed; voiced in BasstraPerformer.
+constexpr double ridgeGain = 2.55;
 constexpr double ridgeSpeed = 0.1;
 constexpr float roughness = 0.02f;
 constexpr double roughHz = 2000.0;
@@ -2100,8 +2114,8 @@ float BassString::rubbing() noexcept
     // The flesh rides over each wrap in turn: the force toward the poles
     // dips into the groove and rises on the next wrap, a ramp per wrap that
     // ends at each crest (band-limited, so its top does not fold back), and
-    // grows with speed as the flesh has less time to settle into the
-    // grooves. Every string, plain or wound, adds the skin's own roughness.
+    // grows in proportion to the speed (ridgeGain). Every string, plain or
+    // wound, adds the skin's own roughness.
     const float speed = rubSpeed;
     float f = 0.0f;
     if (spec->wrapMetres > 0.0)
@@ -2115,7 +2129,7 @@ float BassString::rubbing() noexcept
         const double dt = increment < 0.5 ? increment : 0.5;
         if (dt > 0.0)
             saw -= protocodus::dsp::oscillators::PolyBlep<double>(rubPhase, dt);
-        const double sawTerm = ridgeDepth * speed / (speed + ridgeSpeed) * saw;
+        const double sawTerm = ridgeGain * speed * saw;
         if (increment > 0.35)
         {
             const double nyquistFade = increment >= 0.49 ? 0.0 : (0.49 - increment) / 0.14;

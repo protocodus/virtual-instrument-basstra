@@ -375,7 +375,9 @@ private:
     void unprepare() noexcept;
     void runEvent(const Event& e) noexcept;
     void stopRub(int stringIndex) noexcept;
-    void release(int stringIndex) noexcept;
+    // handMoves: the hand may glide on as it lets go (glideShare); not on
+    // all notes off, where nothing moves it.
+    void release(int stringIndex, bool handMoves = true) noexcept;
     void liftRestingHand() noexcept;
     // The playing hands lie across every string but `struck` that holds no
     // note (BasstraPerformer.cpp).
@@ -402,6 +404,11 @@ private:
     // skinDragShare): each stroke's own noise.
     static constexpr std::uint32_t skinSeed = 0x6C8E9CF5u;
     std::uint32_t skin = skinSeed;
+    // Whether a released finger glides on along its string, how far and
+    // which way (glideShare), on a draw of its own so that no other
+    // stroke's or hand's scatter moves with it.
+    static constexpr std::uint32_t glideSeed = 0x9E3779B1u;
+    std::uint32_t glideHand = glideSeed;
     double strokeForce(int velocity) noexcept;
     static constexpr std::uint32_t scatterSeed = 0x85EBCA6Bu;
     static constexpr std::uint32_t wobbleSeed = 0xC2B2AE35u;
