@@ -57,3 +57,28 @@ figures it was built from, which stay sourced beside
 `BasstraPerformer::releaseSeconds`. With it, the owner raised the 0.5.0
 hard-stroke fizz bound in `Tests/BasstraPerformerTests.cpp` from 12 to
 19.5 dB, the least the training set's open A shows, on a decision card.
+
+## 2026-12-10: a lively hand digs in harder and meets the frets
+
+**What was decided.** Whether Life above its default should widen each
+stroke's force and place too, up to twice the default's width at Life 1,
+so that a lively hand now and then digs in harder and nearer the bridge and
+meets the frets more. The owner asked for it by ear ("the life in C should
+also bring up some fret collisions"); before it, Life above its default
+widened the release, grip and push but left force and place at the
+default's width, so Life 1 met the frets no more often than the default.
+
+**The letters.** Both play the earlier Life set's groove (fingerstyle
+eighths at 100 bpm on the E, A and D, velocities 92 and 80) at Life 1,
+level-matched on whole-file RMS (trims A +0.00, B -0.36 dB). A, the Life
+draft without the skin drag (`ac30242`): force and place at the default's
+width. B (`715603f`): force and place widened up to twice. In the string,
+B touched the crowns about as often (E 19 against 21, A 7, D 1) but harder
+and longer (A string 65 ms against 41, deepest touch 0.90 m/s against
+0.60), and what the crowns add to the groove is 4 to 5 dB louder in every
+band from 40 Hz to 12 kHz. Delivered on 2026-12-10 and not committed.
+
+**Verdict.** B, chosen on a decision card on 2026-12-10 after the set was
+delivered. It licenses the widening above the default only: Life's default
+plays bit for bit as before, and where the default puts the strokes'
+scatter stays an estimate (README, Known gaps).
