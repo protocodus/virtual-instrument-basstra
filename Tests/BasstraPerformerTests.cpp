@@ -3266,7 +3266,15 @@ void testRealism050()
     std::printf("0.5.0 finger velocity 40->115: 35-110 %+.1f dB, rel 1.2-3.5k shift %+.1f dB\n",
                 lo115 - lo40, (hi115 - lo115) - (hi40 - lo40));
     check(lo115 - lo40 > 7.5, "higher finger velocity drives more fundamental power");
-    check((hi115 - lo115) - (hi40 - lo40) < 12.0, "vel 115 does not explode upper fizz");
+    // The bound was 12 dB from 0.5.0, set against shrill spiking and read
+    // from no recording. The training set's open A shifts more by this
+    // measure from its softest layer to its hardest
+    // (Tools/reference/dynamics_brightening.py): the Airwindows
+    // Rickenbacker 19.5 and 24.6 dB (neck and bridge pickups), MDM's Jazz
+    // Bass 33.6 (layer 062 to 127). The bound is now the least of them
+    // (owner, 2026-12-10), the span from velocity 40 to 115 being narrower
+    // than theirs; this model read 8.1 until 3.3.0 and 16.0 since.
+    check((hi115 - lo115) - (hi40 - lo40) < 19.5, "vel 115 does not explode upper fizz");
 
     // 2. A picked stroke's 3.5 to 16 kHz stands where a recorded Precision's
     // picked notes do: no glassier than the brighter of them, no duller than

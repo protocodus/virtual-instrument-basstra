@@ -554,6 +554,11 @@ constexpr double harmonicTouchSeconds = 0.090;
 // at 6.2 N.
 constexpr double fingerOffsetMetres = 0.020;
 constexpr double fingerTipSeconds = 0.80e-3;
+// Past this velocity's force a finger or the thumb digs in and its pad
+// leaves faster than it stiffens (BasstraPerformer::releaseSeconds).
+constexpr int digVelocity = 90;
+// The thumb strokes a little lighter than the fingers at one velocity.
+constexpr double thumbForceShare = 0.88;
 // A dead or damped stroke's muted thump was calibrated against
 // IDMT-SMT-Bass's dead notes with the pad at 0.60 ms and scaled to 1.0 ms
 // (strike): it keeps that, the slower pad being an open or fretted string's.
@@ -1051,8 +1056,14 @@ double BasstraPerformer::velocityForce(int velocity) const noexcept
     return ordinaryForce * share(velocity) / share(ordinaryVelocity);
 }
 
+double BasstraPerformer::digIn(double force) const noexcept
+{
+    const double from = velocityForce(digVelocity);
+    return clamp(math::Log(force / from) / math::Log(velocityForce(127) / from), 0.0, 1.0);
+}
+
 double BasstraPerformer::releaseSeconds(int s, double force, bool muted,
-                                        PluckingStyle style, bool isPop) const noexcept
+                                        PluckingStyle style, bool isPop, double dig) const noexcept
 {
     if (isPop)
         return impedance(s) * (0.45 * gripDepth) / force + 0.16e-3 * math::Sqrt(ordinaryForce / force);
@@ -1070,8 +1081,43 @@ double BasstraPerformer::releaseSeconds(int s, double force, bool muted,
         // read: a soft stroke leaves the string rounder, a hard one with
         // more snap. That the pad's moving mass stays put is an estimate
         // (README, Known gaps).
-        return impedance(s) * gripDepth / force
-            + (muted ? mutedTipSeconds : fingerTipSeconds) * math::Sqrt(ordinaryForce / force);
+        //
+        // Past velocity 90 (dig) the pad leaves faster than its stiffening
+        // says, until at velocity 127's force (6.5 N) it leaves as a medium
+        // pick's tip does (181 us, mediumTipKilograms), log-linearly in the
+        // key's force between: from 0.73 ms at velocity 90 as the force to
+        // the -3.4. A finger digging in presses its pulp onto the bone and
+        // the nail, and the string springs off a firm edge, as off a pick.
+        // The stroke's own force still scales it as the stiffening does, so
+        // the hand's scatter and the fingers' split reach it as before.
+        // Read from the training set's velocity layers
+        // (Tools/reference/dynamics_brightening.py: 2.5 to 6 kHz on 35 to
+        // 300 Hz over the first 200 ms, the mean over notes): from layer 062
+        // to 127 MDM's Jazz Bass brightens 20.0 dB, and from velocity 64 to
+        // 127 this pad 19.0, the 1/sqrt(force) pad 9.2; from its softest
+        // layer to its hardest the Airwindows Rickenbacker brightens 20.2
+        // and 20.9 dB on its neck and bridge pickups, and from velocity 21
+        // to 127 this pad 21.7 (11.8). Its 800 Hz to 2.5 kHz brightens 12.5
+        // and 17.7 dB (9.0 and 14.3) against MDM's 13.8 and the
+        // Rickenbacker's 10.2 and 8.8, more than the Rickenbacker's, which
+        // nothing here separates from its 2.5 to 6 kHz. Low Fat Bass's short
+        // finger notes brighten 7.8 dB from their softest layer to their
+        // hardest, a gentler player. The training set cannot place where
+        // digging in starts (MDM's two layers straddle any velocity, the
+        // Rickenbacker's six are not mapped to velocities): it starts past
+        // velocity 90 so that the strokes earlier fits read, at velocity 80
+        // and 90, sound as they did.
+        const double slide = impedance(s) * gripDepth / force;
+        if (muted)
+            return slide + mutedTipSeconds * math::Sqrt(ordinaryForce / force);
+        const double pad = fingerTipSeconds * math::Sqrt(ordinaryForce / force);
+        if (dig > 0.0)
+        {
+            const double pickTip = 0.5 * pi * math::Sqrt(mediumTipKilograms / mediumStiffness);
+            const double hardest = fingerTipSeconds * math::Sqrt(ordinaryForce / velocityForce(127));
+            return slide + pad * math::Pow(pickTip / hardest, dig);
+        }
+        return slide + pad;
     }
     const double thickness = thinThickness + (heavyThickness - thinThickness) * current.pick;
     const double ratio = thickness / mediumThickness;
@@ -2619,7 +2665,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     else if (deadOrDamp && isPick)
         effectiveForce *= 1.45;
     if (isThumb && !deadOrDamp)
-        effectiveForce *= 0.88;
+        effectiveForce *= thumbForceShare;
     else if (isSlap)
         effectiveForce = math::Abs(effectiveForce) * (deadOrDamp ? 1.05 : 0.78);
     else if (e.raked && !deadOrDamp)
@@ -2673,10 +2719,27 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     // Near the bridge saddle the string's transverse boundary stiffness is
     // higher so the pick slips off more crisply; over the neck it yields longer.
     const double boundaryYield = math::Pow(clamp(pickAt / yieldReferenceMetres, 0.35, 2.2), 0.22);
+    // How hard the hand digs in is read from the key's force, as the reach
+    // is, the thumb's lighter; a natural harmonic's force stands for its
+    // touch, not a harder stroke.
+    const double keyForce = e.nominalForce > 0.0 ? e.nominalForce : math::Abs(e.force);
+    const double dig = deadOrDamp || naturalHarmonic ? 0.0 : digIn(isThumb ? thumbForceShare * keyForce : keyForce);
     double relSeconds = boundaryYield * (upstroke && isPick ? 0.92 : 1.0)
-        * releaseSeconds(s, force, deadOrDamp && !isPick && !isSlap && !isPop, e.style, isPop);
+        * releaseSeconds(s, force, deadOrDamp && !isPick && !isSlap && !isPop, e.style, isPop, dig);
     if (isThumb && !naturalHarmonic)
-        relSeconds *= 2.20;
+        // The thumb's broader, softer pad leaves 2.2 times as slowly as the
+        // finger's up to velocity 90; digging in, it leaves from the same
+        // firm edge (releaseSeconds), its share falling log-linearly with
+        // how hard it digs in, to 1.3 at velocity 127 (the thumb's force
+        // there is 0.88 of the finger's). The Airwindows Rickenbacker's
+        // thumb (Tools/reference/dynamics_brightening.py) brightens 2.5 to
+        // 6 kHz on 35 to 300 Hz by -0.9 dB from its softest layer to its
+        // middle and 17.3 from its middle to its hardest (neck pickup;
+        // bridge 2.9 and 19.0); this thumb by -1.8 from velocity 21 to 64
+        // and 15.6 from 64 to 127, where a constant 2.2 gave 7.6 (800 Hz to
+        // 2.5 kHz from the middle up: 12.7 and 12.3, 16.7, 6.0). The 2.2 is
+        // an estimate (README, Known gaps).
+        relSeconds *= math::Pow(2.20, 1.0 - dig);
     else if (isSlap && !naturalHarmonic)
         relSeconds *= 0.48;
     else if (e.raked && !naturalHarmonic)

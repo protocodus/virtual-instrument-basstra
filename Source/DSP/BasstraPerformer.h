@@ -334,10 +334,14 @@ private:
     };
 
     double velocityForce(int velocity) const noexcept;
+    // How far past the ordinary stroke a force digs in: 0 at the ordinary
+    // stroke and under it, 1 at velocity 127's force and over it.
+    double digIn(double force) const noexcept;
     // muted: a dead or damped stroke's pad, at the time its thump was
     // calibrated with (BasstraPerformer.cpp, mutedTipSeconds).
+    // dig: digIn of the stroke's force, 0 where the stroke does not dig in.
     double releaseSeconds(int stringIndex, double force, bool muted,
-                          PluckingStyle style, bool isPop) const noexcept;
+                          PluckingStyle style, bool isPop, double dig) const noexcept;
     void startStroke() noexcept;
     bool playOnSoundingString(const Pending& p) noexcept;
     bool playHarmonic(const Pending& p, double force) noexcept;
