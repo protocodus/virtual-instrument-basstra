@@ -3488,8 +3488,14 @@ void testReleaseChatter()
               && half.loudestMedian > none.loudestMedian + 4.0 && full.loudestMedian >= half.loudestMedian,
           "the fretted release chatters as Release noise rises");
     check(half.loudest <= -30.0, "no release chatters louder than 30 dB under its note at the default");
-    check(half.loudestMedian <= -30.0 && half.loudestMedian >= -40.0,
-          "the releases chatter 30 to 40 dB under their notes at the default");
+    // The Fable 5.2 review asked 30 to 40 dB of the A, D and G (chatterLiftMetres).
+    // 3.5.0's measured neck and the skin noise darkened every release by
+    // about 1 dB, the finger's brush setting the median, to 40.7 to 40.9
+    // under; the owner then asked for every release noise to stay VERY
+    // subtle (2026-12-10, Docs/decisions.md), so the window is re-pinned
+    // 5 dB quieter rather than the chatter raised to meet it.
+    check(half.loudestMedian <= -35.0 && half.loudestMedian >= -45.0,
+          "the releases chatter 35 to 45 dB under their notes at the default");
 }
 
 // A note re-plucked while its own finger is still lifting (pedal eighths,
@@ -3564,9 +3570,10 @@ void testReleaseGlides()
           "no glide at Life 0, at Release noise 0 or off an open string");
     // The Rickenbacker set's recorded finger squeaks stand 4.8 to 9.1 dB
     // under its notes there (ridgeGain, BassString.cpp), read as fingers
-    // moving at a slide's press; a glide at a shift's touch, half of it,
-    // 6 dB under.
-    check(median >= -9.1 - 6.0 && median <= -4.8 - 6.0,
+    // moving at a slide's press, 0.6 N; a glide at a shift's touch, since
+    // 3.5.1 a fortieth of it (shiftNewtons, the owner's VERY subtle),
+    // 32 dB under.
+    check(median >= -9.1 - 32.0 && median <= -4.8 - 32.0,
           "a glide squeaks as the recorded fingers do at a shift's touch");
 }
 

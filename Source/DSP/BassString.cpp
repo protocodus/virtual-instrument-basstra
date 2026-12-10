@@ -127,6 +127,8 @@ constexpr BassString::Construction strings[BassString::stringCount] = {
 // reads 10.9 to 13.6 dB under its note there (median 12.0); at the old
 // share, 0.04 of the force above 0.1 m/s, it read 46 to 51 dB under. Which
 // press the recordings were played with is chosen by ear (Docs/decisions.md).
+// Since 3.5.1 the glide presses at a twentieth of that touch, 26 dB lower
+// (shiftNewtons).
 // The skin's roughness, low-passed at 2 kHz, rises to its share over
 // ridgeSpeed; voiced in BasstraPerformer.
 constexpr double ridgeGain = 2.55;

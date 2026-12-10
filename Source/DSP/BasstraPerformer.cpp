@@ -308,7 +308,12 @@ constexpr double heldReleaseGrain = 0.15;
 // first fit (0.05, flat to 6 kHz) took the owner's training set's share of
 // each band (Tools/measure_life.py) and stood 8 to 14 dB over the sessions
 // from 1.3 to 4.5 kHz; the owner heard it as exaggerated (2026-12-10).
-constexpr double skinDragShare = 0.015;
+// That fit (0.015) then still read as too loud and shocking in play: the
+// owner asked for the noises to be VERY subtle (2026-12-10), and since
+// 3.5.1 the skin drags at 0.0024, 16 dB under the fit and under both
+// sessions in every band: a candidate 10 dB under it, then half of that
+// on the owner's ask, chosen by ear (Docs/decisions.md).
+constexpr double skinDragShare = 0.0024;
 constexpr double skinFollowSeconds = 0.030;
 // The thumb's broader, softer side drags less hard on the string.
 constexpr double thumbSkinShare = 0.7;
@@ -720,9 +725,15 @@ constexpr double landingSeconds = 0.006;
 constexpr double landingStrokeShare = 0.6;
 constexpr double landingStrokePower = 1.5;
 // A finger gliding along a string it rests on to the next fret, with the
-// flesh of a light touch, half a slide's 0.6 N, lighter than a fretted
-// note's press as a player eases off to move.
-constexpr double shiftNewtons = 0.3;
+// flesh of a light touch, lighter than a fretted note's press as a player
+// eases off to move. Until 3.5.1 it pressed with half a slide's 0.6 N, and
+// against the recorded squeaks (ridgeGain, BassString.cpp) a release glide
+// read 12.6 dB under its note, 3.7 at its loudest: the owner heard the
+// squeaks as too loud and shocking and asked for them VERY subtle
+// (2026-12-10). A twentieth of that, a finger all but lifted as it moves
+// on, puts them 26 dB lower: a candidate at a tenth, then half of it on
+// the owner's ask, chosen by ear (Docs/decisions.md). An estimate.
+constexpr double shiftNewtons = 0.015;
 // A finger sliding a fretted note at that 0.6 N drives the speaking string beside its
 // fret, which takes a rub far better than a string the finger only rests
 // on: at the rub's speed law and level pinned to the recorded squeaks

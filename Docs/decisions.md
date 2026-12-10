@@ -185,3 +185,33 @@ such a slide squeaked 9 dB over its note, with peaks past full scale, and
 no recording here isolates one. Its press is therefore refit (0.014 N) to
 keep the slide about where it stood. That refit is an estimate, not part
 of the verdict.
+
+## 2026-12-10: the squeaks and the skin noise, very subtle
+
+**What was decided.** How loud the moving fingers' squeaks and the
+fingertip's skin noise stand once both were on main. The owner heard them
+there as "too loud, shocking" and asked for them to be VERY subtle. Their
+levels came from fits (the recorded Rickenbacker squeaks, read as fingers
+at a slide's press; the Precision sessions' attacks), each an estimate of
+which press or which take a player brings, so a quieter pinning is as
+defensible as the fit.
+
+**The letters.** A, main as pushed (`980c8f2`): a gliding or shifting
+finger presses at 0.3 N, the skin drags at 0.015 of the stroke's force.
+B: the glide and shift at 0.03 N, squeaks 20 dB lower, and the skin at
+0.0047, 10 dB lower; nothing else changes. Material: a fingerstyle groove
+on the E, A and D at 100 bpm, sixteen detached fretted quarters and eight
+held notes with gaps on every string, the same MIDI at Basstra's defaults.
+B matched to A on whole-file RMS (+0.05, +0.02 and +0.00 dB), then both
+trimmed together to a -1 dBFS peak. The loudest 50 ms of 1 to 6 kHz stood
+0.9, 5.6 and 3.7 dB under each file's RMS in A and 17.6, 21.1 and 18.1 in
+B, where the notes' own top end sets it. Delivered on 2026-12-10 and not
+committed.
+
+**Verdict.** B, then lower: on 2026-12-10 the owner wrote "b but lower to
+50%", so both presses are halved again, the glide at 0.015 N (26 dB under
+A's squeaks; glides a median 38.4 dB under the note) and the skin at
+0.0024 (16 dB under A's). It licenses the lighter glide (`shiftNewtons`)
+and skin drag (`skinDragShare`) only. ridgeGain stays pinned to the
+recorded squeaks, and the release brush and fretted slides keep their
+presses and readings.
