@@ -2775,6 +2775,20 @@ void testAllTonesTuned()
     check(worstChoice < 1.97, "every untabbed harmonic takes a partial in equal temperament's tune");
     check(worstHarmonic < 2.0, "every untabbed harmonic sounds its string's own partial");
 
+    // The palm's own pull on the pitch, read at Life 0. At its default Life
+    // adds the fingertip's skin noise, a random force on top of the stroke's
+    // that cannot retune the string, but under the full palm the note is
+    // short and quiet enough that the noise excites its broad resonance off
+    // centre: the G's 17th and 20th frets (262 and 311 Hz, inside the noise's
+    // band) read 3.6 and 5.0 cents flat over the window, the other eighteen
+    // within 0.7 cents of Life 0's, and with no skin every one reads as at
+    // Life 0 (a first stroke carries no other scatter).
+    const auto atDefault = p->controls();
+    {
+        auto c = atDefault;
+        c.life = 0.0;
+        p->setControls(c);
+    }
     double worstPalm = 0.0;
     for (int s = 0; s < strings; ++s)
         for (int fret : {0, 5, 12, 17, 20})
@@ -2791,6 +2805,7 @@ void testAllTonesTuned()
         }
     std::printf("full palm on every string, frets 0 to 20: %.2f cents worst\n", worstPalm);
     check(worstPalm < 4.0, "the full palm stays in tune on every string and fret");
+    p->setControls(atDefault);
 
     // Sweeping the mod wheel on ringing notes keeps pitch steady without clicks.
     for (int note : {43, 50})

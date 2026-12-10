@@ -82,3 +82,29 @@ band from 40 Hz to 12 kHz. Delivered on 2026-12-10 and not committed.
 delivered. It licenses the widening above the default only: Life's default
 plays bit for bit as before, and where the default puts the strokes'
 scatter stays an estimate (README, Known gaps).
+
+## 2026-12-10: the fingertip's skin noise, fitted to a recorded Precision
+
+**What was decided.** Whether the fingertip's skin noise, which the owner
+had heard as "exaggerated but good" at its first fit (`5f8175d`: flat to
+6 kHz, 0.05 of the stroke's force, fitted to the training set's share of
+each band by `Tools/measure_life.py`), belongs at Life's default once
+reshaped and refitted band by band to the Zenodo 21701071 Precision's
+sessions Eksternal II and Internal. Measured, the first fit sat at those
+sessions' level from 0.8 to 1.3 kHz but 8 to 14 dB over them from 1.3 to
+4.5 kHz.
+
+**The letters.** A, the Life branch at its default, no skin noise. B, the
+skin noise rolled off above 1 kHz at 0.015 of the stroke's force, between
+the two sessions in every band from 0.8 to 4.5 kHz from 10 to 200 ms after
+the onset. C, the first fit. R, the Eksternal II Precision's median-level
+take of each single note, for reference. The earlier Life set's groove and
+four single notes at velocity 90, level-matched on whole-file RMS (trims in
+the set's `key.md`). Delivered on 2026-12-10 and not committed.
+
+**Verdict.** B, by ear: on 2026-12-10 the owner wrote "i like b most". The
+choice licenses the noise's place at Life's default; its corner and level
+are the fit to the two sessions, an estimate sourced beside
+`skinCornerHz` and `skinDragShare`. With it the owner asked for fret noise
+from the fretting fingers moving along the strings, which the bass makes
+only with the Lookahead on.
