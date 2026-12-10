@@ -203,8 +203,11 @@ public:
     // -11.44 VU at 4.42 V, so it takes 4.19 V, where typical playing reads
     // -11.00 VU, peaking at -2.81 dBFS, and the loudest -1.77 VU, peaking at
     // -0.85 dBFS, 0.35 dB under the limiter (a hard stroke now plucks nearer
-    // the bridge).
-    static constexpr double voltsAtFullScale = 4.19;
+    // the bridge). On 3.5.0's measured neck (BassString.cpp, BassNeck) the
+    // notes ring longer and typical playing read -10.73 VU at 4.19 V (-10.94
+    // before it), so it takes 4.32 V, where typical playing reads -11.00 VU
+    // and the loudest -1.57 (Tools/BasstraLevels.cpp).
+    static constexpr double voltsAtFullScale = 4.32;
     // The highest sample the output limiter lets through, of the host's
     // full scale: -0.5 dBFS.
     static constexpr double outputCeiling = 0.9440608762859234;

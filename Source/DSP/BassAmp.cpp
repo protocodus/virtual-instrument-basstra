@@ -12,8 +12,8 @@ namespace rigs = protocodus::dsp::rigs;
 
 // The amp is driven, and its output read, against the host's full scale
 // (BasstraPerformer::voltsAtFullScale), so both follow it: set at 0.72 and
-// 0.270 against 6.60 V, they scale by 6.60 over the full scale now (4.19 V
-// since 0.9.0)
+// 0.270 against 6.60 V, they scale by 6.60 over the full scale now (4.32 V
+// since 3.5.0)
 // and its inverse, and the amp meets the same playing as hard as it did.
 // The output was 0.270 until 0.8.0, which left Clean Studio 0.35 dB under
 // the DI's -11.0 VU once the finger and the stiffer neck had changed what
