@@ -39,8 +39,13 @@ public:
     {
         if (oversampling <= 1)
             return 0;
+        // The string runs at the high rate, so no upsampler sets the phase of
+        // a base sample: the decimator's delay is its group delay, K - 0.5
+        // base samples (15.5 for K = 16), rounded up to 16 as Basstra has
+        // always reported. (ProtocodusDSP 0.27.1, 69d33ce, changed LatencySamples() to
+        // K - 1 for an upsampler round trip, which does not describe this.)
         if (oversampling == 2)
-            return decimator.LatencySamples();
+            return static_cast<int>(decimator.BaseRateDelaySamples() + 0.5);
         return static_cast<int>(decimator.BaseRateDelaySamples() + 0.5 * decimator2.BaseRateDelaySamples() + 0.5);
     }
     void reset() noexcept;
