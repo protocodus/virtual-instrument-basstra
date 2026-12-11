@@ -96,6 +96,72 @@ Complex dtft(const std::vector<double>& x, double frequency, double sampleRate)
     return sum;
 }
 
+// The J's network by nodal analysis: the neck and bridge coils' terminals
+// (each a Volume pot's wiper) and the jack, three complex node equations
+// solved by Cramer's rule. `coil` picks which coil's induced voltage drives
+// it (0 the neck, 1 the bridge); the other coil's is 0.
+Complex analogJazz(const BassCircuit::Controls& controls, Complex s, int coil)
+{
+    const double rotations[2] = {controls.volume, controls.bridgeVolume};
+    const double ohms[2] = {BassCircuit::jNeckOhms, BassCircuit::jBridgeOhms};
+    const double henries[2] = {BassCircuit::jNeckHenries, BassCircuit::jBridgeHenries};
+    const double farads[2] = {BassCircuit::jNeckFarads, BassCircuit::jBridgeFarads};
+    const double eddies[2] = {BassCircuit::jNeckEddyOhms, BassCircuit::jBridgeEddyOhms};
+    Complex y[2], g[2], top[2], low[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        const double v = BassCircuit::audioTaper(rotations[i]);
+        top[i] = 1.0 / ((1.0 - v) * BassCircuit::potOhms + BassCircuit::potEndOhms);
+        low[i] = 1.0 / (v * BassCircuit::potOhms + BassCircuit::potEndOhms);
+        const Complex series = ohms[i] + s * henries[i];
+        const Complex winding = 1.0 / (s * farads[i] + 1.0 / eddies[i]);
+        y[i] = (series + winding) / (series * winding); // Thevenin admittance
+        g[i] = winding / (series + winding);            // Thevenin gain
+    }
+    const Complex tone = 1.0
+        / (BassCircuit::contactOhms + BassCircuit::audioTaper(controls.tone) * BassCircuit::potOhms
+           + 1.0 / (s * BassCircuit::toneFarads));
+    const Complex jackSelf = top[0] + top[1] + tone + s * BassCircuit::cableFarads
+        + 1.0 / BassCircuit::ampInputOhms;
+    // [a0 0 -t0; 0 a1 -t1; -t0 -t1 jackSelf] [n0 n1 j] = [y0 g0 e0, y1 g1 e1, 0]
+    const Complex a0 = y[0] + low[0] + top[0], a1 = y[1] + low[1] + top[1];
+    const Complex b0 = coil == 0 ? y[0] * g[0] : 0.0, b1 = coil == 1 ? y[1] * g[1] : 0.0;
+    const Complex det = a0 * (a1 * jackSelf - top[1] * top[1]) - top[0] * (top[0] * a1);
+    const Complex num = a0 * (a1 * 0.0 + top[1] * b1) + top[0] * (b0 * a1);
+    return num / det;
+}
+
+Complex expectedJazz(const BassCircuit::Controls& controls, double frequency, double sampleRate,
+                     int coil)
+{
+    const double omega = 2.0 * pi * frequency;
+    const double omegaS = 2.0 * pi * sampleRate;
+    Complex sum = 0.0;
+    for (int k = -400; k <= 400; ++k)
+    {
+        const double w = omega + k * omegaS;
+        const double x = w / (2.0 * sampleRate);
+        const double kernel = std::sin(x) / x;
+        sum += analogJazz(controls, Complex(0.0, w), coil) * kernel * kernel;
+    }
+    return sum;
+}
+
+std::vector<double> jazzImpulse(const BassCircuit::Controls& controls, double sampleRate,
+                                int length, int coil)
+{
+    BassCircuit circuit;
+    circuit.setControls(controls);
+    circuit.prepare(sampleRate);
+    std::vector<double> response(static_cast<size_t>(length));
+    for (int i = 0; i < length; ++i)
+    {
+        const double e = i == 0 ? 1.0 : 0.0;
+        response[static_cast<size_t>(i)] = circuit.process(coil == 0 ? e : 0.0, coil == 1 ? e : 0.0);
+    }
+    return response;
+}
+
 void testTaper()
 {
     check(BassCircuit::audioTaper(0.0) == 0.0, "taper is 0 at knob 0");
@@ -271,6 +337,85 @@ void testNonFiniteInputs()
 
 } // namespace
 
+// The J's two coils, two Volumes and master Tone against the nodal solution,
+// from each coil.
+void testJazzAgainstAnalogMath(double sampleRate)
+{
+    const double knobs[][3] = {{1.0, 1.0, 1.0}, {0.7, 1.0, 0.5}, {1.0, 0.0, 1.0},
+                               {0.0, 1.0, 0.3}, {0.4, 0.8, 0.0}};
+    const double frequencies[] = {40.0, 120.0, 300.0, 700.0, 1500.0, 3000.0, 6000.0, 11000.0};
+    const int length = static_cast<int>(2.0 * sampleRate);
+    double worst = 0.0;
+    for (const auto& k : knobs)
+    {
+        BassCircuit::Controls controls;
+        controls.bass = BassCircuit::Bass::j;
+        controls.volume = k[0];
+        controls.bridgeVolume = k[1];
+        controls.tone = k[2];
+        for (int coil = 0; coil < 2; ++coil)
+        {
+            const auto response = jazzImpulse(controls, sampleRate, length, coil);
+            for (double f : frequencies)
+            {
+                if (f >= 0.45 * sampleRate)
+                    continue;
+                const Complex want = expectedJazz(controls, f, sampleRate, coil);
+                if (std::abs(want) < 1e-9)
+                    continue; // a coil at Volume 0: checked as silence below
+                const Complex got = dtft(response, f, sampleRate);
+                worst = std::max(worst, std::abs(got - want) / std::abs(want));
+            }
+        }
+    }
+    std::printf("%.0f Hz: J worst relative error against the analog network %.3g\n", sampleRate,
+                worst);
+    check(worst < 1e-6, "the J's discrete circuit matches its analog network");
+}
+
+// Either J Volume at 0 silences its own coil and leaves the other sounding
+// nearly whole: how a J's coil is soloed. With both up the coils are in
+// parallel at the jack, so at low frequencies, where each is little more
+// than its resistance, each reaches it at half its voltage and the two
+// average: a J with both coils up is about as loud as one coil alone.
+void testJazzVolumes()
+{
+    const auto level = [](double neck, double bridge, int coil, double f) {
+        BassCircuit::Controls controls;
+        controls.bass = BassCircuit::Bass::j;
+        controls.volume = neck;
+        controls.bridgeVolume = bridge;
+        return 20.0 * std::log10(std::abs(dtft(jazzImpulse(controls, 48000.0, 96000, coil), f, 48000.0)));
+    };
+    check(level(0.0, 1.0, 0, 200.0) < -60.0, "the J's neck Volume at 0 silences the neck coil");
+    check(level(1.0, 0.0, 1, 200.0) < -60.0, "the J's bridge Volume at 0 silences the bridge coil");
+    const double both = level(1.0, 1.0, 1, 200.0);
+    const double solo = level(0.0, 1.0, 1, 200.0);
+    std::printf("J bridge coil at 200 Hz: both up %+.2f dB, neck at 0 %+.2f dB\n", both, solo);
+    check(solo > -1.5 && solo < 0.5, "a soloed J coil reaches the jack nearly whole");
+    check(both > -7.0 && both < -5.5, "with both up each coil reaches it at about half");
+}
+
+// The P ignores the J's knob and input, so a P bass is unchanged by them.
+void testPIgnoresJazz()
+{
+    BassCircuit::Controls p;
+    BassCircuit::Controls withBridge = p;
+    withBridge.bridgeVolume = 0.2;
+    BassCircuit a, b;
+    a.setControls(p);
+    b.setControls(withBridge);
+    a.prepare(48000.0);
+    b.prepare(48000.0);
+    bool same = true;
+    for (int i = 0; i < 4096; ++i)
+    {
+        const double e = i == 0 ? 1.0 : 0.0;
+        same = same && a.process(e) == b.process(e, 0.5 * e);
+    }
+    check(same, "the P ignores the J's bridge Volume and coil");
+}
+
 int main()
 {
     testTaper();
@@ -282,6 +427,11 @@ int main()
     testMovingControls();
     testDeterminism();
     testNonFiniteInputs();
+    testJazzAgainstAnalogMath(44100.0);
+    testJazzAgainstAnalogMath(48000.0);
+    testJazzAgainstAnalogMath(96000.0);
+    testJazzVolumes();
+    testPIgnoresJazz();
     if (failures == 0)
         std::printf("BassCircuit: all checks passed\n");
     return failures == 0 ? 0 : 1;

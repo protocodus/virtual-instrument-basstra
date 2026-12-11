@@ -33,6 +33,16 @@ double sanitizeSampleRate(double rate) noexcept
 // 14.8 to 15.2 and 12.1 to 12.5 cm.
 constexpr double bassHalfMetres = 0.149;
 constexpr double trebleHalfMetres = 0.124;
+// The J's coils, centred under every string at their distance from the
+// saddle (the coils lie square to the strings): the same database's Jazz
+// basses put the neck coil 27.7 to 28.0 cm and the bridge coil 36.6 to
+// 36.8 cm from the 12th fret (a Fender Japan '62 reissue 27.7 and 36.8, a
+// 34 in build to it 28.0 and 36.6), and TalkBass's measure of a '62
+// reissue puts the bridge coil's poles 14.5 in (36.8 cm) from it: on 34 in,
+// 15.5 and 6.4 cm from the saddle, the 1960s bridge place (the 1970s moved
+// it about 1 cm nearer the bridge).
+constexpr double jNeckMetres = 0.155;
+constexpr double jBridgeMetres = 0.064;
 
 // Pole-to-string gap, Fender's for its vintage-style Precision: 8/64 in on
 // the bass side and 6/64 in on the treble side, measured from the bottom of
@@ -295,6 +305,33 @@ double BasstraEngine::coilMetres(int stringIndex) noexcept
     return stringIndex < 2 ? bassHalfMetres : trebleHalfMetres;
 }
 
+double BasstraEngine::coilMetres(int stringIndex, int coil, BassCircuit::Bass bass) noexcept
+{
+    if (bass == BassCircuit::Bass::j)
+        return coil == 1 ? jBridgeMetres : jNeckMetres;
+    return coilMetres(stringIndex);
+}
+
+void BasstraEngine::placeCoils() noexcept
+{
+    const BassCircuit::Bass bass = circuit.controls().bass;
+    activeCoils = coilsOf(bass);
+    for (int s = 0; s < stringCount; ++s)
+    {
+        BassString& string = strings[static_cast<size_t>(s)];
+        std::array<double, coilCount> at {};
+        for (int c = 0; c < coilCount; ++c)
+            at[static_cast<size_t>(c)] = coilMetres(s, c < activeCoils ? c : 0, bass);
+        string.setActiveTaps(activeCoils);
+        string.setTaps(at);
+        // What the coils had seen of the string's rest belongs to the old
+        // places.
+        swing[static_cast<size_t>(s)] = {};
+        swingTop[static_cast<size_t>(s)] = {};
+        updateCoilGeometry(s);
+    }
+}
+
 // The bass is set up so its fretted notes play in tune with its open
 // strings. The fretting finger sharpens every fretted note by its stretch
 // (fretPressMetres, the action's stretch on top), the stiffer cores most.
@@ -387,6 +424,7 @@ void BasstraEngine::prepare(double sampleRate) noexcept
     oversampling = resolveOversampling(requestedOversampling, hostSampleRate);
     // The strings, the coil under them and the circuit run at this rate.
     stringRate = hostSampleRate * oversampling;
+    activeCoils = coilsOf(circuit.controls().bass);
     for (int s = 0; s < stringCount; ++s)
     {
         BassString& string = strings[static_cast<size_t>(s)];
@@ -395,7 +433,11 @@ void BasstraEngine::prepare(double sampleRate) noexcept
         string.setRestPitch(restPitch(s) * masterTune);
         string.prepare(stringRate, s, controlPeriod * oversampling);
         string.setTapAperture(pickupApertureMetres);
-        string.setTaps({coilMetres(s)});
+        string.setActiveTaps(activeCoils);
+        std::array<double, coilCount> at {};
+        for (int c = 0; c < coilCount; ++c)
+            at[static_cast<size_t>(c)] = coilMetres(s, c < activeCoils ? c : 0, circuit.controls().bass);
+        string.setTaps(at);
         gapSetSpeaking[static_cast<size_t>(s)] = string.fretMetres(gapSetFret);
         steel[static_cast<size_t>(s)] = static_cast<float>(steelCoupling(s));
         // Two loops of the open string slackened to a quarter of its
@@ -450,7 +492,10 @@ void BasstraEngine::reset() noexcept
 
 void BasstraEngine::setControls(const BassCircuit::Controls& controls) noexcept
 {
+    const BassCircuit::Bass before = circuit.controls().bass;
     circuit.setControls(controls);
+    if (circuit.controls().bass != before)
+        placeCoils();
 }
 
 void BasstraEngine::placeOnNeck(int stringIndex) noexcept
@@ -632,9 +677,9 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
     const double saddle = actionSaddleMetres;
     const double end = fret > 0.0 ? 0.0 : actionNutMetres;
     const double setSpeaking = gapSetSpeaking[static_cast<size_t>(stringIndex)];
-    for (int c = 0; c < coilCount; ++c)
+    for (int c = 0; c < activeCoils; ++c)
     {
-        const double x = coilMetres(stringIndex);
+        const double x = coilMetres(stringIndex, c, circuit.controls().bass);
         const double share = speaking > 0.0 ? math::Min(x / speaking, 1.0) : 0.0;
         constexpr float invPoleSteps = 1.0f / 80.0f;
         const float bend = static_cast<float>(lateralMetres * share / fluxStepMetres);
@@ -711,9 +756,10 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
     // here: the string under them already stands that far aside.
     const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
     const double topSign = (opposedPlanes ? -1.0 : 1.0) * math::Clamp(slapPop.topPlaneScale, 0.0, 1.0);
-    for (int c = 0; c < coilCount; ++c)
+    for (int c = 0; c < activeCoils; ++c)
     {
-        const double rest = string.restingDeflection(held, coilMetres(stringIndex)) * stringRate;
+        const double rest = string.restingDeflection(held, coilMetres(stringIndex, c, circuit.controls().bass))
+            * stringRate;
         swing[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)] += static_cast<float>(rest);
         swingTop[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
             += static_cast<float>(topSign * rest);
@@ -839,7 +885,7 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
             continue;
         strings[k].leave(neckVelocity[k], taps, alongTop);
         bool quiet = true;
-        for (int c = 0; c < coilCount; ++c)
+        for (int c = 0; c < activeCoils; ++c)
         {
             const float v = taps[static_cast<size_t>(c)];
             const float u = alongTop[static_cast<size_t>(c)];
@@ -883,7 +929,7 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
 
 double BasstraEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
 {
-    return circuit.process(emf[0]);
+    return circuit.process(emf[0], emf[1]);
 }
 
 void BasstraEngine::process(float* jackVolts, int samples) noexcept

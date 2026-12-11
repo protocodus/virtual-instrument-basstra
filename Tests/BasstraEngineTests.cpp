@@ -855,6 +855,42 @@ void testNonFiniteGuards()
 
 } // namespace
 
+// The J's two coils hear the string at their own places. The neck coil,
+// 15.5 cm from the saddle on a 86.36 cm string, sits near the 11th partial's
+// node (sin(11 pi 0.155 / 0.8636) = -0.08) and the bridge coil, 6.4 cm away,
+// far from it (0.55), while the fundamental reaches the neck coil 7 dB more
+// (0.53 against 0.23): soloed, the bridge coil's 11th stands about 24 dB
+// higher against its fundamental. And with both coils up the J is neither.
+void testJazzCoils()
+{
+    const auto partials = [](double neck, double bridge) {
+        auto engine = makeEngine();
+        BassCircuit::Controls controls;
+        controls.bass = BassCircuit::Bass::j;
+        controls.volume = neck;
+        controls.bridgeVolume = bridge;
+        engine->setControls(controls);
+        engine->pluck(1, 1.0, 0.09, 0.0011);
+        const auto y = render(*engine, 0.5);
+        return std::make_pair(level(y, 0.1, 0.3, partialHz(*engine, 1, 0.0, 1)),
+                              level(y, 0.1, 0.3, partialHz(*engine, 1, 0.0, 11)));
+    };
+    const auto [neck1, neck11] = partials(1.0, 0.0);
+    const auto [bridge1, bridge11] = partials(0.0, 1.0);
+    const auto [both1, both11] = partials(1.0, 1.0);
+    const double lift = (bridge11 - bridge1) - (neck11 - neck1);
+    std::printf("J open A, 11th against the 1st: neck coil %.1f dB, bridge coil %.1f dB, both %.1f dB\n",
+                neck11 - neck1, bridge11 - bridge1, both11 - both1);
+    check(lift > 12.0, "the J's bridge coil hears the 11th partial the neck coil misses");
+    check(both11 - both1 > neck11 - neck1 && both11 - both1 < bridge11 - bridge1,
+          "both J coils together lie between them");
+    auto p = makeEngine();
+    p->pluck(1, 1.0, 0.09, 0.0011);
+    const auto yp = render(*p, 0.5);
+    check(std::abs(level(yp, 0.1, 0.3, partialHz(*p, 1, 0.0, 1)) - both1) < 6.0,
+          "the J's fundamental within 6 dB of the P's");
+}
+
 int main()
 {
     testCoilPlacement();
@@ -874,6 +910,7 @@ int main()
     testBendGeometryLifecycle();
     testCoilPickOverlapAndOpenJoinPluck();
     testNonFiniteGuards();
+    testJazzCoils();
     if (failures == 0)
         std::printf("BasstraEngine: all checks passed\n");
     return failures == 0 ? 0 : 1;

@@ -57,6 +57,8 @@ enum ParamIndex : std::size_t
     kMic1Vol,
     kMic1Pan,
     kMic1Phase,
+    kBass,
+    kBridgeVolume,
     kParamCount
 };
 
@@ -128,6 +130,8 @@ public:
             {"mic1Vol", 0, normRange(0.0, -24.0, 6.0)},
             {"mic1Pan", 0, normRange(0.0, -1.0, 1.0)},
             {"mic1Phase", 2, 0.0f},
+            {"bass", 2, 0.0f},
+            {"bridgeVolume", 0, 1.0f},
         };
     }
 
@@ -207,6 +211,8 @@ public:
             case kMic1Vol: return normRange(20.0 * std::log10(std::max(controls.amp.mics[1].volume, 1.0e-4)), -24.0, 6.0);
             case kMic1Pan: return normRange(controls.amp.mics[1].pan, -1.0, 1.0);
             case kMic1Phase: return controls.amp.mics[1].phaseInvert ? 1.0f : 0.0f;
+            case kBass: return controls.circuit.bass == BassCircuit::Bass::j ? 1.0f : 0.0f;
+            case kBridgeVolume: return static_cast<float>(controls.circuit.bridgeVolume);
             default: return 0.0f;
         }
     }
@@ -255,6 +261,8 @@ public:
             case kMic1Vol: controls.amp.mics[1].volume = std::pow(10.0, fromRange(n, -24.0, 6.0) / 20.0); break;
             case kMic1Pan: controls.amp.mics[1].pan = fromRange(n, -1.0, 1.0); break;
             case kMic1Phase: controls.amp.mics[1].phaseInvert = n >= 0.5f; break;
+            case kBass: controls.circuit.bass = n >= 0.5f ? BassCircuit::Bass::j : BassCircuit::Bass::p; break;
+            case kBridgeVolume: controls.circuit.bridgeVolume = fromRange(n, 0.0, 1.0); break;
             default: break;
         }
         applyControls();
@@ -327,7 +335,11 @@ public:
     {
         Limits lim;
         lim.releaseSeconds = 2.6;
-        const bool silentVol = c.values[kVolume] < 0.01f || c.base[kVolume] < 0.01f;
+        // The P's Volume, or both of the J's, at 0 silences the bass.
+        const auto silent = [](const std::vector<float>& v) {
+            return v[kVolume] < 0.01f && (v[kBass] < 0.5f || v[kBridgeVolume] < 0.01f);
+        };
+        const bool silentVol = silent(c.values) || silent(c.base);
         const bool silentMics = (c.values[kCabOn] > 0.5f && c.values[kMic0On] < 0.5f && c.values[kMic1On] < 0.5f);
         const bool silentAmpControls = c.values[kAmpOn] > 0.5f
             && (c.values[kAmpMaster] < 0.01f || c.values[kAmpGain] < 0.01f);
@@ -385,6 +397,10 @@ public:
                 return r;
             case kAmpModel:
                 r.with = {{kAmpOn, 1.0f}, {kCabOn, 1.0f}};
+                return r;
+            case kBridgeVolume:
+                // Only the J has a bridge coil.
+                r.with = {{kBass, 1.0f}};
                 return r;
             case kAmpChannel:
             case kAmpGain:

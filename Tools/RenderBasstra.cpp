@@ -4,9 +4,12 @@
 //
 //   RenderBasstra [--rate HZ] [--volume 0-1] [--tone 0-1] [--pick METRES]
 //                 [--lookahead] [--tab] [--palm 0-1] [--tail SECONDS]
-//                 [--string-age 0-1] [--life 0-1] <in.mid> <out.wav>
+//                 [--string-age 0-1] [--life 0-1] [--bass p|j]
+//                 [--bridge-volume 0-1] <in.mid> <out.wav>
 //
-// --volume and --tone turn the P bass's two knobs (1 is full up).
+// --volume and --tone turn the bass's knobs (1 is full up); on the J
+// --volume is the neck coil's Volume and --bridge-volume the bridge coil's.
+// --bass picks the P (the default) or the J.
 // --string-age sets how worn the strings are, 0 fresh (the default) to 1
 // worn (BasstraControls::stringAge).
 // --life sets how much the hands and strings move that no note asks for,
@@ -53,7 +56,8 @@ void writeWav(const char* path, const std::vector<float>& samples, int rate)
 int main(int argc, char** argv)
 {
     int rate = 48000;
-    double volume = 1.0, tone = 1.0;
+    double volume = 1.0, tone = 1.0, bridgeVolume = 1.0;
+    bool jazz = false;
     double pick = -1.0, tail = 2.0, palm = -1.0, stringAge = 0.0, life = -1.0;
     bool lookahead = false, tab = false;
     std::vector<const char*> paths;
@@ -62,6 +66,10 @@ int main(int argc, char** argv)
         const std::string a = argv[i];
         if (a == "--rate" && i + 1 < argc)
             rate = std::atoi(argv[++i]);
+        else if (a == "--bass" && i + 1 < argc)
+            jazz = std::string(argv[++i]) == "j";
+        else if (a == "--bridge-volume" && i + 1 < argc)
+            bridgeVolume = std::atof(argv[++i]);
         else if (a == "--volume" && i + 1 < argc)
             volume = std::atof(argv[++i]);
         else if (a == "--tone" && i + 1 < argc)
@@ -98,6 +106,8 @@ int main(int argc, char** argv)
     basstra::BasstraControls controls;
     controls.circuit.volume = volume;
     controls.circuit.tone = tone;
+    controls.circuit.bridgeVolume = bridgeVolume;
+    controls.circuit.bass = jazz ? basstra::BassCircuit::Bass::j : basstra::BassCircuit::Bass::p;
     if (pick > 0.0)
         controls.pickMetres = pick;
     controls.lookahead = lookahead;

@@ -20,11 +20,17 @@ class BasstraEngine
 {
 public:
     static constexpr int stringCount = BassString::stringCount;
-    static constexpr int coilCount = BassString::tapCount; // the split coil
+    // The P's split coil, or the J's neck and bridge coils.
+    static constexpr int coilCount = BassString::tapCount;
     static constexpr int controlPeriod = BassString::controlPeriod;
 
-    // The coil's centre under a string, metres from that string's saddle.
+    // The P's coil's centre under a string, metres from that string's saddle.
     static double coilMetres(int stringIndex) noexcept;
+    // The centre of a bass's coil (0 the P's split coil or the J's neck coil,
+    // 1 the J's bridge coil) under a string, metres from its saddle.
+    static double coilMetres(int stringIndex, int coil, BassCircuit::Bass bass) noexcept;
+    // How many coils a bass reads.
+    static int coilsOf(BassCircuit::Bass bass) noexcept { return bass == BassCircuit::Bass::j ? 2 : 1; }
 
     void prepare(double sampleRate) noexcept;
     void setOversampling(int factor) noexcept;
@@ -128,6 +134,8 @@ private:
     void applyPending() noexcept;
     // The string's place over each coil at its fret and bend.
     void updateCoilGeometry(int stringIndex) noexcept;
+    // Puts every string's taps under the bass's coils (setControls).
+    void placeCoils() noexcept;
     // One sample of every sounding string, and of every string while the
     // neck moves, summed into the coil's EMF.
     void stepStrings(float (&emf)[coilCount]) noexcept;
@@ -170,6 +178,8 @@ private:
     BassBridge fixedBridge;
     bool bridgeMoved = false;
     BassCircuit circuit;
+    // The coils the bass reads (coilsOf).
+    int activeCoils = 1;
     int phase = 0;
 };
 

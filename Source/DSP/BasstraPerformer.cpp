@@ -1053,6 +1053,10 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
         ? clamp(controls.circuit.volume, 0.0, 1.0) : 1.0;
     current.circuit.tone = math::IsFinite(controls.circuit.tone)
         ? clamp(controls.circuit.tone, 0.0, 1.0) : 1.0;
+    current.circuit.bridgeVolume = math::IsFinite(controls.circuit.bridgeVolume)
+        ? clamp(controls.circuit.bridgeVolume, 0.0, 1.0) : 1.0;
+    current.circuit.bass = controls.circuit.bass == BassCircuit::Bass::j
+        ? BassCircuit::Bass::j : BassCircuit::Bass::p;
     current.pickMetres = math::IsFinite(controls.pickMetres)
         ? clamp(controls.pickMetres, 0.025, maximumPluckMetres) : 0.170;
     current.pick = math::IsFinite(controls.pick) ? clamp(controls.pick, 0.0, 1.0) : 0.5;

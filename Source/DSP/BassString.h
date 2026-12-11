@@ -128,8 +128,9 @@ class BassString
 public:
     static constexpr int stringCount = 4;
     static_assert(stringCount <= BassNeck::stringSlots, "every string has a place on the neck");
-    // The pickup's place on each string.
-    static constexpr int tapCount = 1;
+    // The pickups' places on each string: the P's split coil reads the
+    // first; the J's neck and bridge coils both.
+    static constexpr int tapCount = 2;
     // 34 in, the long-scale bass's.
     static constexpr double scaleMetres = 0.8636;
     // Tuning updates arrive this often, in the host's samples; the fret-end
@@ -215,6 +216,10 @@ public:
     double fretMetres(double fret) const noexcept;
 
     void setTaps(const std::array<double, tapCount>& metresFromBridge) noexcept;
+    // How many of the taps are read (1 or 2); the rest read nothing, so a
+    // P reads its one coil at its old cost.
+    void setActiveTaps(int count) noexcept;
+    int activeTapCount() const noexcept { return activeTaps; }
     // Spatial magnetic aperture width around each pickup tap (metres); 0 uses
     // idealized point sampling.
     void setTapAperture(double apertureMetres) noexcept;
@@ -598,6 +603,7 @@ private:
     bool useTapAperture = false;
     std::array<Tap, tapCount> apertureLeft {};
     std::array<Tap, tapCount> apertureRight {};
+    int activeTaps = 1;
 
     struct Damper
     {

@@ -5,8 +5,8 @@
 namespace basstra
 {
 
-// The passive output network of a Precision bass: the split coil's induced
-// voltage in, the voltage at the amplifier input out.
+// The passive output network of a Precision bass (P) or a Jazz bass (J): the
+// coils' induced voltages in, the voltage at the amplifier input out.
 //
 // Wiring: the coil's two halves, one under the E and A strings and one under
 // the D and G, are in series (the engine sums what each reads of its own two
@@ -20,18 +20,40 @@ namespace basstra
 // samples (ramp invariance): no frequency warping, and the very fast modes
 // the near-zero contact and pot-end resistances create decay at once instead
 // of ringing at Nyquist as they would under the bilinear transform.
+//
+// The J (Fender's 1960s wiring, StewMac's "Wiring for Jazz Bass"): two
+// single coils, one near the neck and one near the bridge, each coil's hot
+// lead on its Volume pot's wiper, the pots' upper lugs joined at the jack
+// with one master Tone. Turning a Volume down loads its coil toward ground
+// and puts the pot's track between the jack and that ground, so at 0 that
+// coil is silent and the other still sounds, loaded by 250 kOhm more: the
+// J's well-known interaction, and how its players solo a coil. The bridge
+// coil is reverse wound with its magnets reversed, so the strings' signals
+// add and hum cancels with both up.
 class BassCircuit
 {
 public:
+    enum class Bass
+    {
+        p, // a Precision: the split coil
+        j  // a Jazz: neck and bridge single coils
+    };
+
     struct Controls
     {
-        // Knob rotations, 0 (knob at 0) to 1 (knob at 10).
+        // Knob rotations, 0 (knob at 0) to 1 (knob at 10). On the J, volume
+        // is the neck coil's Volume and bridgeVolume the bridge coil's; the
+        // P has no bridge coil and ignores it.
         double volume = 1.0;
         double tone = 1.0;
+        double bridgeVolume = 1.0;
+        // Last, so the knobs keep their places in brace lists.
+        Bass bass = Bass::p;
 
         bool operator==(const Controls& other) const noexcept
         {
-            return volume == other.volume && tone == other.tone;
+            return bass == other.bass && volume == other.volume && tone == other.tone
+                && bridgeVolume == other.bridgeVolume;
         }
     };
 
@@ -64,6 +86,27 @@ public:
     // range): places the -3 dB roll-off near 3.13 kHz while keeping 40 Hz-2 kHz
     // flat within 0.7 dB.
     static constexpr double cableFarads = 680e-12;
+    // The J's coils: Fender's Pure Vintage '62 Jazz Bass set (product
+    // listing 0992123000), Alnico 2, Formvar wire, fiber bobbins, flush poles.
+    // The neck: 7.25 kOhm and 3.2 H; the bridge: 7.5 kOhm and 3.35 H.
+    static constexpr double jNeckOhms = 7250.0;
+    static constexpr double jNeckHenries = 3.2;
+    static constexpr double jBridgeOhms = 7500.0;
+    static constexpr double jBridgeHenries = 3.35;
+    // Winding capacitance and loss: the UIUC Physics 406 lab's '62 reissue
+    // Jazz coils (Errede, "Guitar_Bass_Pickup_Data"), neck 86 pF and bridge
+    // 76 pF, their unloaded impedance peaking at 0.73 and 0.79 MOhm. With the
+    // listed coils those peaks leave a parallel loss of 0.85 and 0.91 MOhm
+    // (the peak is the loss in parallel with L / (R C), 5.1 and 5.9 MOhm). His
+    // coils read 3.0 and 3.1 H and peaked at 6.7 kHz, which his meter's own
+    // capacitance must have lowered; the values are taken as reported, an
+    // estimate (README, Known gaps).
+    static constexpr double jNeckFarads = 86e-12;
+    static constexpr double jBridgeFarads = 76e-12;
+    static constexpr double jNeckEddyOhms = 0.85e6;
+    static constexpr double jBridgeEddyOhms = 0.91e6;
+    // Fender's Jazz bass: 250 kOhm audio-taper Volumes and Tone and a
+    // 0.047 uF tone capacitor, the P's values (estimate, as the P's).
     // The standard instrument-amplifier input.
     static constexpr double ampInputOhms = 1e6;
     // Numerical conventions, not voicing: a closed contact and each end of a
@@ -83,20 +126,27 @@ public:
     const Controls& controls() const noexcept { return current; }
     void reset() noexcept;
 
-    // The coil's induced voltage at this sample; returns the amplifier input
-    // voltage at the same instant.
-    double process(double coil) noexcept;
+    // The coils' induced voltages at this sample (the P reads only the
+    // first, its split coil; the J the neck then the bridge); returns the
+    // amplifier input voltage at the same instant.
+    double process(double coil, double bridgeCoil = 0.0) noexcept;
 
-    // Coil current, coil terminal voltage, tone capacitor voltage, jack.
+    // P: coil current, coil terminal voltage, tone capacitor voltage, jack.
     static constexpr int stateCount = 4;
     static constexpr int inputCount = 1;
+    // J: each coil's current and terminal voltage, neck then bridge, the
+    // tone capacitor's voltage and the jack's.
+    static constexpr int jStateCount = 6;
+    static constexpr int jInputCount = 2;
 
 private:
     void updateCoefficients() noexcept;
+    void updateJazzCoefficients() noexcept;
 
     double sampleRate = 48000.0;
     Controls current;
     protocodus::dsp::circuits::StateSpaceCircuit<stateCount, inputCount, 1> solver;
+    protocodus::dsp::circuits::StateSpaceCircuit<jStateCount, jInputCount, 1> jazz;
 };
 
 } // namespace basstra

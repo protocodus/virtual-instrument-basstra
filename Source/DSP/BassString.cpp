@@ -1552,6 +1552,11 @@ void BassString::updatePickTaps() noexcept
     }
 }
 
+void BassString::setActiveTaps(int count) noexcept
+{
+    activeTaps = count < 1 ? 1 : (count > tapCount ? tapCount : count);
+}
+
 void BassString::setTapAperture(double apertureMetres) noexcept
 {
     tapApertureMetres = apertureMetres > 0.0 ? apertureMetres : 0.0;
@@ -3296,7 +3301,7 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         damp();
     }
 
-    for (int k = 0; k < tapCount; ++k)
+    for (int k = 0; k < activeTaps; ++k)
     {
         const size_t idx = static_cast<size_t>(k);
         if (!useTapAperture)

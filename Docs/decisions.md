@@ -234,3 +234,18 @@ C matched to A50 on whole-file RMS (+0.00 dB), both trimmed together to a
 that glide read a median of 45.0 dB under the note (testReleaseGlides,
 which now reads a glide as the finger shifting 5 ms after the key up). How
 often and how far a finger glides stay estimates (README, Known gaps).
+
+## 2026-12-11: a second bass, the J
+
+**What was decided.** Which second bass Basstra models beside the P, as
+Electry has its Strat and Tele. The owner asked for a widely played bass
+distinct from the P that can be modelled reliably, coded with letters so no
+maker's name reaches the product, and one the training set has samples of.
+
+**The choice.** The J (a Jazz-style bass), on 2026-12-11 ("yes download and
+do jazz bas", then "do something we have samples for"): the MDM Jazz Bass in
+the owner's training set records one, and its coils, their places and its
+wiring are published. Its sound comes from those parts; the MDM samples
+check it (README, 3.6.0) and set nothing. A listening set (A the P; B the J,
+both coils; C its neck coil; D its bridge coil) went to the owner on
+2026-12-11, not committed.
