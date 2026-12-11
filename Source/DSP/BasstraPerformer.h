@@ -216,8 +216,10 @@ public:
     // the bridge). On 3.5.0's measured neck (BassString.cpp, BassNeck) the
     // notes ring longer and typical playing read -10.73 VU at 4.19 V (-10.94
     // before it), so it takes 4.32 V, where typical playing reads -11.00 VU
-    // and the loudest -1.57 (Tools/BasstraLevels.cpp).
-    static constexpr double voltsAtFullScale = 4.32;
+    // and the loudest -1.57 (Tools/BasstraLevels.cpp). 3.6.0's low E ringing
+    // its own 52 s again (BassString.cpp) left typical playing -10.51 VU at
+    // 4.32 V, so it takes 4.57 V.
+    static constexpr double voltsAtFullScale = 4.57;
     // The highest sample the output limiter lets through, of the host's
     // full scale: -0.5 dBFS.
     static constexpr double outputCeiling = 0.9440608762859234;

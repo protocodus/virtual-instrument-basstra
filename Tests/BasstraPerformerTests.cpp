@@ -1416,8 +1416,13 @@ void testPoleBalance()
     // of its own (BassString.cpp) and its late reading falls 2.54 dB, into
     // the recorded span for the first time (+0.97 dB inside its top), and the
     // fingers' reach and slower pad (BasstraPerformer.cpp) stand the D and G
-    // 0.53 and 0.27 dB lower.
-    constexpr double pinned[strings] = {-0.63, 0.0, -2.36, -3.61};
+    // 0.53 and 0.27 dB lower. 3.6.0 re-read the E from -0.63: the owner
+    // chose its fundamental's own 52 s back by ear over 12 s (Docs/
+    // decisions.md, 2026-12-11), as three IDMT basses and the MDM Jazz Bass
+    // decay theirs, and its late reading stands 2.79 dB higher, 1.1 dB over
+    // the recorded Precisions' late span (their E decays about twice as fast
+    // as those four basses'); its early reading stays inside theirs.
+    constexpr double pinned[strings] = {2.16, 0.0, -2.36, -3.61};
     constexpr double pinTolerance = 1.0;
     double median[strings] {}, early[strings] {};
     const auto middle = [](std::vector<double> v) {

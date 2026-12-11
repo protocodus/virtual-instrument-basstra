@@ -76,7 +76,14 @@ constexpr double steelModulus = 207e9;
 // 0.17 mm, an estimate (README, Known gaps). A finger sliding at 0.5 m/s
 // rides over them at 0.9 to 2.9 kHz.
 //
-// The low E's fundamental is not Fleischer's twice-T30. A whole signal's
+// The low E's fundamental is Fleischer's twice-T30 again since 3.6.0, by
+// ear (Docs/decisions.md, 2026-12-11): read over each note's whole length
+// (Tools/idmt/bass_partials.py, frets 0 to 12), IDMT-SMT-Bass's three
+// basses lose their E's fundamental at 4.5, 3.6 and 4.1 dB/s and the MDM
+// Jazz Bass's sustains at 2.4, where 12 s gave 7.9 and 52 s gives 3.4 (the
+// 2nd partial 6.7, theirs 5.0 to 6.6). The two Precisions recorded direct
+// below fall about twice as fast; the owner chose the longer E over them
+// and over 24 s. What follows is why 0.9.0 to 3.5.1 held 12 s. A whole signal's
 // decay time follows its slowest partial, and on the E that is not the
 // fundamental: the PBF Precision sample's open E loses its fundamental at
 // 8.3 dB/s while its second partial falls 1.6 dB/s, and two Precisions
@@ -105,7 +112,7 @@ constexpr double steelModulus = 207e9;
 // Eksternal II's E and A about -42 to -45). Voiced to those two recordings,
 // an estimate (README, Known gaps).
 constexpr BassString::Construction strings[BassString::stringCount] = {
-    {41.2034447, 3.3465e-2, 7.80e-5, 12.0, 6.6, 2240.0, 2.2, 1.5,  true, 0.53e-3, 400.0},  // E1 .105
+    {41.2034447, 3.3465e-2, 7.80e-5, 52.0, 6.6, 2240.0, 2.2, 1.5,  true, 0.53e-3, 400.0},  // E1 .105
     {55.0000000, 2.2329e-2, 5.45e-5, 60.0, 7.2, 2240.0, 2.2, 0.5,  true, 0.41e-3, 250.0},  // A1 .085
     {73.4161920, 1.3390e-2, 4.08e-5, 62.0, 6.9, 2240.0, 2.2, 0.25, true, 0.29e-3, 80.0},   // D2 .065
     {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.15, true, 0.17e-3, 40.0},   // G2 .045

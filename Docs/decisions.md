@@ -249,3 +249,23 @@ wiring are published. Its sound comes from those parts; the MDM samples
 check it (README, 3.6.0) and set nothing. A listening set (A the P; B the J,
 both coils; C its neck coil; D its bridge coil) went to the owner on
 2026-12-11, not committed.
+
+## 2026-12-11: the low E's fundamental, Fleischer's 52 s
+
+**What was decided.** How long the low E's fundamental rings, for the
+owner's ask for a more powerful fundamental that does not sound boosted.
+Read over each note's whole length (Tools/idmt/bass_partials.py, frets 0 to
+12), Basstra's E fundamental fell 7.9 dB/s, where IDMT-SMT-Bass's three
+basses fall 3.6 to 4.5 and the MDM Jazz Bass 2.4; the two Precisions
+recorded direct that 0.9.0 followed fall about 8. Partials 3 and 4, first
+suspected, already decay as fast as the recordings'.
+
+**The letters.** A: shipping, the E string's own fundamental T60 12 s.
+B: 52 s, Fleischer's measured Action Bass (Basstra's until 0.9.0),
+fundamental 3.4 dB/s. C: 24 s, 5.0 dB/s. Held notes on the E string, a
+groove and a walking line, P, matched to A on whole-file RMS (held B
+-2.53, C -1.50 dB), trimmed together to -1 dBFS. Not committed.
+
+**Verdict.** B, on 2026-12-11. It licenses the E's 52 s against the two
+direct Precisions, with the open E's rest tuning, its balance pin and full
+scale re-read for it (README, 3.6.0).
