@@ -748,12 +748,16 @@ constexpr double frettedSlideNewtons = 0.0142;
 // Without the Lookahead the hand cannot glide to a note it has not heard
 // yet, but it still moves on as it lets one go: a released fretted finger
 // glides on along its string, at a shift's light touch, before it lifts,
-// one to three frets either way at a slide's pace, as a hand moving to its
-// next place does. At Life's default glideShare of the releases glide, up to
+// a quarter to three quarters of a fret either way at a slide's pace, a
+// short chirp as the hand moves off toward its next place. Until 3.5.1 a
+// third of the releases glided one to three frets, 50 to 140 ms, a random
+// way, which in a groove squeaked apart from the line: the owner chose the
+// shorter, rarer chirp by ear (2026-12-11, Docs/decisions.md). At Life's
+// default glideShare of the releases glide, up to
 // twice as many at Life 1, none at 0; Release noise scales the glide's press
 // as it scales the brush, and at 0 no finger glides. How often, an estimate:
 // no recording counts a player's squeaks (README, Known gaps).
-constexpr double glideShare = 0.35;
+constexpr double glideShare = 0.2;
 // Each glide or slide presses as hard as the landings spread, voiced: no
 // recording isolates a rub's level.
 constexpr double rubScatter = landingScatter;
@@ -1480,7 +1484,7 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
     // note of its own on this string. It glides instead of brushing off. The
     // first stroke's release after a reset lifts as the controls put it, as
     // its lift does, without a glide.
-    const double glideDraw = uniformDraw(glideHand), glideFrets = 1.0 + 2.0 * uniformDraw(glideHand);
+    const double glideDraw = uniformDraw(glideHand), glideFrets = 0.25 + 0.5 * uniformDraw(glideHand);
     const bool glideDown = uniformDraw(glideHand) < 0.5;
     const bool gliding = handMoves && !steadyStroke && rest >= 1.0 && !damping && st.prepared < 0
         && current.releaseNoise > 0.0 && glideDraw < glideShare * (lifeShare() + feel());

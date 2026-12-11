@@ -180,6 +180,13 @@ public:
 
     void render(float* left, float* right, int samples) noexcept;
     void render(float* out, int samples) noexcept;
+    // Whether a fretting finger is gliding or shifting along the string,
+    // for the tests.
+    bool isShifting(int stringIndex) const noexcept
+    {
+        return stringIndex >= 0 && stringIndex < static_cast<int>(strings.size())
+            && strings[static_cast<size_t>(stringIndex)].shifting;
+    }
     // What the output is delayed by: the lookahead's, when on, the output
     // limiter's 2 ms, the string engine's oversampling halfband filter when
     // engaged, and the amp's oversampling halfband filter when engaged.

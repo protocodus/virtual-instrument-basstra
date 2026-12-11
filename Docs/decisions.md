@@ -215,3 +215,22 @@ A's squeaks; glides a median 38.4 dB under the note) and the skin at
 and skin drag (`skinDragShare`) only. ridgeGain stays pinned to the
 recorded squeaks, and the release brush and fretted slides keep their
 presses and readings.
+
+## 2026-12-11: the groove's fret noise, a short chirp
+
+**What was decided.** Where the moving fingers' squeaks fall in a groove,
+once they were very subtle. The owner heard the 50 % build's groove noise as
+"ok" but asked for it to sound more realistic. A third of its releases
+glided one to three frets a random way at a slide's pace (50 to 140 ms),
+squeaking apart from the line.
+
+**The letters.** A50, the 50 % build (`affb687`). C: a fifth of the
+releases glide, a quarter to three quarters of a fret, at the same press,
+a chirp as the finger lifts. The same groove and walking line as before,
+C matched to A50 on whole-file RMS (+0.00 dB), both trimmed together to a
+-1 dBFS peak. Delivered on 2026-12-10 and not committed.
+
+**Verdict.** C, on 2026-12-11 ("go with C for noise"). Over 60 notes the 12
+that glide read a median of 45.0 dB under the note (testReleaseGlides,
+which now reads a glide as the finger shifting 5 ms after the key up). How
+often and how far a finger glides stay estimates (README, Known gaps).

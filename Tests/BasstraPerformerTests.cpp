@@ -3522,8 +3522,10 @@ void testReleaseGlides()
         std::vector<double> levels;
     };
     // Notes at velocity 80 on the E, A and D in turn, at frets 5, 7, 9 and
-    // 12 in turn (or open), each held 0.5 s; a glide is a rub still running
-    // 40 ms after the key up, past the release brush's lift (30 ms at most).
+    // 12 in turn (or open), each held 0.5 s; a glide is the fretting finger
+    // shifting along its string 5 ms after the key up. Until 3.5.1 it was a
+    // rub still running 40 ms after it, past the release brush's lift; a
+    // glide under a fret now ends inside that.
     const auto play = [](double life, double releaseNoise, int notes, bool open) {
         auto p = makePerformer();
         auto c = p->controls();
@@ -3537,8 +3539,10 @@ void testReleaseGlides()
             p->noteOn(0, note, 80, s);
             const auto held = render(*p, 0.5);
             p->noteOff(0, note);
-            const auto early = render(*p, 0.04);
-            const bool gliding = p->engine().isRubbing(s);
+            auto early = render(*p, 0.005);
+            const bool gliding = p->isShifting(s);
+            const auto rest = render(*p, 0.035);
+            early.insert(early.end(), rest.begin(), rest.end());
             const auto late = render(*p, 0.26);
             if (!gliding)
                 continue;
@@ -3564,17 +3568,21 @@ void testReleaseGlides()
                 "open %d; loudest 50 ms of 1-6 kHz at Life 0.5, median %.1f dB under the note (%.1f to %.1f)\n",
                 normal.count, fewer.count, lively.count, still.count, quiet.count, open.count, -median,
                 levels.empty() ? 0.0 : -levels.back(), levels.empty() ? 0.0 : -levels.front());
-    check(normal.count >= 12 && normal.count <= 30 && lively.count > fewer.count,
-          "a third of the fretted releases glide at Life's default, more at Life 1");
+    check(normal.count >= 6 && normal.count <= 18 && lively.count > fewer.count,
+          "a fifth of the fretted releases glide at Life's default, more at Life 1");
     check(still.count == 0 && quiet.count == 0 && open.count == 0,
           "no glide at Life 0, at Release noise 0 or off an open string");
     // The Rickenbacker set's recorded finger squeaks stand 4.8 to 9.1 dB
     // under its notes there (ridgeGain, BassString.cpp), read as fingers
     // moving at a slide's press, 0.6 N; a glide at a shift's touch, since
     // 3.5.1 a fortieth of it (shiftNewtons, the owner's VERY subtle),
-    // 32 dB under.
-    check(median >= -9.1 - 32.0 && median <= -4.8 - 32.0,
-          "a glide squeaks as the recorded fingers do at a shift's touch");
+    // 32 dB under: a glide of one to three frets read 38.4 dB under its note
+    // (36.8 to 41.1 asked). The owner then chose the chirp under a fret
+    // (2026-12-11): slower and shorter than the 50 ms read, it reads 45.0
+    // (32.6 to 52.5), asked within 3 dB of that; a candidate chosen by ear,
+    // not a measurement.
+    check(median >= -48.0 && median <= -42.0,
+          "a glide chirps very softly as the finger lifts");
 }
 
 void testRepluckInsideLift()
