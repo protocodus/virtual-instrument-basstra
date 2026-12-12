@@ -11,6 +11,10 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.7.2 — 2026-12-12 — Smoother cabinet switching
+
+- The cabinet now keeps the dry bass in the mix until bypass finishes. Turning the cabinet on with distant microphones and reversing an amp switch mid-fade also sound smoother. Patch levels and settled tones are unchanged.
+
 ### 3.7.1 — 2026-12-12 — Quieter fret changes and releases
 
 - With Lookahead, the fretting hand can brush the string on an actual shift. Releasing a note at the same fret no longer adds a random slide. Without Lookahead, a short glide remains possible on about 7% of eligible lifts at ordinary Life, down from 20%.
@@ -132,7 +136,7 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## How it works
 
-Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#how-it-works) share two components in ProtocodusDSP 0.35.0. `Filters/WaveguideDesign.h` fits the string decay and dispersion filters. `Pickups/MagneticPickup.h` converts motion in two planes to coil voltage. Basstra supplies the bass string measurements, the wider dispersion search range and the P and J pickup geometry. Each string and coil has its own motion history.
+Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#how-it-works) share two components in ProtocodusDSP 0.35.1. `Filters/WaveguideDesign.h` fits the string decay and dispersion filters. `Pickups/MagneticPickup.h` converts motion in two planes to coil voltage. Basstra supplies the bass string measurements, the wider dispersion search range and the P and J pickup geometry. Each string and coil has its own motion history.
 
 - **Strings.** A two-plane digital waveguide per string with stiffness dispersion and tension modulation. Stiffness and loss are read from IDMT-SMT-Bass: the open strings' inharmonicity (B from 7.8e-5 on the E to 3.1e-5 on the G) and each partial's decay, on bass 3, with the top octaves from the other two basses. Fretting stretches the string over the fret's crown under Fender's setup heights. Under the string a row of frets, set at a buzz test's height, meets its swing toward the board, pushing back as the square of how far it goes past them, solved exactly between samples.
 - **Neck.** The neck of Fleischer's measured Action Bass, a Precision copy, at its corrected height (his 2006 report: the bass reports print every admittance 3.16 times too large): its first bending (39 Hz), its second bending's pair (114 and 141 Hz), a broad floor and a resonance at 433 Hz, each with a conductance by fret, and the pair by string too, as the neck twists. Every string hears the neck where it is fretted and gives it a share of its sustain. The dead spots are where he measured them, at their measured depth.
