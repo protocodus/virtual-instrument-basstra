@@ -1021,7 +1021,7 @@ void testLegatoAndSlide()
         const auto [length, setback] = BasstraEngine::intonation(s);
         return -12.0 * std::log2((length * open / hz - setback) / BassString::scaleMetres);
     };
-    bool fretted = true, inOrder = true;
+    bool fretted = true, inOrder = true, shown = true;
     int visited = 0, middle = -1;
     double last = fretFrom(q->engine().fundamentalHz(s));
     for (int i = 0; i < 400; ++i)
@@ -1029,6 +1029,7 @@ void testLegatoAndSlide()
         render(*q, 0.0005);
         const double at = fretFrom(q->engine().fundamentalHz(s));
         fretted = fretted && std::abs(at - std::floor(at + 0.5)) < 1e-6;
+        shown = shown && q->stringFret(s) == static_cast<int>(std::floor(at + 0.5));
         if (std::floor(at + 0.5) != std::floor(last + 0.5))
         {
             inOrder = inOrder && std::floor(at + 0.5) == std::floor(last + 0.5) + 1.0;
@@ -1039,6 +1040,7 @@ void testLegatoAndSlide()
             middle = q->stringFret(s);
     }
     check(fretted && inOrder && visited == to - from, "a slide steps through every fret between");
+    check(shown, "the board follows the sounding fret throughout the slide");
     // The fretting finger stretches the string (BasstraEngine::fretPressMetres),
     // and the bridge's tension ratio carries it.
     const double want = tunedHz(s) * fretRatio(s, to) * std::sqrt(q->engine().bridge().tensionRatio(s));
@@ -2316,8 +2318,60 @@ void testResetForgetsHeldKeys()
               && !p->isFingerPlucking(),
           "a reset keeps every latched keyswitch, the pick included");
     p->noteOn(0, soloKey(2), 100);
+    p->noteOn(0, BasstraPerformer::popKey, 100);
+    p->noteOn(0, dampKey, 100);
     p->allNotesOff();
-    check(p->soloStrings() == 0, "all notes off lets go of a held solo key");
+    check(p->soloStrings() == 0 && !p->isPopping() && !p->isDamping(),
+          "all notes off lets go of solo, Pop and Damp");
+    check(p->articulation() == Articulation::deadNote && p->stroke() == BasstraPerformer::Stroke::down
+              && !p->isFingerPlucking(),
+          "all notes off keeps the latched articulation and pick");
+}
+
+void testStopAndRestart()
+{
+    auto p = makePerformer();
+    // Within 30 ms, strokes on different strings normally make a chord
+    // and gain 120 ms of grace on release. The stop breaks that chord.
+    p->noteOn(0, 46, 90, 3);
+    render(*p, 0.010);
+    p->allNotesOff();
+    p->noteOn(0, 31, 90, 0);
+    render(*p, 0.017);
+    check(p->stringNote(0) == 31 && !p->lastStrokeWasRake(), "no rake across a stop");
+    p->noteOff(0, 31);
+    check(p->stringNote(0) == -1, "no chord grace across a stop");
+
+    for (bool ahead : {false, true})
+    {
+        auto c = p->controls();
+        c.lookahead = ahead;
+        p->setControls(c);
+        p->reset();
+        const double delay = ahead ? BasstraPerformer::lookaheadSeconds : 0.0;
+        p->noteOn(0, slideKey, 1);
+        p->noteOn(0, 31, 90, 0);
+        render(*p, delay + 0.12);
+        p->allNotesOff();
+        p->noteOn(0, 36, 90, 0);
+        render(*p, delay + 0.010);
+        check(p->articulation() == Articulation::slide && p->stringFret(0) == 8,
+              "after a stop even a ringing slide starts a fresh phrase");
+    }
+
+    p->reset();
+    auto c = p->controls();
+    c.lookahead = true;
+    p->setControls(c);
+    p->noteOn(0, sustainKey, 1);
+    p->noteOn(0, 31, 90, 0);
+    render(*p, BasstraPerformer::lookaheadSeconds - 0.008);
+    check(p->stringFret(0) == 3 && p->stringNote(0) == -1, "lookahead presses before the pick");
+    p->allNotesOff();
+    render(*p, 0.20);
+    check(p->stringFret(0) == 0 && p->stringNote(0) == -1
+              && std::abs(p->engine().fundamentalHz(0) / tunedHz(0) - 1.0) < 0.001,
+          "a stop cancels the queued pick and lifts the prepared fret");
 }
 
 // The frequency in `x` that answers strongest within 120 cents of `wanted`,
@@ -2525,6 +2579,45 @@ void testOpenPullOffAndBentLegato()
         render(*p, 0.08);
         check(p->stringFret(0) == 0 && p->engine().bridge().bendRatio(0) == 1.0,
               "sliding down to an open string leaves it unfretted");
+    }
+    // The string is open as soon as the finger clears the first fret.
+    // Probe each control period, including the end of a slowly timed
+    // slide while the wheel is still held.
+    for (int channel : {0, 1})
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = true;
+        c.timingSync = true;
+        c.articulationTiming = 1.0;
+        p->setTempoBpm(40.0);
+        p->setControls(c);
+        p->noteOn(0, slideKey, 1);
+        p->noteOn(channel, 33, 96, 0);
+        p->pitchBend(channel, channel == 0 ? 1.0 : 2.0 / 48.0);
+        render(*p, 0.18);
+        p->noteOff(channel, 33);
+        if (channel == 0)
+            render(*p, 0.12); // re-pluck at fret five, then slide
+        p->noteOn(channel, 28, 96, 0);
+        bool bent = false, open = false, clean = true;
+        std::array<float, BasstraEngine::controlPeriod> block {};
+        constexpr int blocks = static_cast<int>(0.64 * rate) / BasstraEngine::controlPeriod;
+        for (int i = 0; i < blocks; ++i)
+        {
+            p->render(block.data(), static_cast<int>(block.size()));
+            if (p->stringNote(0) != 28)
+                continue;
+            const double pull = p->engine().bridge().bendRatio(0);
+            if (p->stringFret(0) > 0)
+                bent = bent || pull > 1.1;
+            else
+            {
+                open = true;
+                clean = clean && pull == 1.0;
+            }
+        }
+        check(bent && open && clean, "a slide to an open string drops the bend at the first open frame");
     }
 }
 
@@ -2798,6 +2891,104 @@ double peakCentsFrom(const std::vector<float>& x, double fs, double startSeconds
     return 0.5 * (a + b);
 }
 
+// A second slide starts as the first key ends, while the finger is
+// already stopping the destination fret. There will be no further fret
+// crossing to correct a fractional speaking length.
+void testInterruptedSlideTuning()
+{
+    auto p = makePerformer();
+    for (bool lookahead : {false, true})
+        for (int s : {0, 3})
+        {
+            p->reset();
+            auto c = p->controls();
+            c.life = 0.65;
+            c.lookahead = lookahead;
+            p->setControls(c);
+            const int open = openNote[s];
+            p->noteOn(0, slideKey, 1);
+            p->noteOn(0, open + 3, 77, s);
+            render(*p, 0.15);
+            p->noteOff(0, open + 3);
+            p->noteOn(0, open + 8, 77, s);
+            render(*p, 0.08);
+            p->noteOff(0, open + 8);
+            p->noteOn(0, open + 5, 77, s);
+            const auto y = render(*p, 0.65, 64);
+            const double cents = peakCentsFrom(y, rate, 0.16, 0.45, hzOf(open + 5));
+            check(p->stringFret(s) == 5 && std::abs(cents) < 2.5,
+                  "an interrupted slide lands in tune on the fret shown");
+        }
+}
+
+void testSlideAndLegatoStrokes()
+{
+    auto p = makePerformer();
+    for (bool lookahead : {false, true})
+    {
+        auto c = p->controls();
+        c.lookahead = lookahead;
+        c.life = 0.65;
+        c.releaseNoise = 0.5;
+        p->setControls(c);
+        const auto start = [&](int mode) {
+            p->reset();
+            p->noteOn(0, mode, 1);
+            p->noteOn(0, 31, 96);
+            render(*p, 0.18);
+            p->noteOff(0, 31);
+        };
+        start(sustainKey);
+        render(*p, 0.24);
+        p->noteOn(0, 31, 96);
+        const double reference = energy(render(*p, 0.2), 0.08, 0.08);
+        const int pluckingFinger = p->lastPluckFingerUsed();
+        for (int mode : {slideKey, legatoKey})
+        {
+            start(mode);
+            render(*p, 0.24);
+            p->noteOn(0, 31, 96);
+            const double repeat = energy(render(*p, 0.2), 0.08, 0.08);
+            check(p->lastPluckFingerUsed() == pluckingFinger && reference > 0.0
+                      && std::abs(decibels(repeat / reference)) < 3.0,
+                  "a repeated pitch takes a fresh stroke in Slide and Legato");
+
+            start(mode);
+            render(*p, 0.03);
+            for (int note : {33, 38, 43})
+                p->noteOn(0, note, 96);
+            render(*p, 0.20);
+            check(stringOf(*p, 33) >= 0 && stringOf(*p, 38) >= 0 && stringOf(*p, 43) >= 0,
+                  "a chord in Slide or Legato plays all three strings");
+
+            start(mode);
+            p->noteOn(0, dampKey, 100);
+            render(*p, 0.03);
+            p->noteOn(0, 34, 96);
+            const auto y = render(*p, 0.55);
+            check(energy(y, 0.32, 0.2) < 0.01 * energy(y, 0.08, 0.08),
+                  "Damp stops a line without the next Slide or Legato note ringing through");
+        }
+        // Once the lift has stopped the previous note, another fret
+        // change needs a fresh pluck. Test both directions without using
+        // the sound of the brush to tell when the finger has lifted.
+        c.releaseNoise = 0.0;
+        p->setControls(c);
+        for (int target : {29, 34})
+        {
+            start(slideKey);
+            render(*p, 0.12);
+            p->noteOn(0, target, 96);
+            render(*p, (lookahead ? BasstraPerformer::lookaheadSeconds : 0.0) + 0.01);
+            check(p->stringFret(0) == 3, "a re-plucked slide starts where the finger rested");
+            const auto y = render(*p, 0.6);
+            check(p->stringNote(0) == target && p->stringFret(0) == target - openNote[0]
+                      && energy(y, 0.30, 0.08) > 0.1 * reference,
+                  "a slide after a gap carries a new stroke to the target fret");
+        }
+    }
+}
+
 // Every key in tune at the ordinary stroke once its attack has passed, as
 // harmonics, under the full palm and while the palm moves.
 void testAllTonesTuned()
@@ -2959,8 +3150,9 @@ void testPerformerStateFixes()
         check(offCents(*p) < 20.0, "damping a key under the E's restores its open tuning");
     }
 
-    // Legato during the strum grace window cancels the pending letGo so the
-    // new held note stays.
+    // Taking a line from a strum cancels the pending letGo. Its next
+    // single note rings while held, then stops without chord grace.
+    for (int mode : {legatoKey, slideKey})
     {
         auto p = makePerformer();
         for (int n : {28, 35, 40})
@@ -2969,10 +3161,14 @@ void testPerformerStateFixes()
         for (int n : {28, 35, 40})
             p->noteOff(0, n);
         render(*p, 0.05);
-        p->noteOn(0, legatoKey, 100);
+        p->noteOn(0, mode, 100);
         p->noteOn(0, 42, 77);
-        render(*p, 0.2);
-        check(p->stringNote(2) == 42, "legato inside a chord's grace window cancels its pending letGo");
+        const auto held = render(*p, 0.2);
+        check(p->stringNote(2) == 42, "a line inside a chord's grace window cancels its pending letGo");
+        p->noteOff(0, 42);
+        const auto tail = render(*p, 0.12);
+        check(p->stringNote(2) == -1 && energy(tail, 0.06, 0.05) < 0.01 * energy(held, 0.15, 0.05),
+              "a single note taken from a chord releases without chord grace");
     }
 
     // A pending leaveString from a release must not un-fret a queued chord string.
@@ -4342,9 +4538,12 @@ int main()
     testRestingHand();
     testReleaseLift();
     testLegatoAndSlide();
+    testInterruptedSlideTuning();
+    testSlideAndLegatoStrokes();
     testBackToBackLegato();
     testSoloStrings();
     testResetForgetsHeldKeys();
+    testStopAndRestart();
     testEveryKey();
     testMasterTune();
     testGestureKeys();

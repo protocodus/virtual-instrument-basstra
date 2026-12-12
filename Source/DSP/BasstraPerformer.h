@@ -82,8 +82,8 @@ struct BasstraControls
 //     one first; only a note none of them can reach, or a chord's notes
 //     beyond them, go to the other strings, as they would without the solo.
 //   17 and 22 are reserved unused slots at the ends of the keyswitch map.
-// reset() starts the sound and the held keys again (Damp and the solos) and
-// keeps what the keyswitches latched.
+// reset() restarts the sound. Both reset() and allNotesOff() release
+// Pop, Damp and solos and keep what the keyswitches latched.
 // On channel 1 the pitch wheel pulls the most recently plucked fretted
 // string by up to a tone; below centre it does nothing, as no finger pushes
 // a string flat. Pitch bend on channels 2 to 16 bends that channel's string
@@ -324,7 +324,7 @@ private:
         double from = 0.0, to = 0.0; // shift: fingertip metres from the bridge
         std::int64_t length = 0;     // shift or press: samples
         double place = 1.0 / 3.0;    // press: where the fingertip lands
-        double slideFrets = 0.0;     // strike: frets it slides up after the pick
+        double slideFrets = 0.0;     // strike: signed fret travel after the pick
         double bendSemitones = 0.0;  // strike: how far the finger bends it up
         PluckingStyle style = PluckingStyle::fingers;
         std::uint8_t finger = 0;
@@ -374,7 +374,8 @@ private:
     double releaseSeconds(int stringIndex, double force, bool muted,
                           PluckingStyle style, bool isPop, double dig) const noexcept;
     void startStroke() noexcept;
-    bool playOnSoundingString(const Pending& p) noexcept;
+    // A slide after a lift asks startStroke to pluck its string again.
+    bool playOnSoundingString(const Pending& p, int& pluckedSlideString) noexcept;
     bool playHarmonic(const Pending& p, double force) noexcept;
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.

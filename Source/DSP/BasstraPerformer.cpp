@@ -853,6 +853,13 @@ constexpr double placeShare = 1.0 / 3.0;
 constexpr double placeScatter = 0.25;
 constexpr double nearestPlace = 0.15, farthestPlace = 0.6;
 
+// st.fret tracks the moving finger. The string stops at the next
+// crown toward the bridge from where the pad actually presses.
+double stoppedFret(double fret, double place) noexcept
+{
+    return math::Ceil(fret - place);
+}
+
 // A fingertip presses just behind its fret, `place` of the way to the next
 // one toward the nut; an open string is stopped by the hand near fret 3.
 // Metres from string s's saddle, as the intonation has set it.
@@ -1125,9 +1132,10 @@ int BasstraPerformer::stringNote(int s) const noexcept
 
 int BasstraPerformer::stringFret(int s) const noexcept
 {
-    return s >= 0 && s < BasstraEngine::stringCount
-        ? static_cast<int>(math::Floor(strings[static_cast<size_t>(s)].fret + 0.5))
-        : 0;
+    if (s < 0 || s >= BasstraEngine::stringCount)
+        return 0;
+    const StringState& st = strings[static_cast<size_t>(s)];
+    return static_cast<int>(stoppedFret(st.fret, st.place));
 }
 
 double BasstraPerformer::velocityForce(int velocity) const noexcept
@@ -1468,7 +1476,8 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
     cancelEvents(s, EventKind::leaveString);
     // The fretting finger lets go of the fret but stays on the string.
     const double rest = st.fret, place = st.place;
-    const double at = fingerMetres(*guitar, s, rest, place);
+    const double stopped = stoppedFret(rest, place);
+    const double at = fingerMetres(*guitar, s, stopped, place);
     // With lookahead a shift follows an actual fret change. Only in
     // live play do we have to guess whether a finger will glide on.
     const double glideDraw = uniformDraw(glideHand), glideFrets = 0.25 + 0.5 * uniformDraw(glideHand);
@@ -1481,12 +1490,12 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
     const auto glideLength = static_cast<std::int64_t>(
         (slideBaseSeconds + slideSecondsPerFret * glideFrets) * slideTimingScale() * sampleRate);
     stopRub(s);
-    const double relRes = st.fret != 0.0 ? 0.25 * releaseFingerResistance(s) : releaseFingerResistance(s);
+    const double relRes = stopped != 0.0 ? 0.25 * releaseFingerResistance(s) : releaseFingerResistance(s);
     guitar->setDamper(s, 1, at, relRes, fingerWidth);
     const double lift = steadyStroke
         ? liftSeconds
         : lifeDraw(liftSeconds, logBetween(shortestLiftSeconds, longestLiftSeconds, uniformDraw(fretHand)));
-    if (st.fret != 0.0)
+    if (stopped != 0.0)
     {
         const double zScale = releaseLiftScale(s);
         const double flesh = (steadyStroke
@@ -1542,6 +1551,10 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
     st.bend = bent;
     st.order = order;
     st.released = true;
+    // The string loses its sustain during the lift, even if the contact
+    // is silent. A later slide needs another stroke to carry it.
+    st.releaseStart = now;
+    st.releaseLength = brushLength;
     st.restFret = rest;
     st.place = place;
     st.prepared = prepared;
@@ -1562,7 +1575,7 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
     // with the finger alone, go to 37 and 35: the finger's one flesh for every
     // string stops the light strings faster than recorded (README, Known
     // gaps).
-    if (rest == 0.0 && !damping)
+    if (stopped == 0.0 && !damping)
     {
         pluckHandResting[static_cast<size_t>(s)] = true;
         placePluckingHand(s);
@@ -1587,8 +1600,6 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
         st.releasing = true;
         st.releaseAt = at;
         st.brushTravel = travel;
-        st.releaseStart = now;
-        st.releaseLength = brushLength;
         st.rubNewtons = noise;
     }
     // The hand that lets a note go lies across the free strings with it, and
@@ -1687,12 +1698,11 @@ void BasstraPerformer::dampStrings(bool down) noexcept
         guitar->setDamper(s, 1, fingerMetres(*guitar, s, hand), fingerResistance, fingerWidth);
         if (st.fret != 0.0)
             guitar->setFret(s, 0.0);
-        // Bent strings stay bent under the hand (release).
+        // Bent strings stay bent under the hand. The damped line ends
+        // here, even while the last motion dies away.
         const double bent = st.bend;
-        const std::uint64_t order = st.order;
         st = StringState {};
         st.bend = bent;
-        st.order = order;
         st.handResting = true;
     }
 }
@@ -1815,18 +1825,27 @@ void BasstraPerformer::allNotesOff() noexcept
     delayedHead = delayedCount = 0;
     pedal = false;
     damping = false;
+    popping = false;
     solo = 0;
+    // Keep the latched style and the natural release, but end the
+    // stroke. An immediate restart cannot rake, strum or slide from it.
+    nextStrokeUp = false;
+    lastPluckString = -1;
+    lastPickedString = -1;
+    chordStart = -1000000;
+    chordStrings = 0;
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
         StringState& st = strings[static_cast<size_t>(s)];
+        st.order = 0;
         st.prepared = -1;
-        if (st.note >= 0)
+        // Lookahead can have pressed the fret before the pick arrives.
+        if (st.note >= 0 || st.fretted)
             release(s, false);
         else
         {
             stopRub(s);
-            if (!st.fretted)
-                guitar->setFret(s, 0.0); // a lift under way, its end dropped above
+            guitar->setFret(s, 0.0); // a lift under way, its end dropped above
         }
     }
 }
@@ -1863,8 +1882,12 @@ bool BasstraPerformer::strikeQueued(int stringIndex) const noexcept
     return false;
 }
 
-bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
+bool BasstraPerformer::playOnSoundingString(const Pending& p, int& pluckedSlideString) noexcept
 {
+    // Under the flat hand a note is a muted stroke. A chord needs a
+    // string for each note, not several moves along a single line.
+    if (damping || pendingCount > 1)
+        return false;
     // The line continues on the string it is ringing on.
     const bool requestedString = p.string >= 0 && p.string < BasstraEngine::stringCount
         && p.note >= openNote[p.string] && p.note - openNote[p.string] <= frets;
@@ -1913,6 +1936,17 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
     // hammer-on from the open string.
     const bool lifted = st.note < 0 && st.released;
     const double from = lifted ? st.restFret : st.fret;
+    if (from == fret)
+        return false; // A repeated pitch needs a new stroke.
+    // Residual motion can keep isSounding true long after a finger has
+    // muted the note. A slide carries only what still rings. Pluck at
+    // the previous fret and travel from there in either direction.
+    if (latched == Articulation::slide && lifted && now - st.releaseStart >= st.releaseLength)
+    {
+        if (stoppedFret(from, st.place) > 0.0)
+            pluckedSlideString = s;
+        return false;
+    }
     cancelEvents(s, EventKind::letGo);
     cancelEvents(s, EventKind::staccatoRelease);
     cancelEvents(s, EventKind::slapBounce);
@@ -1921,8 +1955,8 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
     cancelEvents(s, EventKind::shift);
     cancelEvents(s, EventKind::press);
     stopRub(s);
-    if (!damping)
-        restOnIdleStrings(s);
+    restOnIdleStrings(s);
+    st.chord = false; // The single note ends at key-up, even after a strum.
     st.strumHeld = false;
     st.released = false;
     st.handResting = false;
@@ -1991,11 +2025,11 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
     }
     else
     {
-        // The lifted finger goes back down where it rests before it glides;
-        // until the slide crosses its first fret nothing else would stop the
-        // string there (BasstraEngine::liftFromFret).
+        // A lift can interrupt another slide. The finger resumes at its
+        // fractional position, but the string must sound the actual fret
+        // even if the new slide never crosses another crown.
         if (lifted)
-            guitar->setFret(s, from);
+            guitar->setFret(s, stoppedFret(from, st.place));
         st.slide = true;
         st.rubNewtons = rubForce(s, frettedSlideNewtons);
         st.slideFrom = from;
@@ -2013,7 +2047,7 @@ bool BasstraPerformer::playOnSoundingString(const Pending& p) noexcept
         lastPickedString = fret > 0 ? s : -1;
     const double endFret = latched == Articulation::legato ? fret : from;
     st.fret = endFret;
-    st.fretted = endFret > 0.0;
+    st.fretted = stoppedFret(endFret, st.place) > 0.0;
     st.struckAt = now;
     st.extraPressMetres = 0.0;
     guitar->setExtraFretPress(s, 0.0);
@@ -2299,12 +2333,13 @@ void BasstraPerformer::startStroke() noexcept
                                                        : 0;
     Pending notes[BasstraEngine::stringCount];
     int wanted[BasstraEngine::stringCount] {};
+    int pluckedSlideString = -1;
     int count = 0;
     for (int i = 0; i < pendingCount; ++i)
     {
         const Pending& p = pending[static_cast<size_t>(i)];
         if ((latched == Articulation::legato || latched == Articulation::slide)
-            && playOnSoundingString(p))
+            && playOnSoundingString(p, pluckedSlideString))
             continue;
         if (latched == Articulation::harmonic && playHarmonic(p, sign * strokeForce(p.velocity)))
             continue;
@@ -2312,6 +2347,8 @@ void BasstraPerformer::startStroke() noexcept
         {
             wanted[count] = p.note;
             notes[count] = p;
+            if (pluckedSlideString >= 0)
+                notes[count].string = pluckedSlideString;
             if (inCompass(p.note) && p.note - below >= lowestNote)
                 notes[count].note -= below;
             ++count;
@@ -2353,12 +2390,14 @@ void BasstraPerformer::startStroke() noexcept
         // string and a slide one to glide. So a note the shift put on an
         // open string comes up from its first fret instead.
         const int target = wanted[i] - openNote[s];
-        const int rise = math::Min(wanted[i] - notes[i].note, math::Max(target - 1, 0));
+        StringState& st = strings[static_cast<size_t>(s)];
+        const int rise = s == pluckedSlideString
+            ? target - static_cast<int>(stoppedFret(st.restFret, st.place))
+            : math::Min(wanted[i] - notes[i].note, math::Max(target - 1, 0));
         const int fret = target - rise;
         if (fret > frets && inCompass(wanted[i]))
             continue;
         const bool dead = latched == Articulation::deadNote;
-        StringState& st = strings[static_cast<size_t>(s)];
         // A finger the hand sent ahead is on its fret already.
         const bool pressed = st.prepared == notes[i].note && st.fretted && st.fret == fret;
         const double place = pressed ? st.place : nextPlace();
@@ -2413,7 +2452,7 @@ void BasstraPerformer::startStroke() noexcept
         // where the treble falls too fast.
         e.touchWidth = dead ? fingerWidth : 0.0;
         e.pickOffset = strokePick;
-        e.slideFrets = latched == Articulation::slideIn ? rise : 0.0;
+        e.slideFrets = latched == Articulation::slideIn || s == pluckedSlideString ? rise : 0.0;
         e.bendSemitones
             = latched == Articulation::bend || latched == Articulation::halfBend ? rise : 0.0;
         e.style = pluckStyle;
@@ -2667,8 +2706,8 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             if (e.touchResistance > 0.0)
             {
                 const double settleRes = math::Max(1.5, releaseFingerResistance(s));
-                guitar->setDamper(s, 1, fingerMetres(*guitar, s, st.restFret, st.place),
-                                  settleRes, fingerWidth);
+                const double stopped = stoppedFret(st.restFret, st.place);
+                guitar->setDamper(s, 1, fingerMetres(*guitar, s, stopped, st.place), settleRes, fingerWidth);
             }
             else
             {
@@ -3048,7 +3087,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         cancelEvents(s, EventKind::staccatoRelease);
         schedule(sr);
     }
-    if (e.slideFrets > 0.0 && !damping)
+    if (e.slideFrets != 0.0 && !damping)
     {
         st.slide = true;
         st.rubNewtons = rubForce(s, frettedSlideNewtons);
@@ -3056,7 +3095,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         st.slideTo = e.fret + e.slideFrets;
         st.slideStart = now;
         st.slideLength = static_cast<std::int64_t>(
-            (slideBaseSeconds + slideSecondsPerFret * e.slideFrets) * slideTimingScale() * sampleRate);
+            (slideBaseSeconds + slideSecondsPerFret * math::Abs(e.slideFrets)) * slideTimingScale() * sampleRate);
     }
     if (e.bendSemitones > 0.0 && !damping)
     {
@@ -3171,8 +3210,7 @@ void BasstraPerformer::controlUpdate() noexcept
             // (fingerMetres), crosses the one before. So a slide steps
             // through every fret between, as a fretted glissando does.
             const double place = st.place;
-            const auto stopped = [place](double fret) { return math::Ceil(fret - place); };
-            const double before = stopped(st.fret);
+            const double before = stoppedFret(st.fret, place);
             const double u = st.slideLength > 0
                 ? static_cast<double>(now - st.slideStart) / static_cast<double>(st.slideLength)
                 : 1.0;
@@ -3180,22 +3218,12 @@ void BasstraPerformer::controlUpdate() noexcept
             {
                 st.fret = st.slideTo;
                 st.slide = false;
-                if (st.slideTo <= 0.0)
-                {
-                    st.fretted = false;
-                    if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
-                    {
-                        st.bend = 1.0;
-                        st.wheelPull = st.wheelMotion = 0.0;
-                        guitar->setBend(s, 1.0);
-                    }
-                }
             }
             else
                 st.fret = st.slideFrom + (st.slideTo - st.slideFrom) * u * u * (3.0 - 2.0 * u);
-            if (stopped(st.fret) != before)
+            const double nextFret = stoppedFret(st.fret, place);
+            if (nextFret != before)
             {
-                const double nextFret = stopped(st.fret);
                 if (nextFret > 0.0)
                 {
                     st.fretted = true;
@@ -3204,7 +3232,16 @@ void BasstraPerformer::controlUpdate() noexcept
                 }
                 else
                 {
+                    // The bend ends when the finger clears the first
+                    // fret. On a slow slide from fret five this can
+                    // precede the end of the gesture by over 80 ms.
                     st.fretted = false;
+                    if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
+                    {
+                        st.bend = 1.0;
+                        st.wheelPull = st.wheelMotion = 0.0;
+                        guitar->setBend(s, 1.0);
+                    }
                     guitar->setFret(s, nextFret);
                 }
             }
