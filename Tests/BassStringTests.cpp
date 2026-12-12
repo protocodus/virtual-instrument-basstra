@@ -688,6 +688,56 @@ void testNeckConductance()
     check(d3 > 4.0 * g2, "the 433 Hz resonance takes the 12th fret's 3rd partials and spares the G's 2nd");
 }
 
+// Impulse response at the E's third fret, where every mode has a
+// nonzero shape. With one string loading that point, the velocity per
+// unit push is Y / (1 + Z Y). Evaluate Y independently at the bilinear
+// frequency of each mode, including the phase as well as the level.
+void testNeckResponseAtEveryRate()
+{
+    using Complex = std::complex<double>;
+    double worst = 0.0;
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0, 352800.0, 384000.0})
+    {
+        constexpr double fret = 3.0, z = 2.0;
+        BassNeck neck;
+        neck.prepare(rate);
+        neck.place(0, fret, z);
+        std::array<Complex, BassNeck::modeCount> phase, step, measured {};
+        phase.fill(1.0);
+        for (size_t j = 0; j < step.size(); ++j)
+            step[j] = std::polar(1.0, -2.0 * pi * BassNeck::resonances[j].hz / rate);
+
+        // Two seconds puts even the slowest decay below the float floor.
+        for (int i = 0; i < 2 * rate; ++i)
+        {
+            float push[BassNeck::stringSlots] {i == 0 ? 1.0f : 0.0f};
+            float velocity[BassNeck::stringSlots] {};
+            neck.move(push, velocity);
+            for (size_t j = 0; j < step.size(); ++j)
+            {
+                measured[j] += static_cast<double>(velocity[0]) * phase[j];
+                phase[j] *= step[j];
+            }
+        }
+        for (size_t j = 0; j < step.size(); ++j)
+        {
+            const double f = BassNeck::resonances[j].hz;
+            Complex y = 0.0;
+            for (int k = 0; k < BassNeck::modeCount; ++k)
+            {
+                const auto& mode = BassNeck::resonances[static_cast<size_t>(k)];
+                const double r = std::tan(pi * f / rate) / std::tan(pi * mode.hz / rate);
+                const Complex b(0.0, r / mode.q);
+                y += BassNeck::conductance(k, 0, fret) * b / (1.0 - r * r + b);
+            }
+            const double error = std::abs(measured[j] / (y / (1.0 + z * y)) - 1.0);
+            check(error < 1e-5, "loaded neck retains its complex admittance at every rate");
+            worst = std::max(worst, error);
+        }
+    }
+    std::printf("loaded neck, 44.1 to 384 kHz: worst complex error %.3g %%\n", 100.0 * worst);
+}
+
 void testNeck()
 {
     // Partials at the Action Bass's dead spots: what the poles' swing loses
@@ -1019,6 +1069,99 @@ void testBendAndGlide()
               "a slide to the 9th fret is in tune there");
         check(peakAbs(slid) < 1.5 * before, "a slide adds no energy");
     }
+}
+
+void testDispersionRetuning()
+{
+    // At 1.35x pitch the old half-period still fits on the new loop at
+    // 2.4x. Try a bend (ramped) and a refret (immediate) without forcing
+    // a relocation. Inspect the wave as it arrives at the neck. Moving
+    // the split can hide a burst there from the pickup.
+    constexpr double rate = 384000.0;
+    for (int s : {0, 3})
+        for (double fret : {0.0, 1.0})
+        {
+            auto string = makeString(rate, s, 0.0);
+            string->setTuning(0.0, 1.35 * 1.35);
+            const double incident = lightNewtons / (2.0 * string->impedance());
+            string->pluck(lightNewtons, pickMetres, 0.0002);
+            run(*string, rate, 0.2);
+            string->setTuning(fret, 2.4 * 2.4);
+            std::array<float, BassString::tapCount> taps {}, alongTop {};
+            for (int i = 0; i < BassString::dispersionSections; ++i)
+            {
+                check(std::abs(string->arrive()) < 2.0 * incident,
+                      "a refret or bend keeps dispersion memory from bursting into the neck");
+                string->leave(0.0f, taps, alongTop);
+            }
+        }
+
+    // A small vibrato step crosses the dispersion refit threshold.
+    // Reversing it before the next sample must leave the wave intact.
+    for (double sampleRate : {48000.0, 384000.0})
+        for (int index : {0, 2, 3})
+        {
+            auto clean = makeString(sampleRate, index, 0.0);
+            clean->pluck(lightNewtons, pickMetres, 0.0002);
+            run(*clean, sampleRate, 0.2);
+            auto bent = std::make_unique<BassString>(*clean);
+            bent->setTuning(0.0, 1.025);
+            bent->setTuning(0.0, 1.0);
+            check(run(*clean, sampleRate, 0.05) == run(*bent, sampleRate, 0.05),
+                  "a small vibrato step and its reversal leave the ringing string undamped");
+        }
+}
+
+void testLargeBendRelocatesBothRails()
+{
+    // At 4x pitch, the old left rail alone is longer than a full new
+    // period. Neither a 32 nor a 64 sample ramp can walk it far enough.
+    // The safe split must therefore be immediate and independent of the
+    // ramp duration. The old allpass states must not burst into the rail.
+    for (double rate : {48000.0, 384000.0})
+        for (int s : {0, 3})
+        {
+            const auto jump = [&](int ramp) {
+                auto string = std::make_unique<BassString>();
+                string->prepare(rate, s, ramp);
+                string->setTaps({bridgeMetres});
+                string->pluck(lightNewtons, pickMetres, 0.0002);
+                run(*string, rate, 0.2);
+                string->setTuning(0.0, 16.0);
+                return run(*string, rate, 0.1);
+            };
+            const auto bent = jump(32);
+            check(bent == jump(64), "a two-octave bend relocates the split before reading the shorter loop");
+            const auto& spec = BassString::construction(s);
+            const double z = spec.kilogramsPerMetre * 2.0 * BassString::scaleMetres * spec.openHz;
+            const double peak = peakAbs(bent);
+            check(peak > 0.0 && peak < lightNewtons / z,
+                  "relocating the rails keeps the peak below two incident pluck waves");
+        }
+}
+
+void testReversedBend()
+{
+    // Begin opening a very short loop, then reverse while the split
+    // passes the midpoint of the new note. An old target used to keep
+    // walking past that note's entire period.
+    constexpr double rate = 48000.0;
+    constexpr int index = 3;
+    auto string = std::make_unique<BassString>();
+    string->prepare(rate, index, 32);
+    string->setTaps({bridgeMetres});
+    string->pluck(lightNewtons, pickMetres, 0.0002);
+    run(*string, rate, 0.2);
+    string->setTuning(0.0, 16.0);
+    run(*string, rate, 0.1);
+    string->setTuning(0.0, 1.0);
+    run(*string, rate, 39.0 / rate);
+    string->setTuning(0.0, 2.4 * 2.4);
+    const auto after = run(*string, rate, 0.71);
+    const double target = 2.4 * BassString::construction(index).openHz;
+    const double hz = peakFrequency(after, rate, target, 4.0);
+    std::printf("reversed bend %.3f Hz, target %.3f Hz\n", hz, target);
+    check(std::abs(cents(hz, target)) < 1.0, "a rapid bend reversal stays in tune");
 }
 
 void testFretJumpsStayBounded()
@@ -1833,6 +1976,22 @@ void testNonFiniteAndInvalidSetters()
           "setTuning(-Inf, -5.0, glide) clamps cleanly");
     str.setDamper(0, nan, inf, -inf);
     str.setDamper(1, -1.0, nan, 10.0);
+    str.setFingerEnd(1.0, 0.001, inf);
+    str.press(0.001, nan);
+    str.rub(0.1, inf, 1.0);
+    str.pluck(0.5, pickMetres, inf);
+    using Slap = BassString::SlapPopParams;
+    for (auto field : {&Slap::topPlaneScale, &Slap::fretImpactStiffness, &Slap::fretImpactDecaySeconds,
+                       &Slap::fretClearanceScale, &Slap::slapThumpImpulse, &Slap::slapClackImpulse,
+                       &Slap::slapClackMidShare, &Slap::attackPitchSnapCents, &Slap::attackPitchSnapDecaySeconds})
+    {
+        Slap slap;
+        slap.technique = BassString::PluckTechnique::slap;
+        slap.*field = inf;
+        str.pluck(0.5, pickMetres, 0.001, 0.0, false, 0.0, 800.0, 1.0, 0.0, 0.0, 0.0, slap);
+    }
+    str.pluck(0.5, pickMetres, 0.001, 0.0, false, 0.0, 800.0, 1.0, 0.0, 0.0, 0.0, {}, 0.1, nan);
+    check(str.onFret() && !str.isDriven(), "invalid gestures cannot start a force or a lift");
     str.pluck(0.5, pickMetres, 0.001);
     const auto badOut = run(str, 48000.0, 0.05);
     bool allFinite = true;
@@ -1880,6 +2039,7 @@ int main()
     testResetRubbing();
     testFingerForceDoesNotFollowThePick();
     testNeckConductance();
+    testNeckResponseAtEveryRate();
     testNeck();
     testPerSecondLoss();
     testNodes();
@@ -1887,6 +2047,9 @@ int main()
     testPalm();
     testTensionModulation();
     testBendAndGlide();
+    testDispersionRetuning();
+    testLargeBendRelocatesBothRails();
+    testReversedBend();
     testFretJumpsStayBounded();
     testPickContact();
     testRestingDeflection();

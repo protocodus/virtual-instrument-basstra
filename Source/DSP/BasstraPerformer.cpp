@@ -966,6 +966,9 @@ BasstraPerformer::BasstraPerformer()
 
 void BasstraPerformer::prepare(double rate)
 {
+    // Keep the gesture clock, amp and limiter at the engine's rate.
+    // Invalid host rates must never reach the event-to-sample casts.
+    rate = math::IsFinite(rate) && rate > 0.0 ? clamp(rate, 8000.0, 384000.0) : 44100.0;
     sampleRate = rate;
     // A fingertip takes time to load and unload the string. Two cascaded
     // stages give a continuous S-shaped response to a coarse wheel message.

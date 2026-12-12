@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Math/Complex.h"
 
 #include <array>
@@ -78,17 +79,15 @@ private:
     // Solves the strings' load on the modes again (place).
     void solve() noexcept;
 
-    // Each mode (b, 0, -b) / (1, a1, a2) from the modal force to the modal
-    // velocity, without its conductance, which the couplings carry.
+    // Two trapezoidal integrators per mode. The band state is scaled by
+    // 1/Q so the band output is the velocity u at unit peak conductance.
     struct Mode
     {
-        float numerator = 0.0f;
-        float a1 = 0.0f;
-        float a2 = 0.0f;
-        float velocity1 = 0.0f;
-        float velocity2 = 0.0f;
-        float force1 = 0.0f;
-        float force2 = 0.0f;
+        double direct = 0.0;
+        double feedback = 0.0;
+        double lowStep = 0.0;
+        double band = 0.0;
+        double low = 0.0;
     };
     std::array<Mode, modeCount> modes {};
     // coupling[k][s] = mode k's shape at string s's fret; impedance[s] its load.
@@ -96,10 +95,9 @@ private:
     std::array<float, stringSlots> impedance {};
     std::array<double, stringSlots> fretAt {};
     // With M = C Z C^T, the modal velocities u solve (I + B M) u = B C p + r:
-    // gain = (I + B M)^-1 B C, history = (I + B M)^-1, load = M.
-    std::array<std::array<float, stringSlots>, modeCount> gain {};
-    std::array<std::array<float, modeCount>, modeCount> history {};
-    std::array<std::array<float, modeCount>, modeCount> load {};
+    // gain = (I + B M)^-1 B C, history = (I + B M)^-1.
+    std::array<std::array<double, stringSlots>, modeCount> gain {};
+    std::array<std::array<double, modeCount>, modeCount> history {};
     bool dirty = true;
     float peakVelocity = 0.0f;
 };
@@ -321,6 +319,12 @@ public:
     using PluckTechnique = BassPluckTechnique;
     using SlapPopParams = BassSlapPopParams;
 
+    // Also checked by the engine before a stroke can finish a lift.
+    bool acceptsPluck(double forceNewtons, double metresFromBridge, double releaseSeconds,
+                      double strokeMetresPerSecond, double heldShare, double contactStiffnessNewtonsPerMetre,
+                      double wrapScrapeScale, double contactWidthMetres, double fleshShape, double fleshGrainScale,
+                      const SlapPopParams& slapPop, double skinNewtons, double skinFollowSeconds) const noexcept;
+
     void pluck(double forceNewtons, double metresFromBridge, double releaseSeconds,
                double strokeMetresPerSecond = 0.0, bool opposedPlanes = false,
                double heldShare = 0.0,
@@ -417,13 +421,7 @@ private:
     // loss adds to the string's on every trip: seventh order keeps it under
     // 4 dB/s on the high E at 8 kHz (third order loses 75, more than the
     // string's own 37).
-    struct LoopTap
-    {
-        int base = 3;
-        float weight[8] {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    };
-    static LoopTap loopTapAt(double position) noexcept;
-    static void loopTapPair(double first, double second, LoopTap& a, LoopTap& b) noexcept;
+    protocodus::dsp::filters::Lagrange7TapPair fretTap;
 
     // One plane of the swing: its rails and its fret end's filter states.
     struct Plane
@@ -434,8 +432,6 @@ private:
         std::array<float, dispersionSections> allpassState {};
         float dcMean = 0.0f;
         double historySum = 0.0;
-        double loopTapPosition = -1.0;
-        LoopTap loopTap;
         std::array<float, railSize> right {};
         std::array<float, railSize> left {};
     };
@@ -448,9 +444,6 @@ private:
     void designDispersion(double stiffnessNow, double f0) noexcept;
     double positionSamples(double metres) const noexcept;
     float readRight(const Plane& plane, const Tap& tap) const noexcept;
-    float readRight(const Plane& plane, const LoopTap& tap) const noexcept;
-    void readRightPair(const LoopTap& polesTap, const LoopTap& topTap,
-                       float& polesOut, float& topOut) const noexcept;
     float readLeft(const Plane& plane, const Tap& tap) const noexcept;
     void readPickupPair(const Tap& tap, float& towardPoles, float& alongTop) const noexcept;
     void clearLeft(int fromPosition, int toPosition) noexcept;

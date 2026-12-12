@@ -760,12 +760,66 @@ void testCoilPickOverlapAndOpenJoinPluck()
           "open pluck during open-join wait keeps full fundamental energy");
 }
 
+void testOpenStringRejoinsNeck()
+{
+    // Restating that a string already back on its nut is on the neck
+    // must not change its next note. Test a drained string, an interrupted
+    // drain and a quiet string with nothing to drain.
+    for (int scenario = 0; scenario < 3; ++scenario)
+    {
+        auto actual = makeEngine(), restated = makeEngine();
+        for (BasstraEngine* engine : {actual.get(), restated.get()})
+        {
+            engine->setFret(0, 5.0);
+            if (scenario != 2)
+            {
+                engine->pluck(0, ordinaryNewtons, 0.17, 0.0011);
+                render(*engine, 0.15);
+            }
+            engine->liftFromFret(0, 1.5);
+            engine->setFret(0, 0.0);
+            if (scenario == 1)
+                engine->reset();
+            render(*engine, 0.14);
+        }
+        restated->liftFromFret(0, 0.0);
+        for (BasstraEngine* engine : {actual.get(), restated.get()})
+            engine->pluck(0, ordinaryNewtons, 0.17, 0.0011);
+        check(render(*actual, 0.2) == render(*restated, 0.2),
+              "a released string back on the nut loads the shared neck again");
+    }
+}
+
 void testNonFiniteGuards()
 {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
 
     const double expectedOpenHz = BasstraEngine::restPitch(0) * BassString::construction(0).openHz;
+
+    // A bad event must leave both the waveguides and the pickup's
+    // displacement observer alone. Zeroing a non-finite jack sample hides
+    // poisoned state until a later note tries to play.
+    auto clean = makeEngine(), malformed = makeEngine();
+    for (BasstraEngine* g : {clean.get(), malformed.get()})
+    {
+        g->pluck(1, 2.0, 0.17, 0.0011);
+        render(*g, 0.05);
+    }
+    malformed->press(1, 5.0, 0.001, inf);
+    malformed->press(1, nan, 0.001, 0.002);
+    malformed->liftFromFret(1, 1.5, 0.001, inf);
+    malformed->rub(1, 0.17, nan, 1.0);
+    malformed->pluck(0, nan, 0.17, 0.0011);
+    malformed->pluck(0, 1.0, nan, 0.0011);
+    malformed->pluck(0, 1.0, 0.17, inf);
+    malformed->pluck(0, 1.0, 0.17, 0.0011, 1.0, false, nan);
+    check(render(*clean, 0.05) == render(*malformed, 0.05),
+          "invalid gestures leave the ringing strings undisturbed");
+    for (BasstraEngine* g : {clean.get(), malformed.get()})
+        g->pluck(0, 2.0, 0.17, 0.0011);
+    check(render(*clean, 0.2) == render(*malformed, 0.2),
+          "the next pluck plays unchanged without a reset");
 
     // Test invalid/non-finite prepare sample rates fall back cleanly to 44100 Hz.
     for (double badRate : {nan, -inf, 0.0})
@@ -909,6 +963,7 @@ int main()
     testLateralBendPoleFlux();
     testBendGeometryLifecycle();
     testCoilPickOverlapAndOpenJoinPluck();
+    testOpenStringRejoinsNeck();
     testNonFiniteGuards();
     testJazzCoils();
     if (failures == 0)

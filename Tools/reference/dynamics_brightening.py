@@ -25,7 +25,10 @@ hardest.
 
 The model plays 15 notes (E1 to D4, each at its lowest fret) with the
 fingers and the thumb at velocities 21, 64, 106 and 127, rendered dry by
-RenderBasstra --tab.
+RenderBasstra --tab. For the Jazz comparison, read both recorded
+layers again on exactly those 15 pitches and render the same finger
+ladder through the J's two coils. Layer 062 and MIDI velocity 64 are
+the nearest available pair, not a calibration of the player's force.
 
 Usage: python3 -I dynamics_brightening.py <training set> <RenderBasstra> [work dir]
 NumPy and soundfile.
@@ -171,11 +174,13 @@ def write_midi(path, keyswitch):
     return index
 
 
-def model(renderer, work, style):
-    mid = os.path.join(work, style + '.mid')
-    wav = os.path.join(work, style + '.wav')
+def model(renderer, work, style, bass='p'):
+    stem = style if bass == 'p' else style + '-' + bass
+    mid = os.path.join(work, stem + '.mid')
+    wav = os.path.join(work, stem + '.wav')
     index = write_midi(mid, KEYSWITCH[style])
-    subprocess.run([renderer, '--tab', '--tail', '1', mid, wav], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([renderer, '--bass', bass, '--tab', '--tail', '1', mid, wav],
+                   check=True, stdout=subprocess.DEVNULL)
     x, sr = sf.read(wav)
     layers = {}
     for t, n, v in index:
@@ -200,7 +205,8 @@ def main():
         thumb = rickenbacker(root, thumb_sets, channel)
         show(f'Rickenbacker thumb, {pickup}', thumb, 'A', 'B')
         show(f'Rickenbacker thumb, {pickup}', thumb, 'B', 'C')
-    show('MDM Jazz Bass fingers', mdm(root), '062', '127')
+    jazz = mdm(root)
+    show('MDM Jazz Bass fingers', jazz, '062', '127')
     lf = low_fat(root)
     show('Low Fat Bass fingers', lf, 0, 42)
     show('Low Fat Bass fingers', lf, 42, 84)
@@ -209,6 +215,10 @@ def main():
     show('Basstra fingers', finger, 21, 127)
     show('Basstra fingers', finger, 21, 64)
     show('Basstra fingers', finger, 64, 127)
+    pitch_names = 'C C# D D# E F F# G G# A A# B'.split()
+    matched = {n: jazz[pitch_names[n % 12] + str(n // 12 - 1)] for n in NOTES}
+    show('MDM Jazz Bass, same pitches', matched, '062', '127')
+    show('Basstra J, both coils', model(renderer, work, 'finger', bass='j'), 64, 127)
     thumb = model(renderer, work, 'thumb')
     show('Basstra thumb', thumb, 21, 64)
     show('Basstra thumb', thumb, 64, 127)

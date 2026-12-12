@@ -1,11 +1,13 @@
 #include "BassString.h"
 
-#include "ProtocodusDSP/Filters/Biquad.h"
 #include "ProtocodusDSP/Filters/DelayLine.h"
+#include "ProtocodusDSP/Filters/TptStateVariable.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
 #include "ProtocodusDSP/Math/Simd.h"
 #include "ProtocodusDSP/Oscillators/Blep.h"
+
+#include <climits>
 
 #if defined(__GNUC__) || defined(__clang__)
 #define BASSTRA_FORCE_INLINE __attribute__((always_inline)) inline
@@ -25,8 +27,6 @@ namespace filters = protocodus::dsp::filters;
 // BassString's sample loop) while keeping SSE/NEON alignment safe on x86_64.
 using Float2 = math::Float2Fast;
 static_assert(sizeof(Float2) == 8 && alignof(Float2) == 4, "Float2 ABI");
-using Double2 = math::Double2;
-static_assert(sizeof(Double2) == 16 && alignof(Double2) == 8, "Double2 ABI");
 using Float4 = math::Float4;
 static_assert(sizeof(Float4) == 16 && alignof(Float4) == 4, "Float4 ABI");
 
@@ -622,60 +622,6 @@ BassString::Tap BassString::tapAt(double position) noexcept
     return tap;
 }
 
-BassString::LoopTap BassString::loopTapAt(double position) noexcept
-{
-    // Seventh-order Lagrange over base..base+7, the read point inside the
-    // middle interval. Positions are positive, so truncation is the floor.
-    LoopTap tap;
-    const int whole = static_cast<int>(position);
-    tap.base = whole - 3;
-    double w[8] {};
-    filters::Lagrange7Weights(position - static_cast<double>(whole), w);
-    for (int i = 0; i < 8; ++i)
-        tap.weight[i] = static_cast<float>(w[i]);
-    return tap;
-}
-
-void BassString::loopTapPair(double first, double second, LoopTap& a, LoopTap& b) noexcept
-{
-    // Seventh-order Lagrange over base..base+7, paired in Double2 so both
-    // planes' fret-end weights are computed together with identical IEEE-754 order.
-    const int baseA = static_cast<int>(first);
-    const int baseB = static_cast<int>(second);
-    a.base = baseA - 3;
-    b.base = baseB - 3;
-    const Double2 t = Double2::Of(first - static_cast<double>(baseA),
-                                  second - static_cast<double>(baseB));
-    const Double2 u = Double2::Splat(3.0) + t;
-    Double2 left[8] {};
-    Double2 right[8] {};
-    left[0] = Double2::Splat(1.0);
-#if defined(__clang__)
-#pragma unroll
-#endif
-    for (int k = 1; k < 8; ++k)
-        left[k] = left[k - 1] * (u - Double2::Splat(static_cast<double>(k - 1)));
-    right[7] = Double2::Splat(1.0);
-#if defined(__clang__)
-#pragma unroll
-#endif
-    for (int k = 6; k >= 0; --k)
-        right[k] = right[k + 1] * (u - Double2::Splat(static_cast<double>(k + 1)));
-    constexpr double kInvFact[8] {
-        -1.0 / 5040.0, 1.0 / 720.0, -1.0 / 240.0, 1.0 / 144.0,
-        -1.0 / 144.0,  1.0 / 240.0, -1.0 / 720.0,  1.0 / 5040.0
-    };
-#if defined(__clang__)
-#pragma unroll
-#endif
-    for (int k = 0; k < 8; ++k)
-    {
-        const Double2 wk = left[k] * right[k] * Double2::Splat(kInvFact[k]);
-        a.weight[k] = static_cast<float>(wk[0]);
-        b.weight[k] = static_cast<float>(wk[1]);
-    }
-}
-
 void BassString::prepare(double rate, int stringIndex, int updateSamples) noexcept
 {
     sampleRate = sanitizeSampleRate(rate);
@@ -767,8 +713,7 @@ void BassString::settle() noexcept
 void BassString::reset() noexcept
 {
     settle();
-    for (Plane* plane : {&poles, &top})
-        plane->loopTapPosition = -1.0;
+    fretTap = {};
     write = 0;
     skipped = -1;
     force = forceStart = forceEnd = 0.0;
@@ -830,6 +775,9 @@ void BassString::reset() noexcept
 void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
                               double chatterSeconds) noexcept
 {
+    if (!math::IsFinite(kilogramsPerSecond) || !math::IsFinite(chatterMetres)
+        || !math::IsFinite(chatterSeconds) || chatterSeconds * sampleRate >= INT_MAX)
+        return;
     const double z = characteristicImpedance;
     const bool wasChattering = chattering;
     const int prevRemaining = chatterRemaining, prevLength = chatterLength;
@@ -1323,11 +1271,16 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
         openJoinFadeRemaining = 0;
         openJoinDrainRemaining = 0;
     }
-    else if (newFret == 0.0 && !glide && tuned && fret > 0.0 && lifted
-             && (isDriven() || historySquares > 1e-15))
+    else if (newFret == 0.0 && !glide && tuned && fret > 0.0 && lifted)
     {
-        beginOpenJoin(tensionRatio);
-        return;
+        if (isDriven() || historySquares > 1e-15)
+        {
+            beginOpenJoin(tensionRatio);
+            return;
+        }
+        // A quiet string has no wave to drain. Give it back to the nut
+        // now, just as finishOpenJoin does after a sounding note.
+        setFingerEnd(0.0);
     }
     tunedTension = tensionRatio;
     const bool fretMoved = newFret != fret;
@@ -1373,9 +1326,35 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     // B grows as the speaking length squared shrinks and falls with tension.
     const double stiffnessNow = (fret == 0.0 ? spec->stiffness : spec->stiffness * math::Pow(2.0, fret / 6.0))
         / tensionRatio;
+    constexpr double refit = 0.02;
     if (designedStiffness < 0.0
-        || math::Abs(stiffnessNow / designedStiffness - 1.0) > 0.02 || aged)
+        || math::Abs(stiffnessNow / designedStiffness - 1.0) > refit || aged)
+    {
+        const float previous = allpassCoefficient;
         designDispersion(stiffnessNow, fundamental);
+        // Each section stores w = x - a w[-1], so a steady velocity x
+        // leaves x / (1 + a). A refret or bend can change a from -0.986
+        // to 0 at 384 kHz, dumping 70 times the velocity into the rail
+        // even when the split stays put. Carry x over on a jump. Only
+        // shrink the state, never boost it on the return.
+        //
+        // Scaling on every small upward refit would drain a held note
+        // during vibrato (up to 0.25 dB/s extra on the E at 5 Hz, +/-50 cents).
+        // Leave room for two ordinary refit steps, then blend to full
+        // correction over the next two to avoid a step at the boundary.
+        if (tuned && allpassCoefficient > previous)
+        {
+            const double ratio = (1.0 + allpassCoefficient) / (1.0 + previous);
+            if (ratio > 1.0 + 2.0 * refit)
+            {
+                const double amount = math::Min(1.0, (ratio - 1.0 - 2.0 * refit) / (2.0 * refit));
+                const float scale = static_cast<float>(1.0 + amount * (1.0 / ratio - 1.0));
+                for (Plane* plane : {&poles, &top})
+                    for (float& state : plane->allpassState)
+                        state *= scale;
+            }
+        }
+    }
 
     const double w0 = 2.0 * pi * fundamental / sampleRate;
     double s0 = 0.0, c0 = 0.0;
@@ -1397,7 +1376,15 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     const double half = 0.5 * total;
     const int halfWhole = static_cast<int>(half);
 
-    if (!tuned || (fretMoved && !glide) || (!glide && !isDriven() && historySquares <= 1e-15))
+    // A large pitch jump can shorten the round trip faster than the
+    // left rail can walk (one cell per sample). If the right rail would
+    // run out of history for its eight taps, move the split as on a
+    // refret. The converse jump must also fit on the right rail.
+    const double rightAtTarget = total - leftLength;
+    const double minRead = 3.0 + stretch + math::Max(0.0, topShortfall - neckDelay);
+    const bool relocate = rightAtTarget < minRead || rightAtTarget > railSize - 5.0;
+    const bool sounding = isDriven() || historySquares > 1e-15;
+    if (!tuned || relocate || (fretMoved && !glide) || (!glide && !sounding))
     {
         // Stop the string at the new fret now. Waves beyond a shorter
         // string are trapped behind the finger; a longer string has nothing
@@ -1405,7 +1392,6 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
         // was already reflected there.
         if (tuned)
         {
-            const bool sounding = isDriven() || historySquares > 1e-15;
             const double oldRead = loopDelay - leftLength;
             const double newRead = total - halfWhole;
             if (sounding && (halfWhole > leftLength || newRead > oldRead))
@@ -1458,9 +1444,11 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
 
     // A bend keeps the left rail and lets the right rail's read absorb the
     // change, until the split drifts from the string's middle; a glide
-    // follows the middle. The left rail then moves one sample at a time.
+    // follows the middle. A split already in motion must follow the
+    // new midpoint too. Otherwise a reversed bend inside the deadband
+    // can keep lengthening the left rail until the right disappears.
     const double split = total - leftLength;
-    if (glide || math::Abs(split - half) > 0.1 * half + 2.0)
+    if (glide || leftLength != leftTarget || math::Abs(split - half) > 0.1 * half + 2.0)
         leftTarget = halfWhole;
     loopDelayTarget = total;
     rampRemaining = rampSamples;
@@ -1711,7 +1699,7 @@ void BassString::updateDamperTuning() noexcept
         return;
     }
     const double split = total - leftLength;
-    if (math::Abs(split - half) > 0.1 * half + 2.0)
+    if (leftLength != leftTarget || math::Abs(split - half) > 0.1 * half + 2.0)
         leftTarget = halfWhole;
     loopDelayTarget = total;
     rampRemaining = rampSamples;
@@ -1911,6 +1899,23 @@ void BassString::clearRight(int fromPosition, int toPosition) noexcept
             plane->right[static_cast<size_t>((write - s) & railMask)] = 0.0f;
 }
 
+bool BassString::acceptsPluck(double forceNewtons, double metresFromBridge, double releaseSeconds,
+                              double strokeMetresPerSecond, double heldShare, double contactStiffnessNewtonsPerMetre,
+                              double wrapScrapeScale, double contactWidthMetres, double fleshShape, double fleshGrainScale,
+                              const SlapPopParams& slapPop, double skinNewtons, double skinFollowSeconds) const noexcept
+{
+    for (double value : {forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
+                         heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale, contactWidthMetres,
+                         fleshShape, fleshGrainScale, skinNewtons, skinFollowSeconds, slapPop.topPlaneScale,
+                         slapPop.fretImpactStiffness, slapPop.fretImpactDecaySeconds, slapPop.fretClearanceScale,
+                         slapPop.slapThumpImpulse, slapPop.slapClackImpulse, slapPop.slapClackMidShare,
+                         slapPop.attackPitchSnapCents, slapPop.attackPitchSnapDecaySeconds})
+        if (!math::IsFinite(value))
+            return false;
+    // The skin hold counter includes the sample after the release.
+    return releaseSeconds * sampleRate < INT_MAX;
+}
+
 void BassString::pluck(double forceNewtons, double metresFromBridge,
                         double releaseSeconds, double strokeMetresPerSecond,
                         bool opposedPlanes, double heldShare,
@@ -1924,7 +1929,11 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
                         double skinFollowSeconds,
                         std::uint32_t skinSeed) noexcept
 {
-    if (skinNewtons > 0.0 && math::IsFinite(skinNewtons))
+    if (!acceptsPluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
+                      heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale, contactWidthMetres,
+                      fleshShape, fleshGrainScale, slapPop, skinNewtons, skinFollowSeconds))
+        return;
+    if (skinNewtons > 0.0)
     {
         // From the stroke's start through its release at full level, then
         // fading as the pad follows through past the string.
@@ -2105,6 +2114,8 @@ void BassString::startRelease(double from, double to, double seconds) noexcept
 
 void BassString::rub(double metresFromBridge, double speed, double newtons) noexcept
 {
+    if (!math::IsFinite(metresFromBridge) || !math::IsFinite(speed) || !math::IsFinite(newtons))
+        return;
     if (speed == 0.0 && !isRubbing())
         return;
     if (speed != 0.0)
@@ -2129,6 +2140,9 @@ void BassString::rub(double metresFromBridge, double speed, double newtons) noex
 
 void BassString::press(double depthMetres, double seconds, double landingScale) noexcept
 {
+    if (!math::IsFinite(depthMetres) || !math::IsFinite(seconds) || !math::IsFinite(landingScale)
+        || math::Abs(seconds * sampleRate) >= INT_MAX)
+        return;
     pressDepth = depthMetres;
     // Up to twice the rigid stroke's speed the path still runs one way,
     // starting slower and landing faster: a finger driven into the fret.
@@ -2219,71 +2233,6 @@ float BassString::readRight(const Plane& plane, const Tap& tap) const noexcept
          + tap.weight[1] * plane.right[static_cast<size_t>((index - 1) & railMask)]
          + tap.weight[2] * plane.right[static_cast<size_t>((index - 2) & railMask)]
          + tap.weight[3] * plane.right[static_cast<size_t>((index - 3) & railMask)];
-}
-
-float BassString::readRight(const Plane& plane, const LoopTap& tap) const noexcept
-{
-    const int index = (write - tap.base) & railMask;
-    if (index >= 7)
-    {
-        const float* r = plane.right.data() + index;
-        const float* w = tap.weight;
-        return ((((((w[0] * r[0] + w[1] * r[-1]) + w[2] * r[-2]) + w[3] * r[-3])
-                  + w[4] * r[-4]) + w[5] * r[-5]) + w[6] * r[-6]) + w[7] * r[-7];
-    }
-    const float* w = tap.weight;
-    const float* r = plane.right.data();
-    return ((((((w[0] * r[static_cast<size_t>(index)]
-               + w[1] * r[static_cast<size_t>((index - 1) & railMask)])
-              + w[2] * r[static_cast<size_t>((index - 2) & railMask)])
-             + w[3] * r[static_cast<size_t>((index - 3) & railMask)])
-            + w[4] * r[static_cast<size_t>((index - 4) & railMask)])
-           + w[5] * r[static_cast<size_t>((index - 5) & railMask)])
-          + w[6] * r[static_cast<size_t>((index - 6) & railMask)])
-         + w[7] * r[static_cast<size_t>((index - 7) & railMask)];
-}
-
-BASSTRA_FORCE_INLINE void BassString::readRightPair(const LoopTap& polesTap, const LoopTap& topTap,
-                                                    float& polesOut, float& topOut) const noexcept
-{
-    const int ip = (write - polesTap.base) & railMask;
-    const int it = (write - topTap.base) & railMask;
-    const float* pw = polesTap.weight;
-    const float* tw = topTap.weight;
-    if (ip >= 7 && it >= 7)
-    {
-        const float* pr = poles.right.data() + ip;
-        const float* tr = top.right.data() + it;
-        Float2 acc = Float2::Of(pw[1], tw[1]) * Float2::Of(pr[-1], tr[-1]);
-        acc = math::MulAdd(acc, Float2::Of(pw[0], tw[0]), Float2::Of(pr[0], tr[0]));
-#if defined(__clang__)
-#pragma unroll
-#endif
-        for (int k = 2; k < 8; ++k)
-            acc = math::MulAdd(acc, Float2::Of(pw[k], tw[k]), Float2::Of(pr[-k], tr[-k]));
-        polesOut = acc[0];
-        topOut = acc[1];
-        return;
-    }
-    const float* pr = poles.right.data();
-    const float* tr = top.right.data();
-    Float2 acc = Float2::Of(pw[1], tw[1]) * Float2::Of(pr[static_cast<size_t>((ip - 1) & railMask)],
-                                                      tr[static_cast<size_t>((it - 1) & railMask)]);
-    acc = math::MulAdd(acc, Float2::Of(pw[0], tw[0]),
-                       Float2::Of(pr[static_cast<size_t>(ip)], tr[static_cast<size_t>(it)]));
-#if defined(__clang__)
-#pragma unroll
-#endif
-    for (int k = 2; k < 8; ++k)
-    {
-        acc = math::MulAdd(
-            acc,
-            Float2::Of(pw[k], tw[k]),
-            Float2::Of(pr[static_cast<size_t>((ip - k) & railMask)],
-                       tr[static_cast<size_t>((it - k) & railMask)]));
-    }
-    polesOut = acc[0];
-    topOut = acc[1];
 }
 
 float BassString::readLeft(const Plane& plane, const Tap& tap) const noexcept
@@ -2502,13 +2451,20 @@ void BassString::damp() noexcept
 
 void BassNeck::prepare(double sampleRate) noexcept
 {
+    // At 384 kHz the two poles of the 39 Hz bending mode lie so near
+    // +1 that a float biquad's rounded denominator shifts the resonance.
+    // Use the equivalent prewarped state-variable form. Keep the coupled
+    // solve in double too: a roundoff in its history term feeds back at
+    // every sample for the full decay of the mode.
+    sampleRate = sanitizeSampleRate(sampleRate);
     for (size_t k = 0; k < modes.size(); ++k)
     {
         const Resonance& mode = resonances[k];
-        const filters::Biquad res = filters::DesignResonator(mode.hz, mode.q, 1.0, sampleRate);
-        modes[k].numerator = static_cast<float>(res.b0);
-        modes[k].a1 = static_cast<float>(res.a1);
-        modes[k].a2 = static_cast<float>(res.a2);
+        const double g = math::Tan(pi * mode.hz / sampleRate);
+        const auto svf = filters::TptSvfCoefficients<double>::FromPrewarped(g, 1.0 / mode.q);
+        modes[k].direct = svf.damping * svf.a2;
+        modes[k].feedback = svf.a1;
+        modes[k].lowStep = 2.0 * g * mode.q;
     }
     dirty = true;
     reset();
@@ -2517,7 +2473,7 @@ void BassNeck::prepare(double sampleRate) noexcept
 void BassNeck::reset() noexcept
 {
     for (Mode& mode : modes)
-        mode.velocity1 = mode.velocity2 = mode.force1 = mode.force2 = 0.0f;
+        mode.band = mode.low = 0.0;
     peakVelocity = 0.0f;
 }
 
@@ -2550,7 +2506,6 @@ void BassNeck::solve() noexcept
                     * impedance[static_cast<size_t>(s)]
                     * coupling[static_cast<size_t>(j)][static_cast<size_t>(s)];
             m[k][j] = sum;
-            load[static_cast<size_t>(k)][static_cast<size_t>(j)] = static_cast<float>(sum);
         }
     // [A | I] reduced to [I | A^-1]; A is I plus a positive diagonal times a
     // positive semidefinite matrix, whatever the shapes' signs, so no
@@ -2559,7 +2514,7 @@ void BassNeck::solve() noexcept
     for (int k = 0; k < modeCount; ++k)
     {
         for (int j = 0; j < modeCount; ++j)
-            a[k][j] = (k == j ? 1.0 : 0.0) + modes[static_cast<size_t>(k)].numerator * m[k][j];
+            a[k][j] = (k == j ? 1.0 : 0.0) + modes[static_cast<size_t>(k)].direct * m[k][j];
         a[k][modeCount + k] = 1.0;
     }
     for (int col = 0; col < modeCount; ++col)
@@ -2579,14 +2534,14 @@ void BassNeck::solve() noexcept
     {
         for (int j = 0; j < modeCount; ++j)
             history[static_cast<size_t>(k)][static_cast<size_t>(j)]
-                = static_cast<float>(a[k][modeCount + j]);
+                = a[k][modeCount + j];
         for (int s = 0; s < stringSlots; ++s)
         {
             double sum = 0.0;
             for (int j = 0; j < modeCount; ++j)
-                sum += a[k][modeCount + j] * modes[static_cast<size_t>(j)].numerator
+                sum += a[k][modeCount + j] * modes[static_cast<size_t>(j)].direct
                     * coupling[static_cast<size_t>(j)][static_cast<size_t>(s)];
-            gain[static_cast<size_t>(k)][static_cast<size_t>(s)] = static_cast<float>(sum);
+            gain[static_cast<size_t>(k)][static_cast<size_t>(s)] = sum;
         }
     }
     dirty = false;
@@ -2594,44 +2549,34 @@ void BassNeck::solve() noexcept
 
 void BassNeck::move(const float (&push)[stringSlots], float (&velocity)[stringSlots]) noexcept
 {
-    // Each mode k: u = b F + r, r = -b F[n-2] - a1 u[n-1] - a2 u[n-2], with
-    // F = C p - M u the modal force of the strings' pushes less their load
-    // on the neck's motion. Solved for u through A (solve).
+    // The band output at unit peak is u = a1 * band + B * (F - low),
+    // where B = a2 / Q. The force F = C p - M u depends on this very
+    // sample's velocity, so solve all five together before advancing the
+    // integrators. Once u is known, the low integrator takes g * Q * u
+    // per half-step. No second solve for the loaded force is needed.
     if (dirty)
         solve();
     static_assert(stringSlots == 4, "BassNeck::move Float4 path assumes 4 string slots");
-    float rest[modeCount];
+    double rest[modeCount];
     for (int k = 0; k < modeCount; ++k)
     {
         const Mode& mode = modes[static_cast<size_t>(k)];
-        rest[k] = -mode.numerator * mode.force2 - mode.a1 * mode.velocity1 - mode.a2 * mode.velocity2;
-    }
-    const math::Float4 pushVec = math::Float4::Load(push);
-    float u[modeCount];
-    for (int k = 0; k < modeCount; ++k)
-    {
-        const math::Float4 prod = math::Float4::Load(gain[static_cast<size_t>(k)].data()) * pushVec;
-        float sum = ((prod[0] + prod[1]) + prod[2]) + prod[3];
-        for (int j = 0; j < modeCount; ++j)
-            sum += history[static_cast<size_t>(k)][static_cast<size_t>(j)] * rest[j];
-        u[k] = sum;
-    }
-    for (int k = 0; k < modeCount; ++k)
-    {
-        Mode& mode = modes[static_cast<size_t>(k)];
-        const math::Float4 prod = math::Float4::Load(coupling[static_cast<size_t>(k)].data()) * pushVec;
-        float force = ((prod[0] + prod[1]) + prod[2]) + prod[3];
-        for (int j = 0; j < modeCount; ++j)
-            force -= load[static_cast<size_t>(k)][static_cast<size_t>(j)] * u[j];
-        mode.force2 = mode.force1;
-        mode.force1 = force;
-        mode.velocity2 = mode.velocity1;
-        mode.velocity1 = u[k];
+        rest[k] = mode.feedback * mode.band - mode.direct * mode.low;
     }
     math::Float4 vel = math::Float4::Splat(0.0f);
-    for (int k = 0; k < modeCount; ++k)
-        vel = math::MulAdd(vel, math::Float4::Load(coupling[static_cast<size_t>(k)].data()),
-                           math::Float4::Splat(u[k]));
+    for (size_t k = 0; k < modes.size(); ++k)
+    {
+        double u = 0.0;
+        for (int s = 0; s < stringSlots; ++s)
+            u += gain[k][static_cast<size_t>(s)] * push[s];
+        for (int j = 0; j < modeCount; ++j)
+            u += history[k][static_cast<size_t>(j)] * rest[j];
+        Mode& mode = modes[k];
+        mode.band = 2.0 * u - mode.band;
+        mode.low += mode.lowStep * u;
+        vel = math::MulAdd(vel, math::Float4::Load(coupling[k].data()),
+                           math::Float4::Splat(static_cast<float>(u)));
+    }
     vel.Store(velocity);
     const math::Float4 absVel = math::Abs(vel);
     float peak = 0.0f;
@@ -2738,30 +2683,7 @@ float BassString::arrive() noexcept
     // Both planes share the string's tension, and so its stretch.
     const double readAt = loopDelay - stretch - pitchSnapOffset - leftLength;
     const double topAt = readAt - topShortfall + neckDelay;
-    if (topAt != top.loopTapPosition && readAt != poles.loopTapPosition)
-    {
-        top.loopTapPosition = topAt;
-        poles.loopTapPosition = readAt;
-        loopTapPair(topAt, readAt, top.loopTap, poles.loopTap);
-    }
-    else
-    {
-        if (topAt != top.loopTapPosition)
-        {
-            top.loopTapPosition = topAt;
-            top.loopTap = loopTapAt(topAt);
-        }
-        if (readAt != poles.loopTapPosition)
-        {
-            poles.loopTapPosition = readAt;
-            poles.loopTap = loopTapAt(readAt);
-        }
-    }
-    // Process top and poles loop filter + wrap + 4-stage allpass together in Float2.
-    float polesAtFret = 0.0f;
-    float topAtFret = 0.0f;
-    readRightPair(poles.loopTap, top.loopTap, polesAtFret, topAtFret);
-    const Float2 atFret = Float2::Of(polesAtFret, topAtFret);
+    const Float2 atFret = fretTap.Read(poles.right, top.right, write, readAt, topAt);
     const Float2 lGain = Float2::Splat(lossGain);
     const Float2 lZero = Float2::Splat(lossZero);
     const Float2 lPole = Float2::Splat(lossPole);

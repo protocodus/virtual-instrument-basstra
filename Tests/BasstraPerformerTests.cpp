@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -606,6 +607,27 @@ void testUpstrokeLandsNearerTheBridge()
         check(std::abs(at[0] - at[1] - 0.023 - reach) < 1e-9 && std::abs(at[1] - at[2] - 0.0025) < 1e-9,
               "the pick's downstroke lands 20 mm nearer the bridge than the fingers, its upstroke 2.5 more");
     }
+}
+
+void testInvalidHostRate()
+{
+    const auto strike = [](double hostRate) {
+        auto p = std::make_unique<BasstraPerformer>();
+        p->prepare(hostRate);
+        basstra::BasstraControls controls;
+        controls.lookahead = true;
+        p->setControls(controls);
+        p->noteOn(0, 33, 88);
+        std::vector<float> out(4096); // covers the 50 ms lookahead and the attack at 44.1 kHz
+        p->render(out.data(), static_cast<int>(out.size()));
+        return out;
+    };
+    const auto reference = strike(44100.0);
+    check(std::any_of(reference.begin(), reference.end(), [](float x) { return x != 0.0f; }),
+          "the fallback-rate fixture includes the strike");
+    for (double invalid : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity()})
+        check(strike(invalid) == reference, "invalid rates use 44.1 kHz throughout the performer");
 }
 
 void testGestureBoundsAtEveryHostRate()
@@ -4119,6 +4141,7 @@ int main()
     testFingersAndPick();
     testNewNoteOwnsAQueuedString();
     testUpstrokeLandsNearerTheBridge();
+    testInvalidHostRate();
     testGestureBoundsAtEveryHostRate();
     testDampAll();
     testReleaseAndPedal();

@@ -4,6 +4,7 @@
 #include "ProtocodusDSP/Math/FastMath.h"
 
 #include <array>
+#include <climits>
 
 namespace basstra
 {
@@ -482,8 +483,10 @@ void BasstraEngine::reset() noexcept
         swing[static_cast<size_t>(s)] = {};
         swingTop[static_cast<size_t>(s)] = {};
         // reset clears motion, not the held fret and bend. Keep the pickup
-        // geometry consistent with the bridge's retained tension.
+        // geometry consistent with the bridge's retained tension. A reset
+        // also clears a lift, so the neck carries that string again.
         updateCoilGeometry(s);
+        placeOnNeck(s);
     }
     neck.reset();
     circuit.reset();
@@ -555,6 +558,8 @@ void BasstraEngine::setFret(int stringIndex, double fret, bool glide) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
+    // The string, pickup gap, bridge and neck must all see the same fret.
+    fret = sanitizeClamped(fret, -12.0, 36.0, 0.0);
     Pending& p = pending[static_cast<size_t>(stringIndex)];
     if (fret != 0.0 || glide)
         strings[static_cast<size_t>(stringIndex)].setFingerEnd(0.0);
@@ -597,6 +602,8 @@ void BasstraEngine::rub(int stringIndex, double metresFromBridge, double speed,
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
     BassString& string = strings[static_cast<size_t>(stringIndex)];
+    if (!math::IsFinite(metresFromBridge) || !math::IsFinite(speed) || !math::IsFinite(newtons))
+        return;
     if (speed == 0.0 && !string.isRubbing())
         return;
     string.rub(metresFromBridge, speed, newtons);
@@ -608,6 +615,10 @@ void BasstraEngine::press(int stringIndex, double fret, double depthMetres, doub
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
+    if (!math::IsFinite(fret) || !math::IsFinite(depthMetres) || !math::IsFinite(seconds)
+        || !math::IsFinite(landingScale)
+        || math::Abs(seconds * stringRate) >= INT_MAX)
+        return;
     setFret(stringIndex, fret);
     strings[static_cast<size_t>(stringIndex)].press(depthMetres, seconds, landingScale);
     quietSamples[static_cast<size_t>(stringIndex)] = 0;
@@ -617,6 +628,9 @@ void BasstraEngine::liftFromFret(int stringIndex, double kilogramsPerSecond, dou
                                  double chatterSeconds) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
+        return;
+    if (!math::IsFinite(kilogramsPerSecond) || !math::IsFinite(chatterMetres)
+        || !math::IsFinite(chatterSeconds) || chatterSeconds * stringRate >= INT_MAX)
         return;
     strings[static_cast<size_t>(stringIndex)].setFingerEnd(kilogramsPerSecond, chatterMetres, chatterSeconds);
     if (kilogramsPerSecond > 0.0 && fixedBridge.pressMetres(stringIndex) > 0.0)
@@ -739,7 +753,14 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
+    // Reject a malformed stroke before it can finish a lift, move a
+    // pickup's displacement observer or inject a non-finite travelling wave
+    // through the shared neck. A bad jack sample is too late to catch it.
     BassString& string = strings[static_cast<size_t>(stringIndex)];
+    if (!string.acceptsPluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
+                             heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale, contactWidthMetres,
+                             fleshShape, fleshGrainScale, slapPop, skinNewtons, skinFollowSeconds))
+        return;
     if (string.isJoiningOpen())
     {
         string.finishOpenJoin();
@@ -864,9 +885,17 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         }
         resting[k] = false;
         any = true;
+        const bool joining = strings[k].isJoiningOpen();
         const float arriving = strings[k].arrive();
         if (strings[k].onFret())
+        {
+            // arrive() completes the drain inside the sample, between
+            // control updates. Reconnect the load before that sample's
+            // neck solve, even if no new gesture is ever sent.
+            if (joining)
+                placeOnNeck(s);
             push[k] = 2.0f * static_cast<float>(strings[k].impedance()) * arriving;
+        }
     }
     if (!any)
     {
