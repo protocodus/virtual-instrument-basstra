@@ -523,6 +523,59 @@ void testFingersAndPick()
           "the fingers pluck alike whatever the pick had latched");
 }
 
+void testReleasedChordCancelsLateStroke()
+{
+    enum class Hand { lift, pedal, damp };
+    for (Hand hand : {Hand::lift, Hand::pedal, Hand::damp})
+    {
+        auto p = makePerformer();
+        basstra::BasstraControls c;
+        c.strumSeconds = 0.040;
+        c.timingSync = true;
+        c.articulationTiming = 1.0;
+        p->setTempoBpm(40.0);
+        p->setControls(c);
+        p->sustain(hand == Hand::pedal);
+        p->noteOn(0, 28, 34, 0);
+        p->noteOn(0, 43, 34, 3);
+        check(p->hasActiveNotes(), "a pending chord counts before the first render");
+        render(*p, 0.030);
+        p->noteOff(0, 28);
+        p->noteOff(0, 43);
+        render(*p, 0.040);
+        if (hand == Hand::damp)
+            p->noteOn(0, dampKey, 100);
+        render(*p, 0.030);
+        if (hand == Hand::damp)
+            p->noteOff(0, dampKey);
+        render(*p, 0.250);
+        // Damp lets the whole shape go at 70 ms. Without Damp the
+        // chord grace ends at 150 ms unless the pedal holds it.
+        check(p->stringNote(3) == (hand == Hand::pedal ? 43 : -1), "only the pedal retains the G string");
+        check(p->hasActiveNotes(), "held notes and ringing release tails keep the strings active");
+        const auto first = onsets(*p, static_cast<int>(0.020 * rate));
+        check(first[3] == (hand == Hand::pedal ? static_cast<int>(0.010 * rate) : -1),
+              "only a held chord reaches the G string at 360 ms");
+        if (hand == Hand::lift)
+            check(energy(render(*p, 0.20, 64), 0.030, 0.15) < 0.01,
+                  "no late note rings after the hand lifts");
+    }
+
+    auto p = makePerformer();
+    basstra::BasstraControls c;
+    c.lookahead = true;
+    p->setControls(c);
+    p->pitchBend(0, 0.1);
+    p->noteOn(0, pickDownKey, 100);
+    check(!p->hasActiveNotes(), "a queued wheel and keyswitch leave the bass idle");
+    p->noteOn(0, 43, 96);
+    p->noteOff(0, 43);
+    render(*p, 0.010);
+    check(p->hasActiveNotes(), "a short note still inside lookahead keeps the bass active");
+    p->reset();
+    check(!p->hasActiveNotes(), "reset clears the playing state");
+}
+
 void testNewNoteOwnsAQueuedString()
 {
     struct Case
@@ -4278,6 +4331,7 @@ int main()
     testStrokeKeys();
     testFingersAndPick();
     testNewNoteOwnsAQueuedString();
+    testReleasedChordCancelsLateStroke();
     testUpstrokeLandsNearerTheBridge();
     testInvalidHostRate();
     testGestureBoundsAtEveryHostRate();

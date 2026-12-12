@@ -1100,6 +1100,24 @@ void BasstraPerformer::setMasterTune(double cents) noexcept
     guitar->setMasterTune(math::Pow(2.0, safe / 1200.0));
 }
 
+bool BasstraPerformer::hasActiveNotes() const noexcept
+{
+    if (pendingCount != 0 || eventCount != 0)
+        return true;
+    for (int s = 0; s < BasstraEngine::stringCount; ++s)
+        if (stringNote(s) >= 0 || (guitar && guitar->isSounding(s)))
+            return true;
+    // Both ends of a short note can still be in lookahead. Ignore
+    // keyswitches and controllers so they cannot keep an idle bass busy.
+    for (int i = 0; i < delayedCount; ++i)
+    {
+        const auto& m = delayed[static_cast<size_t>((delayedHead + i) % maxMidi)];
+        if (m.kind == MidiKind::noteOn && isPlayableKey(m.note))
+            return true;
+    }
+    return false;
+}
+
 int BasstraPerformer::stringNote(int s) const noexcept
 {
     return s >= 0 && s < BasstraEngine::stringCount ? strings[static_cast<size_t>(s)].note : -1;
@@ -1442,6 +1460,9 @@ void BasstraPerformer::stopRub(int s) noexcept
 void BasstraPerformer::release(int s, bool handMoves) noexcept
 {
     StringState& st = strings[static_cast<size_t>(s)];
+    // A slow strum can take 3 x 120 ms to reach the G. Once the hand
+    // lets the shape go, no key remains to stop a later strike.
+    cancelEvents(s, EventKind::strike);
     cancelEvents(s, EventKind::slapBounce);
     cancelEvents(s, EventKind::liftTouch);
     cancelEvents(s, EventKind::leaveString);
@@ -1655,6 +1676,8 @@ void BasstraPerformer::dampStrings(bool down) noexcept
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
         StringState& st = strings[static_cast<size_t>(s)];
+        // Damp drops the whole shape, including strings not yet struck.
+        cancelEvents(s, EventKind::strike);
         cancelEvents(s, EventKind::slapBounce);
         cancelEvents(s, EventKind::liftTouch);
         cancelEvents(s, EventKind::leaveString);

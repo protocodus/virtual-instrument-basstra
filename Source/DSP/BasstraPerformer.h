@@ -238,6 +238,9 @@ public:
     // The note a string is playing, or -1.
     int stringNote(int stringIndex) const noexcept;
     int stringFret(int stringIndex) const noexcept;
+    // A string clock change must wait for queued notes, held strings
+    // and the last ringing strings after release.
+    bool hasActiveNotes() const noexcept;
 
 private:
     struct StringState

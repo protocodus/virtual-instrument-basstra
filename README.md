@@ -11,6 +11,10 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.7.3 — 2026-12-12 — Short chords at slow strum speeds
+
+- Releasing a chord now cancels any strokes still on the way when the hand lifts. Previously a slow strum could start another string after release and leave it ringing. The sustain pedal still lets the full chord play.
+
 ### 3.7.2 — 2026-12-12 — Smoother cabinet switching
 
 - The cabinet now keeps the dry bass in the mix until bypass finishes. Turning the cabinet on with distant microphones and reversing an amp switch mid-fade also sound smoother. Patch levels and settled tones are unchanged.
