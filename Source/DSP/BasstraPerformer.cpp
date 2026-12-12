@@ -2960,6 +2960,15 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     }
     if (current.life > 0.0 && (feel() > 0.0 || !steadyStroke) && st.fretted && e.touchResistance == 0.0 && !damping)
         pressForAttack(s, force);
+    // The J voice pairs this bass with a softer finger roll. More of
+    // the pad peels away gradually (BassString's raised cosine), taking
+    // longer to clear the string. The firm edge still takes over as the
+    // player digs in (digIn clamps to [0, 1]). This empirical touch for
+    // new strokes on the J is independent of its two pickup volumes.
+    // See Docs/validation/fender-2026-12-12.md for the MDM comparison.
+    const double fingerRoll = plainFinger && !deadOrDamp && !naturalHarmonic
+        && current.circuit.bass == BassCircuit::Bass::j ? 1.0 - dig * dig : 0.0;
+    relSeconds *= 1.0 + 0.35 * fingerRoll;
     if (isPick && wheel > 0.0)
     {
         // A braced picking hand releases the pick over a longer effective contact.
@@ -2988,7 +2997,10 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         fleshShape = 0.25;
     }
     else if (plainFinger && !deadOrDamp)
+    {
         contactWidth = fingerPadMetres;
+        fleshShape = 0.55 * fingerRoll;
+    }
     else if (isThumb && !deadOrDamp)
         contactWidth = thumbPadMetres;
     else if (isSlap)

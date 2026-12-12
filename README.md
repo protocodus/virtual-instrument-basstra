@@ -11,6 +11,14 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.7.5 — 2026-12-12 — Softer finger contact on the J bass
+
+Fingerstyle notes on the J bass have less high-frequency edge at the
+start of the stroke. The difference between soft and hard playing is
+still there. The change is in how the finger lets go of the string.
+
+[Measurements and limitations](Docs/validation/fender-2026-12-12.md)
+
 ### 3.7.4 — 2026-12-12 — Clearer slides, chords and repeated notes
 
 A slide lands on the displayed fret even if the player changes direction.
@@ -161,6 +169,13 @@ Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#h
 
 ## Known gaps
 
+- **The J bass includes a player’s touch.** Choosing J also selects a
+  softer finger release for new ordinary finger strokes. The fraction of
+  the contact that rolls away and the extra time it takes are estimates
+  fitted to two recorded layers. The player’s force and pickup blend
+  were not measured. The hardest notes can brighten more rapidly than
+  that recording in the 0.8–2.5 kHz range. See the
+  [velocity comparison](Docs/validation/fender-2026-12-12.md).
 - **P and J only, presets & demos to come.** Future instruments and voices: the Active and Short basses, a 1970s J's bridge coil (about 1 cm nearer the bridge), five strings (MIDI 17 solo reserved), fretless, flatwound string sets, factory presets and README audio demos (`audio` tier).
 - **The sustain moves less than a recorded bass's.** Partials 1 to 8 wobble 1.3 to 1.4 dB about their decay against the recordings' 1.7 to 2.2 (`Tools/measure_life.py`). The two planes' split is the Stratocaster's (0.66 mm), 7.6e-4 of each partial's frequency, which beats a low note's first partials over tens of seconds, slower than the 2.7 s measured.
 - **The attack is cleaner than a recorded bass's above 4.5 kHz.** Between the partials in a note's first 100 ms, read against the note itself (`Tools/measure_life.py`), the owner's training set (Rick C and D, MDM 062, Low Fat) holds −20 to −24 dB of the note's 0.8–2 kHz and −8 to −22 dB of its 2–4 kHz, and the Zenodo Precision sessions −19 to −21 and −9 to −13; Basstra held −38 to −40 and −25 to −43, and with the fingertip's skin noise −25 to −29 and −21 to −22. Read in absolute bands under the note's 40–800 Hz, the skin noise puts it between the two Precision sessions up to 4.5 kHz and 8 to 12 dB under them above, which may be those recordings' own floor or the strings' stiffness above about 600 Hz (below). Those readings are 3.4.0's fit: since 3.5.1 the skin drags 16 dB under it, under both sessions in every band, at the owner's ask for a very subtle noise.

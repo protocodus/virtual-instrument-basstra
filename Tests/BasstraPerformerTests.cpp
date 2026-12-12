@@ -3642,6 +3642,59 @@ void testRealism050()
 }
 
 
+// J Fingers, both coils full. Approximate the MDM comparison using
+// adjacent 50 ms Hann windows (20 Hz per bin). As in the recording
+// analysis, the onset and held ranges both include 150–200 ms.
+// See Docs/validation/fender-2026-12-12.md.
+void testJazzFingerRelease()
+{
+    basstra::BasstraControls c;
+    c.circuit.bass = basstra::BassCircuit::Bass::j;
+    c.life = 0.65;
+    c.lookahead = true;
+    c.outputDecibels = 1.2;
+    constexpr int notes[] = {29, 34, 39, 44, 49, 54, 59, 63};
+    auto measure = [&](int velocity) {
+        double attack = 0.0, held = 0.0, body = 0.0;
+        for (const int note : notes)
+        {
+            auto p = makePerformer();
+            p->setControls(c);
+            p->noteOn(0, note, velocity);
+            const double onset = p->latencySamples() / rate + 0.003;
+            const auto y = render(*p, onset + 0.46);
+            const auto balance = [&](int start, int end) {
+                double low = 0.0, high = 0.0;
+                for (int i = start; i < end; ++i)
+                {
+                    const double t = onset + i * 0.05;
+                    low += std::pow(10.0, levelBetween(y, t, 0.05, 30.0, 780.0) / 10.0);
+                    high += std::pow(10.0, levelBetween(y, t, 0.05, 800.0, 3980.0) / 10.0);
+                }
+                return decibels(high / low);
+            };
+            attack += balance(0, 4);
+            held += balance(3, 9);
+            body += decibels(energy(y, onset + 0.15, 0.30) / (rate * 0.30));
+        }
+        constexpr double n = std::size(notes);
+        std::printf("J finger v%d attack %.2f held %.2f dB, body %.2f dBV\n",
+                    velocity, attack / n, held / n, body / n);
+        return std::array<double, 3> {attack / n, held / n, body / n};
+    };
+    const auto soft = measure(50), hard = measure(100);
+    // Mean 0.8–4 kHz over 30–800 Hz in the two recorded layers.
+    check(std::abs(soft[0] + 40.6) < 3.0 && std::abs(soft[1] + 43.5) < 3.0,
+          "J finger pad rounds a light stroke at onset and through sustain");
+    check(std::abs(hard[0] + 27.4) < 3.0 && std::abs(hard[1] + 32.1) < 3.0,
+          "J finger pad retains a firm stroke's bite without a pick-like edge");
+    check(hard[0] - soft[0] > 9.0 && hard[0] - soft[0] < 16.0,
+          "J finger velocity changes the colour as well as the level");
+    // MDM's samples are normalized. Guard the instrument's own level here.
+    check(soft[2] > -20.0 && soft[2] < -16.0 && hard[2] > -12.0 && hard[2] < -8.0,
+          "J finger dynamics preserve the body of both layers");
+}
+
 // Repeated notes: seventeen eighths at 120 bpm on one open string, velocity 90,
 // as a bassist plays a pedal note with the index and middle fingers in turn.
 // After the first stroke each takes its own touch (BasstraPerformer.cpp,
@@ -4575,6 +4628,7 @@ int main()
     testNewKeyswitches030();
     testRealism050();
     testCrownOnsetAcrossRates();
+    testJazzFingerRelease();
     testRepeatedNotesVary();
     testReleaseChatter();
     testReleaseGlides();
