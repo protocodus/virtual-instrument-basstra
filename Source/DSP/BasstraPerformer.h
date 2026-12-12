@@ -21,11 +21,11 @@ struct BasstraControls
     double pickMetres = 0.170;
     double pick = 0.5;            // plectrum, 0 thin to 1 heavy
     double strumSeconds = 0.008;  // pick travel from one string to the next at an ordinary stroke, 0 to 0.040
-    double releaseNoise = 0.5;    // finger-lift release noise, 0 silent to 1 full
+    double releaseNoise = 0.5;    // lift and incidental shift noise, 0 silent to 1 full
     double outputDecibels = 0.0;  // -24 to +12
     // Play everything lookaheadSeconds late, so the fretting hand can reach
-    // each note before it is plucked: it lands on the fret, sliding along
-    // the string from the last one when it was there (BasstraPerformer).
+    // each note before it is plucked: it lands on the fret, sometimes grazing the
+    // string as it moves from the previous fret (BasstraPerformer).
     bool lookahead = false;
     // Life, 0 to 1: how much the hands and the strings move that no note
     // asks for. 0 is a machine's perfection, every stroke alike and nothing
@@ -180,8 +180,8 @@ public:
 
     void render(float* left, float* right, int samples) noexcept;
     void render(float* out, int samples) noexcept;
-    // Whether a fretting finger is gliding or shifting along the string,
-    // for the tests.
+    // A gliding finger is grazing the string (for tests). A silent
+    // reach still lands on the scheduled fret.
     bool isShifting(int stringIndex) const noexcept
     {
         return stringIndex >= 0 && stringIndex < static_cast<int>(strings.size())
@@ -275,7 +275,11 @@ private:
         std::int64_t shiftStart = 0, shiftLength = 0;
         // The fingertip brushing off the string as it releases a note.
         bool releasing = false;
-        double releaseAt = 0.0;
+        double releaseAt = 0.0, brushTravel = 0.0;
+        // The played stroke's strength. A queued or cancelled press
+        // has none. Strike (including harmonics) or legato sets it.
+        // Release, damping and reset clear the whole StringState.
+        double strokeShare = 0.0;
         std::int64_t releaseStart = 0, releaseLength = 0;
         // The note the fretting hand has gone ahead to, -1 none.
         int prepared = -1;
@@ -416,9 +420,8 @@ private:
     // skinDragShare): each stroke's own noise.
     static constexpr std::uint32_t skinSeed = 0x6C8E9CF5u;
     std::uint32_t skin = skinSeed;
-    // Whether a released finger glides on along its string, how far and
-    // which way (glideShare), on a draw of its own so that no other
-    // stroke's or hand's scatter moves with it.
+    // Incidental brush and shift gestures have a separate stream so that
+    // no other stroke or hand scatter changes when friction is disabled.
     static constexpr std::uint32_t glideSeed = 0x9E3779B1u;
     std::uint32_t glideHand = glideSeed;
     double strokeForce(int velocity) noexcept;
@@ -432,6 +435,7 @@ private:
     double nextPlace() noexcept;
     double handScale(double logSpread) noexcept;
     double rubForce(int stringIndex, double newtons) noexcept;
+    double lightTouch(double strokeShare) noexcept;
     void pressForAttack(int stringIndex, double force) noexcept;
     std::uint32_t playerHand = 0xA511E9B3u;
     // Each stroke's own touch after the first (BasstraPerformer.cpp,

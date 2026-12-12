@@ -2035,7 +2035,9 @@ void testBackToBackLegato()
         const bool hammerOpposed = p->engine().planesOpposed(3);
         render(*p, 0.06);
         move(*p, 52, 50); // pull back to the 7th
-        render(*p, 0.02);
+        render(*p, 0.004);
+        check(p->engine().isRubbing(3), "a deliberate pull-off brushes even when the previous key lifted first");
+        render(*p, 0.016);
         check(p->stringNote(3) == 50 && !hammerOpposed && p->engine().planesOpposed(3),
               "a back-to-back pull-off hooks the string from the fret it leaves");
 
@@ -2420,6 +2422,7 @@ void testRubStopsOnInterrupt()
         p->noteOn(0, slideKey, 1);
         p->noteOn(0, 38, 100);
         render(*p, 0.02);
+        check(p->engine().isRubbing(0), "Release noise zero preserves an intentional fretted slide");
         p->allNotesOff();
         drainAndCheck(*p, "allNotesOff mid-slide with releaseNoise=0 stops rub");
     }
@@ -3515,29 +3518,14 @@ void testReleaseChatter()
               && half.loudestMedian > none.loudestMedian + 4.0 && full.loudestMedian >= half.loudestMedian,
           "the fretted release chatters as Release noise rises");
     check(half.loudest <= -30.0, "no release chatters louder than 30 dB under its note at the default");
-    // The Fable 5.2 review asked 30 to 40 dB of the A, D and G (chatterLiftMetres).
-    // 3.5.0's measured neck and the skin noise darkened every release by
-    // about 1 dB, the finger's brush setting the median, to 40.7 to 40.9
-    // under; the owner then asked for every release noise to stay VERY
-    // subtle (2026-12-10, Docs/decisions.md), so the window is re-pinned
-    // 5 dB quieter rather than the chatter raised to meet it.
+    // The owner's preference for subtle releases (2026-12-10,
+    // Docs/decisions.md) put this window 5 dB below the original target.
+    // Keep it unchanged. At the new 2.3 mm clearance the 4 ms median
+    // is 43.0 dB under the note, against 40.9 dB at the old default.
     check(half.loudestMedian <= -35.0 && half.loudestMedian >= -45.0,
           "the releases chatter 35 to 45 dB under their notes at the default");
 }
 
-// A note re-plucked while its own finger is still lifting (pedal eighths,
-// the key up 2 to 10 ms before the next note on, inside the 10 to 30 ms
-// lift): the press that cuts the lift short brings the end back to the fret
-// with the pulp and the crown still holding it, their hold fading with the
-// end's mobility (BassString::setFingerEnd). Until 0.8.0's iteration 7 the
-// press dropped them in one sample, a step of up to 1.4 m/s in what left the
-// end, and the D's 3rd and the G's 5th re-plucked at velocities 70 and 100
-// stood 8 to 19 dB over a fresh pluck in the first 15 ms of 2.5 to 12 kHz
-// (re each note's 35 to 400 Hz body); iteration 5 stood -1.5 to +7.2.
-// Here, over 7 re-plucks a case, the iteration-6 press reads a median +4.6
-// to +18.2 dB over the run's fresh first pluck (+10.8 on average), the
-// fading hold +2.8 to +6.8 (+4.5): the rest is the lift's own chatter in the
-// gap ringing on (Release noise 0 leaves the re-plucks at the fresh pluck).
 // The fretting hand moves on as it lets a note go (glideShare): a released
 // fretted finger sometimes glides on along its string before it lifts, and
 // squeaks over the wraps as the recorded fingers do.
@@ -3585,33 +3573,183 @@ void testReleaseGlides()
         }
         return g;
     };
-    const Glides normal = play(0.5, 0.5, 60, false), lively = play(1.0, 0.5, 24, false),
+    const Glides normal = play(0.5, 0.5, 180, false), lively = play(1.0, 0.5, 24, false),
                  fewer = play(0.5, 0.5, 24, false), still = play(0.0, 0.5, 24, false),
                  quiet = play(0.5, 0.0, 24, false), open = play(0.5, 0.5, 24, true);
     auto levels = normal.levels;
     std::sort(levels.begin(), levels.end());
     const double median = levels.empty() ? -300.0 : levels[levels.size() / 2];
-    std::printf("release glides: %d of 60 at Life 0.5; of 24, Life 0.5 %d, Life 1 %d, Life 0 %d, Release noise 0 %d, "
+    std::printf("release glides: %d of 180 at Life 0.5; of 24, Life 0.5 %d, Life 1 %d, Life 0 %d, Release noise 0 %d, "
                 "open %d; loudest 50 ms of 1-6 kHz at Life 0.5, median %.1f dB under the note (%.1f to %.1f)\n",
                 normal.count, fewer.count, lively.count, still.count, quiet.count, open.count, -median,
                 levels.empty() ? 0.0 : -levels.back(), levels.empty() ? 0.0 : -levels.front());
-    check(normal.count >= 6 && normal.count <= 18 && lively.count > fewer.count,
-          "a fifth of the fretted releases glide at Life's default, more at Life 1");
+    // The one-in-five target (Docs/decisions.md, 2026-12-11) sounded
+    // too frequent to the owner even after shortening the chirp. A live
+    // one-in-fourteen estimate gives 12 in 180 for this hand. Tripling
+    // the run keeps as many level readings as the previous 12 in 60.
+    check(normal.count >= 9 && normal.count <= 17 && lively.count > fewer.count,
+          "without lookahead a few fretted releases glide, more at Life 1");
     check(still.count == 0 && quiet.count == 0 && open.count == 0,
           "no glide at Life 0, at Release noise 0 or off an open string");
-    // The Rickenbacker set's recorded finger squeaks stand 4.8 to 9.1 dB
-    // under its notes there (ridgeGain, BassString.cpp), read as fingers
-    // moving at a slide's press, 0.6 N; a glide at a shift's touch, since
-    // 3.5.1 a fortieth of it (shiftNewtons, the owner's VERY subtle),
-    // 32 dB under: a glide of one to three frets read 38.4 dB under its note
-    // (36.8 to 41.1 asked). The owner then chose the chirp under a fret
-    // (2026-12-11): slower and shorter than the 50 ms read, it reads 45.0
-    // (32.6 to 52.5), asked within 3 dB of that; a candidate chosen by ear,
-    // not a measurement.
-    check(median >= -48.0 && median <= -42.0,
-          "a glide chirps very softly as the finger lifts");
+    // A recorded Rickenbacker squeak (4.8 to 9.1 dB down, ridgeGain in
+    // BassString.cpp) is a loaded slide. Keep the original quiet chirp
+    // window of 45 +/- 3 dB down and guard the loudest live lift too.
+    check(!levels.empty() && median >= -48.0 && median <= -42.0 && levels.back() < -38.0,
+          "a live glide chirps softly without a single loud outlier");
 }
 
+// The Rack Init patch uses Lookahead, Player noise 0.3 (Life 0.65) and
+// Release noise 0.5. Read the contact itself as well as the sound. The
+// previous player rubbed on every fret change and again at every key up.
+void testIncidentalFretNoise()
+{
+    auto p = makePerformer();
+    auto controls = p->controls();
+    controls.lookahead = true;
+    controls.life = 0.65;
+    p->setControls(controls);
+    constexpr int s = 1;
+    constexpr int frets[] = {5, 7, 9, 12};
+    constexpr int velocities[] = {48, 72, 95};
+    int shifts = 0, brushes = 0, loud = 0;
+    double loudestShift = -300.0, loudestRelease = -300.0;
+    for (int k = 0; k < 48; ++k)
+    {
+        const bool repeat = k >= 24 && k < 36, silent = k >= 36;
+        if (k == 36)
+        {
+            controls.releaseNoise = 0.0;
+            p->setControls(controls);
+        }
+        const int note = openNote[s] + (repeat ? 12 : frets[k % 4]);
+        p->noteOn(0, note, velocities[k % 3], s);
+        auto y = render(*p, 0.005);
+        const bool shifting = p->isShifting(s);
+        check(shifting == p->engine().isRubbing(s), "only a grazing shift rubs before the press");
+        if (shifting)
+        {
+            ++shifts;
+            check(!repeat && !silent, "repeated frets and Release noise zero produce no shift noise");
+        }
+        const auto append = [&](double seconds) {
+            const auto part = render(*p, seconds);
+            y.insert(y.end(), part.begin(), part.end());
+        };
+        append(0.255);
+        p->noteOff(0, note);
+        append(0.055); // 5 ms after key up reaches the string
+        check(!p->isShifting(s), "lookahead never adds a guessed glide to a release");
+        if (p->engine().isRubbing(s))
+        {
+            ++brushes;
+            check(!silent, "Release noise zero silences the lift brush");
+        }
+        append(0.085);
+        if (silent)
+            continue;
+        const double reference = decibels(energy(y, 0.065, 0.17) / (0.17 * rate));
+        const auto band = bandPassed(y, 2000.0, 6000.0);
+        const auto peak = [&](double start, int steps) {
+            double level = -300.0;
+            for (int i = 0; i <= steps; ++i)
+                level = std::max(level, meanSquareDb(band, start + 0.002 * i, 0.004) - reference);
+            return level;
+        };
+        // The entire lookahead is 50 ms. Read only the 25 ms reach
+        // and its filter tail, always leaving 10 ms before the stroke.
+        const double latency = p->latencySamples() / rate;
+        const int last = std::min(12, static_cast<int>((latency - 0.010 - 0.004) / 0.002));
+        if (shifting)
+            loudestShift = std::max(loudestShift, peak(0.0, last));
+        const double release = peak(0.26 + latency, 28);
+        loudestRelease = std::max(loudestRelease, release);
+        if (release > -35.0)
+            ++loud;
+    }
+    std::printf("lookahead: %d shifts on 23 moves, %d brushes on 36 lifts, 2-6 kHz peaks %.1f / %.1f dB, "
+                "%d releases above -35 dB\n", shifts, brushes, loudestShift, loudestRelease, loud);
+    check(shifts >= 1 && shifts <= 6 && brushes >= 6 && brushes <= 16,
+          "the hand occasionally grazes the windings across a run");
+    check(loudestShift > -55.0 && loudestShift < -40.0,
+          "an incidental shift stays audible and well below its note");
+    check(loud == 0 && loudestRelease < -40.0,
+          "soft and repeated notes remain free of conspicuous release bursts");
+}
+
+// The hand's scatter must be independent of audible friction. Let the
+// previous strings and neck settle under the palm without resetting the
+// performer's random streams, then compare the next attack bit for bit.
+void testReleaseContinuity()
+{
+    const auto afterShifts = [](double amount) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = true;
+        c.life = 0.65;
+        c.releaseNoise = amount;
+        p->setControls(c);
+        bool skim = false;
+        for (int i = 0; i < 14; ++i)
+        {
+            const int note = i % 2 == 0 ? 44 : 54;
+            p->noteOn(0, note, 82, 3);
+            render(*p, 0.005);
+            skim = skim || p->isShifting(3);
+            render(*p, 0.095);
+            p->noteOff(0, note);
+            render(*p, 0.1);
+        }
+        check(skim == (amount > 0.0), "the run includes a genuine shift contact only when enabled");
+        p->allNotesOff();
+        p->noteOn(0, dampKey, 1);
+        p->modWheel(1.0);
+        render(*p, 5.0);
+        p->noteOff(0, dampKey);
+        p->modWheel(0.0);
+        p->noteOn(0, 40, 81, 1);
+        return render(*p, 0.125);
+    };
+    const auto dry = afterShifts(0.0), normal = afterShifts(0.5);
+    check(dry == normal && energy(dry, 0.06, 0.05) > 1e-4,
+          "Release noise cannot change a later stroke after the instrument settles");
+
+    auto p = makePerformer();
+    auto c = p->controls();
+    c.life = 0.0;
+    c.releaseNoise = 1.0;
+    p->setControls(c);
+    // Natural harmonics still pass through the strike event. At Life 0
+    // every release uses the steady brush, including the first after reset.
+    p->noteOn(0, harmonicKey, 1);
+    const auto lift = [&](int s) {
+        const int note = openNote[s] + 12;
+        p->noteOn(0, note, 85, s);
+        render(*p, 0.08);
+        p->noteOff(0, note);
+        auto y = render(*p, 0.004);
+        check(p->engine().isRubbing(s) && !p->isShifting(s), "a harmonic lifts with a steady brush at Life zero");
+        return y;
+    };
+    const auto first = lift(0);
+    for (int s = 1; s < strings; ++s)
+        lift(s);
+    p->reset();
+    check(!p->engine().isRubbing(3) && lift(0) == first, "reset clears the old contact and repeats the first lift");
+}
+
+// A note re-plucked while its own finger is still lifting (pedal eighths,
+// the key up 2 to 10 ms before the next note on, inside the 10 to 30 ms
+// lift): the press that cuts the lift short brings the end back to the fret
+// with the pulp and the crown still holding it, their hold fading with the
+// end's mobility (BassString::setFingerEnd). Until 0.8.0's iteration 7 the
+// press dropped them in one sample, a step of up to 1.4 m/s in what left the
+// end, and the D's 3rd and the G's 5th re-plucked at velocities 70 and 100
+// stood 8 to 19 dB over a fresh pluck in the first 15 ms of 2.5 to 12 kHz
+// (re each note's 35 to 400 Hz body); iteration 5 stood -1.5 to +7.2.
+// Here, over 7 re-plucks a case, the iteration-6 press reads a median +4.6
+// to +18.2 dB over the run's fresh first pluck (+10.8 on average), the
+// fading hold +2.8 to +6.8 (+4.5): the rest is the lift's own chatter in the
+// gap ringing on (Release noise 0 leaves the re-plucks at the fresh pluck).
 void testRepluckInsideLift()
 {
     constexpr int notes = 8;
@@ -4187,6 +4325,8 @@ int main()
     testRepeatedNotesVary();
     testReleaseChatter();
     testReleaseGlides();
+    testIncidentalFretNoise();
+    testReleaseContinuity();
     testRepluckInsideLift();
     testStringAgeControl();
     testVelocityReach();

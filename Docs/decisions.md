@@ -269,3 +269,10 @@ groove and a walking line, P, matched to A on whole-file RMS (held B
 **Verdict.** B, on 2026-12-11. It licenses the E's 52 s against the two
 direct Precisions, with the open E's rest tuning, its balance pin and full
 scale re-read for it (README, 3.6.0).
+
+## 2026-12-12 Quieter playing noises
+
+The owner heard the previous short chirps too often and found them too
+prominent and artificial. The [release comparison](validation/release-noise-2026-12-12.md)
+describes the resulting change. A is the previous Rack build and B is the
+3.7.1 candidate. The owner has given no verdict on this pair.
