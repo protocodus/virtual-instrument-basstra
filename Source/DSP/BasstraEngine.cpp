@@ -55,26 +55,9 @@ constexpr double gapSetFret = 20.0;
 constexpr double gapBassMetres = 8.0 / 64.0 * 0.0254;
 constexpr double gapTrebleMetres = 6.0 / 64.0 * 0.0254;
 
-// Sensitivity against the gap: the slope of the flux law Novak et al. fitted
-// to a measured Seymour Duncan SSL-5 Strat single coil ("Experimental study
-// of guitar pickup nonlinearity", DAFx-18, Eq. 6: equivalent length
-// 12.98 mm, radius 2.77 mm). The flux falls off with the distance from the
-// string to the poles, so the coil reads the string's velocity times this
-// slope at the string's own distance: closer than the gap it reads more,
-// farther less, and a big swing comes out uneven, which is the single
-// coil's bark. They measured it with the string resting 3 to 10 mm off the
-// pole and swinging at 60 to 400 Hz. The Precision's halves carry two poles
-// per string of the same 0.195 in Alnico rod; the Strat coil's law stands for
-// them as a sibling's (README, Known gaps).
-double fluxSlope(double gap) noexcept
-{
-    constexpr double length = 0.01298, radius = 0.00277;
-    const auto term = [](double x) {
-        const double base = radius * radius + x * x;
-        return (x * x + 3.0 * radius * radius) / (3.0 * base * math::Cbrt(base));
-    };
-    return term(gap + length) - term(gap);
-}
+// Sibling estimate: MagneticPickup's measured SSL-5 flux law also
+// stands in for the bass coils. The P has two poles per string, so this
+// remains a model assumption until the bass field is measured separately.
 
 // The string's induced magnetic moment, and so the flux it carries through
 // the coil as it moves, grows with the steel in its cross-section; that is
@@ -449,11 +432,8 @@ void BasstraEngine::prepare(double sampleRate) noexcept
             4.0 * stringRate / BassString::construction(s).openHz);
         pending[static_cast<size_t>(s)] = Pending {};
     }
-    for (int i = 0; i < fluxTableSize; ++i)
-        fluxTable[static_cast<size_t>(i)] = static_cast<float>(
-            fluxSlope(i * fluxStepMetres) / fluxSlope(gapBassMetres));
-    swingLeak = static_cast<float>(1.0 - 2.0 * pi * swingLeakHz / stringRate);
-    swingSteps = static_cast<float>(acrossShare / (stringRate * fluxStepMetres));
+    pickupField.Prepare(stringRate, gapBassMetres, fluxStepMetres, swingLeakHz,
+                        acrossShare, inPlaneHeard);
     fixedBridge = BassBridge {};
     bridgeMoved = false;
     // Nothing stands between the circuit and the jack. A solid body does not
@@ -921,35 +901,9 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
             const float v = taps[static_cast<size_t>(c)];
             const float u = alongTop[static_cast<size_t>(c)];
             quiet = quiet && math::Abs(v) < quietVelocity && math::Abs(u) < quietVelocity;
-            float& y = swing[k][static_cast<size_t>(c)];
-            float& x = swingTop[k][static_cast<size_t>(c)];
-            y = y * swingLeak + v;
-            x = x * swingLeak + u;
-            // One scalar flux potential along the fixed, measured sensitivity
-            // axis: d = gap - acrossShare (y + inPlaneHeard x). Above the
-            // existing displacement observer's leak corner, its derivative
-            // follows v + inPlaneHeard u, the velocity used below; the leak
-            // retains the low-frequency stabilization, not exact DC flux.
-            // The pickup belongs to the bass, not the latest
-            // stroke: subtracting +/-y from x according to that stroke's tilt
-            // changed its field instantly even on a zero-force repick.
-            //
-            // The bend offset remains the existing quasistatic gap estimate.
-            // Dynamic transverse curvature would require a measured 2-D flux
-            // surface and its full gradient. The former orbit-only correction
-            // was neither; it changed distance without the corresponding EMF.
-            const float dy = swingSteps * y;
-            const float dx = swingSteps * x;
-            // A string driven onto the poles reads as touching them,
-            // and one far off as at the table's end.
-            float d = gapSteps[k][static_cast<size_t>(c)] - dy - inPlaneHeard * dx
-                + bendOffset[k][static_cast<size_t>(c)];
-            d = !(d >= 0.0f) ? 0.0f : (d > fluxTableSize - 1.001f ? fluxTableSize - 1.001f : d);
-            const int i = static_cast<int>(d);
-            const float t = d - static_cast<float>(i);
-            const float slope = fluxTable[static_cast<size_t>(i)]
-                + t * (fluxTable[static_cast<size_t>(i + 1)] - fluxTable[static_cast<size_t>(i)]);
-            emf[c] += steel[k] * slope * (v + inPlaneHeard * u);
+            const auto coil = static_cast<size_t>(c);
+            emf[c] = pickupField.Process(v, u, gapSteps[k][coil], bendOffset[k][coil],
+                                         steel[k], swing[k][coil], swingTop[k][coil], emf[c]);
         }
         // Asked last: a sounding string is rarely quiet at every coil, and
         // isDriven reads several of the string's fields.

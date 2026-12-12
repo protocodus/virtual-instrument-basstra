@@ -1,6 +1,7 @@
 #include "BassString.h"
 
 #include "ProtocodusDSP/Filters/DelayLine.h"
+#include "ProtocodusDSP/Filters/WaveguideDesign.h"
 #include "ProtocodusDSP/Filters/TptStateVariable.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
@@ -577,9 +578,7 @@ double BassString::allpassPhaseDelay(double omega, double a) noexcept
 
 double BassString::allpassPhaseDelay(double omega, double s, double c, double a) noexcept
 {
-    // (a + z^-1) / (1 + a z^-1), s and c the sine and cosine of omega
-    const double phase = -math::Atan2(s, a + c) + math::Atan2(a * s, 1.0 + a * c);
-    return -phase / omega;
+    return filters::WaveguideAllpassDelay(omega, s, c, a);
 }
 
 double BassString::lossPhaseDelay(double omega, double zero, double pole) noexcept
@@ -592,7 +591,7 @@ double BassString::lossPhaseDelay(double omega, double zero, double pole) noexce
 double BassString::lossPhaseDelay(double omega, double s, double c,
                                   double zero, double pole) noexcept
 {
-    return (math::Atan2(zero * s, 1.0 + zero * c) - math::Atan2(pole * s, 1.0 + pole * c)) / omega;
+    return filters::WaveguideLossDelay(omega, s, c, zero, pole);
 }
 
 math::Complex BassString::wrapResponse(double omega) const noexcept
@@ -604,8 +603,7 @@ math::Complex BassString::wrapResponse(double omega) const noexcept
 
 math::Complex BassString::wrapResponse(double s, double c) const noexcept
 {
-    const double p = wrapPole;
-    return (1.0 - p) / (1.0 - p * math::Complex(c, -s));
+    return filters::WaveguideWrapResponse(s, c, wrapPole);
 }
 
 BassString::Tap BassString::tapAt(double position) noexcept
@@ -1012,215 +1010,33 @@ void BassString::designLoss(double share) noexcept
 {
     designedLossShare = share;
     designedStringAge = age;
-    // The open string's loss per round trip at its fundamental, its eighth
-    // harmonic and one high frequency, through a pole-zero filter. A one-pole
-    // lowpass through the first two (Valimaki et al., "Physical modeling of
-    // plucked string instruments with application to real-time sound
-    // synthesis", JAES 44(5), 1996) and a straight line in frequency both
-    // keep steepening above them; a real string's top flattens. Read over a
-    // note's first 1.8 s on the Strat recorded direct (IDMT-SMT-Guitar, neck
-    // pickup, frets 0 to 12, each partial taken back to the open string by
-    // its per-second share), the plain strings lose 56, 33 and 27 dB/s at
-    // 8 kHz on the G, B and high E (27 to 74 partials each), where the line
-    // lost 43, 40 and 42; the '62 reference's open high E 20 to 24. The
-    // wound strings' pole-zero is held near flat above the eighth harmonic,
-    // at 15, 20 and 28 dB/s at 4 kHz, and their wraps' lowpass gives their
-    // top (wrapLoss).
-    const double period = 1.0 / spec->openHz;
-    {
-        // |1 - p e^-jw|^2 / (1 - p)^2 = 1 + 4 p sin^2(w/2) / (1 - p)^2 is the
-        // lowpass's loss at w; set to the wraps' share of a trip at wrapHz,
-        // it is a quadratic in p with one root inside the circle.
-        // The worn set's wraps on top of the fresh table's (setStringAge);
-        // at age 0 the fresh table's alone, to the bit.
-        const double effectiveWrapLoss = spec->wrapLoss + age * spec->wornWrapLoss;
-        const double trip = effectiveWrapLoss * share * period;
-        double p = 0.0;
-        if (trip > 0.0)
-        {
-            const double s = math::Sin(pi * math::Min(wrapHz, 0.45 * sampleRate) / sampleRate);
-            const double k = math::Expm1(trip * (math::Log(10.0) / 10.0)) / (4.0 * s * s);
-            if (k > 0.0 && math::IsFinite(k))
-            {
-                // Rationalized root avoids 0/0 near trip -> 0 and clamps tiny
-                // underflow/subnormal poles cleanly to 0.
-                p = (2.0 * k) / ((2.0 * k + 1.0) + math::Sqrt(4.0 * k + 1.0));
-                if (!(p >= 1e-9))
-                    p = 0.0;
-            }
-        }
-        wrapPole = static_cast<float>(p);
-    }
-    const double d1 = -60.0 / spec->t60Fundamental;
-    const double d8 = -60.0 / spec->t60EighthHarmonic;
-    const double dh = -60.0 / spec->t60High;
-    const auto perTrip = [&](double decibelsPerSecond) {
-        return math::Pow(10.0, decibelsPerSecond * share * period / 20.0);
+    // The bass decay targets above already include the losses of a wound
+    // string. Age adds the extra high-frequency loss of worn wraps.
+    // Limit the root itself. Clipping the ratio to 0.9999 would put shelf
+    // corners below about 430 Hz out of reach at a 192 kHz string rate.
+    const filters::WaveguideLossTargets targets {
+        spec->openHz, spec->t60Fundamental, spec->t60EighthHarmonic, spec->highHz,
+        spec->t60High, wrapHz, spec->wrapLoss + age * spec->wornWrapLoss
     };
-    const double w1 = 2.0 * pi * spec->openHz / sampleRate;
-    // |H|^2 (1 + a^2 + 2a cos w) = k^2 (1 + b^2) + 2 k^2 b cos w at the
-    // three points is linear in P = 1 + a^2, Q = 2a and S = 2 k^2 b once
-    // k^2 (1 + b^2) is set to 1; the roots inside the unit circle follow.
-    const double w[3] = {w1, 8.0 * w1, 2.0 * pi * math::Min(spec->highHz, 0.45 * sampleRate) / sampleRate};
-    const double d[3] = {d1, d8, dh};
-    double c[3], g[3];
-    for (int i = 0; i < 3; ++i)
-    {
-        c[i] = math::Cos(w[i]);
-        g[i] = perTrip(d[i]) * perTrip(d[i]);
-    }
-    double m[3][4];
-    for (int i = 0; i < 3; ++i)
-    {
-        m[i][0] = g[i];
-        m[i][1] = g[i] * c[i];
-        m[i][2] = -c[i];
-        m[i][3] = 1.0;
-    }
-    for (int col = 0; col < 3; ++col)
-    {
-        int best = col;
-        for (int row = col + 1; row < 3; ++row)
-            if (math::Abs(m[row][col]) > math::Abs(m[best][col]))
-                best = row;
-        for (int k = 0; k < 4; ++k)
-        {
-            const double t = m[col][k];
-            m[col][k] = m[best][k];
-            m[best][k] = t;
-        }
-        for (int row = 0; row < 3; ++row)
-            if (row != col)
-            {
-                const double f = m[row][col] / m[col][col];
-                for (int k = col; k < 4; ++k)
-                    m[row][k] -= f * m[col][k];
-            }
-    }
-    const double p = m[0][3] / m[0][0], q = m[1][3] / m[1][1], s = m[2][3] / m[2][2];
-    // The roots are held inside the unit circle by their own size, not by
-    // the ratio's. Until 0.9.0 the ratio was clamped to 0.9999, which holds
-    // a root to 0.986: a shelf corner under about 430 Hz at 192 kHz could not
-    // be reached, and a shorter eighth-harmonic decay on the low strings
-    // (6.6 to 4.0 s on the E) played the open E 4.7 dB quieter at 192 kHz
-    // than at 44.1 to 96, 2.6 s collapsing its fundamental at every rate.
-    // Holding the root itself to 1 - 1e-9 meets every design point at every
-    // rate (BassStringTests' testLossDesign: within 0.1 dB/s at 44.1 to 192
-    // kHz), and changes nothing for a table that stayed inside the old clamp,
-    // as this one does (at most 0.9994 over shares 0.2 to 4, the low E at
-    // 192 kHz). A ratio of 1 or more has no root inside: the edge is the
-    // nearest. The filter runs in float, whose largest value under 1 is
-    // 1 - 2^-24, so the stored root keeps inside that too.
-    constexpr double edge = 1.0 - 1e-9;
-    constexpr double floatEdge = 1.0 - 1.0 / 16777216.0;
-    const auto root = [&](double ratio) {
-        // x from ratio = 2x / (1 + x^2), |x| < 1.
-        if (!math::IsFinite(ratio) || ratio == 0.0)
-            return 0.0;
-        if (math::Abs(ratio) >= 1.0)
-            return ratio > 0.0 ? edge : -edge;
-        const double x = (1.0 - math::Sqrt(math::Max(0.0, 1.0 - ratio * ratio))) / ratio;
-        return clamp(x, -edge, edge);
-    };
-    const double pole = root(q / p);
-    const double scale = (1.0 + pole * pole) / p;
-    const double zero = root(s);
-    const double gain = math::Sqrt(scale / (1.0 + zero * zero));
-    lossGain = static_cast<float>(gain);
-    lossZero = static_cast<float>(clamp(zero, -floatEdge, floatEdge));
-    lossPole = static_cast<float>(clamp(pole, -floatEdge, floatEdge));
+    const auto loss = filters::DesignWaveguideLoss(targets, share, sampleRate,
+                                                    filters::WaveguideRootLimit::Root);
+    lossGain = loss.gain;
+    lossZero = loss.zero;
+    lossPole = loss.pole;
+    wrapPole = loss.wrapPole;
 }
 
 void BassString::designDispersion(double stiffnessNow, double f0) noexcept
 {
-    // Fit identical first-order allpass sections to the stiff string's
-    // partials, f_n = n f sqrt(1 + B n^2) normalised to the tuned fundamental,
-    // over the first fifteen partials under 4 kHz, where dispersion is heard.
-    // The fundamental is tuned exactly by the delay; the coefficient
-    // minimises the partials' squared pitch error relative to it.
     designedStiffness = stiffnessNow;
-    if (!(f0 > 0.0 && math::IsFinite(f0)))
-    {
-        allpassCoefficient = 0.0f;
-        return;
-    }
-    int upper = static_cast<int>(4000.0 / f0);
-    upper = upper > 15 ? 15 : upper;
-    if (upper < 2)
-    {
-        allpassCoefficient = 0.0f;
-        return;
-    }
-    const double ideal = f0 / math::Sqrt(1.0 + stiffnessNow);
-    const double w1 = 2.0 * pi * f0 / sampleRate;
-    const double zero = lossZero, pole = lossPole;
-    double s1 = 0.0, c1 = 0.0;
-    math::SinCos(w1, s1, c1);
-    const bool hasWrap = wrapPole != 0.0f;
-    // Only the allpass phase changes during the coefficient search. Keep
-    // the string/loss phases and target periods once per fit, rather than
-    // recomputing them for all 42 trials. Store loss and wrap separately:
-    // the original (base + loss) - wrap + dispersion association matters.
-    const double fundamentalDelay = sampleRate / f0 - lossPhaseDelay(w1, s1, c1, zero, pole)
-        + (hasWrap ? math::Arg(wrapResponse(s1, c1)) / w1 : 0.0);
-    // The search varies only the coefficient, so each partial's sine and
-    // cosine are taken once too.
-    struct Partial
-    {
-        double omega, sine, cosine, lossDelay, wrapDelay, period;
-    };
-    std::array<Partial, 14> partials {};
-    int partialCount = 0;
-    for (int n = 2; n <= upper; ++n)
-    {
-        const double fn = n * ideal * math::Sqrt(1.0 + stiffnessNow * n * n);
-        if (fn > 0.45 * sampleRate)
-            break;
-        const double wn = 2.0 * pi * fn / sampleRate;
-        double sn = 0.0, cn = 0.0;
-        math::SinCos(wn, sn, cn);
-        partials[static_cast<size_t>(partialCount++)] = {
-            wn, sn, cn, lossPhaseDelay(wn, sn, cn, zero, pole),
-            hasWrap ? math::Arg(wrapResponse(sn, cn)) / wn : 0.0, n * sampleRate / fn};
-    }
-    const auto error = [&](double a) {
-        const double base = fundamentalDelay - dispersionSections * allpassPhaseDelay(w1, s1, c1, a);
-        double sum = 0.0;
-        for (int k = 0; k < partialCount; ++k)
-        {
-            const Partial& partial = partials[static_cast<size_t>(k)];
-            const double loop = base + partial.lossDelay - partial.wrapDelay
-                + dispersionSections * allpassPhaseDelay(partial.omega, partial.sine, partial.cosine, a);
-            // A loop delay off by d samples puts partial n off by d/loop of
-            // its frequency.
-            const double relative = loop / partial.period - 1.0;
-            sum += relative * relative;
-        }
-        return sum;
-    };
     // The search reaches -0.995: at a 192 kHz string rate the E's and the
     // A's best coefficients lie past the -0.95 it stopped at until 0.7.0,
     // which left their partials 9.4 cents off where 88.2 and 96 kHz hold
     // 8.27, and changed how their swing's peaks meet a fret's crown (2 to 4
     // dB at 2.5 to 6 kHz). Every rate under that finds its optimum inside.
-    double low = -0.995, high = 0.0;
-    constexpr double golden = 0.6180339887498949;
-    double x1 = high - golden * (high - low), x2 = low + golden * (high - low);
-    double e1 = error(x1), e2 = error(x2);
-    for (int i = 0; i < 40; ++i)
-    {
-        if (e1 < e2)
-        {
-            high = x2; x2 = x1; e2 = e1;
-            x1 = high - golden * (high - low); e1 = error(x1);
-        }
-        else
-        {
-            low = x1; x1 = x2; e1 = e2;
-            x2 = low + golden * (high - low); e2 = error(x2);
-        }
-    }
-    allpassCoefficient = static_cast<float>(0.5 * (low + high));
+    allpassCoefficient = filters::FitWaveguideDispersion<-995>(
+        sampleRate, f0, stiffnessNow, {lossGain, lossZero, lossPole, wrapPole},
+        dispersionSections);
 }
 
 double BassString::positionSamples(double metres) const noexcept
