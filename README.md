@@ -11,6 +11,13 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.10.2 — 2026-12-13 — Lower CPU use
+
+- Pick and damper contacts process four adjacent string samples together.
+  Both planes keep the same pickup aperture and damping response.
+- ProtocodusDSP 0.94.1 reduces work in the tube solver while keeping the
+  same circuit, iteration limits and convergence thresholds.
+
 ### 3.10.1 — 2026-12-13 — Damping and drive
 
 Damp lifts for the next stroke without releasing old string motion.

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ProtocodusDSP/Filters/DelayLine.h"
+#include "ProtocodusDSP/Filters/WaveguideDamper.h"
+#include "ProtocodusDSP/Filters/WaveguideTap.h"
 #include "ProtocodusDSP/Math/Complex.h"
 
 #include <array>
@@ -414,11 +416,7 @@ private:
     // Rail L slot for position s is write + leftOffset + s.
     static constexpr int leftOffset = 8;
 
-    struct Tap
-    {
-        int base = 1;
-        float weight[4] {0.0f, 1.0f, 0.0f, 0.0f};
-    };
+    using Tap = protocodus::dsp::filters::WaveguideTap<4>;
     static Tap tapAt(double position) noexcept;
     // The fret end reads once per round trip, so its interpolator's top-end
     // loss adds to the string's on every trip: seventh order keeps it under
@@ -624,21 +622,7 @@ private:
     std::array<Tap, tapCount> apertureRight {};
     int activeTaps = 1;
 
-    struct Damper
-    {
-        double metres = 0.0;
-        double resistance = 0.0;
-        double width = 0.0;
-        int position = 0; // the first sample point it covers
-        int count = 1;
-        float absorption = 0.0f; // at each point
-        float targetAbsorption = 0.0f;
-        float absorptionStep = 0.0f;
-        int absorptionRamp = 0;
-        // A point between two samples: its share of the next one, which it
-        // reads and loads with the current one in proportion.
-        float next = 0.0f;
-    };
+    using Damper = protocodus::dsp::filters::WaveguideDamper;
     std::array<Damper, damperCount> dampers {};
 
     // The pick's force as a step the release ramps through, injected at the
