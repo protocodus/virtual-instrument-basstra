@@ -3,6 +3,7 @@
 #include "BassBridge.h"
 #include "BassCircuit.h"
 #include "BassString.h"
+#include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "ProtocodusDSP/Pickups/MagneticPickup.h"
 
@@ -180,6 +181,8 @@ private:
     BassBridge fixedBridge;
     bool bridgeMoved = false;
     BassCircuit circuit;
+    protocodus::dsp::control::StateCrossfade<BassCircuit> pickupFade;
+    protocodus::dsp::control::SourceSwitch modelFade;
     // The coils the bass reads (coilsOf).
     int activeCoils = 1;
     int phase = 0;

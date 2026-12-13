@@ -453,6 +453,7 @@ void BasstraEngine::prepare(double sampleRate) noexcept
     // +3.2 dB shelf under 360 Hz here, a fixed tone curve no measurement
     // named; 0.7.0 took it out.
     circuit.prepare(stringRate);
+    pickupFade.Prepare(stringRate, 0.004);
     neck.prepare(stringRate);
     for (int s = 0; s < stringCount; ++s)
         placeOnNeck(s);
@@ -480,6 +481,8 @@ void BasstraEngine::reset() noexcept
     }
     neck.reset();
     circuit.reset();
+    pickupFade.Reset();
+    modelFade.Reset();
     decimator.Reset();
     decimator2.Reset();
     phase = 0;
@@ -488,6 +491,17 @@ void BasstraEngine::reset() noexcept
 void BasstraEngine::setControls(const BassCircuit::Controls& controls) noexcept
 {
     const BassCircuit::Bass before = circuit.controls().bass;
+    if (controls == circuit.controls())
+        return;
+    if (controls.bass != circuit.controls().bass)
+    {
+        // Moving the taps changes the input itself. The former network
+        // cannot be driven from these coils, so bridge at the jack.
+        pickupFade.Reset();
+        modelFade.Start(static_cast<int>(0.004 * stringRate));
+    }
+    else
+        pickupFade.BeforeChange(circuit);
     circuit.setControls(controls);
     if (circuit.controls().bass != before)
         placeCoils();
@@ -913,7 +927,9 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
 
 double BasstraEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
 {
-    return circuit.process(emf[0], emf[1]);
+    return modelFade.Process(pickupFade.Process(circuit, [&](BassCircuit& path) noexcept {
+        return path.process(emf[0], emf[1]);
+    }));
 }
 
 void BasstraEngine::process(float* jackVolts, int samples) noexcept
