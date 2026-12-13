@@ -67,13 +67,15 @@ struct BassAmpSettings
         {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}
     }};
 
+    protocodus::dsp::rigs::AmpOutputMixer mixer {};
+
     bool operator==(const BassAmpSettings& o) const noexcept
     {
         return on == o.on && cabinetOn == o.cabinetOn && model == o.model && channel == o.channel
             && cabinet == o.cabinet && gain == o.gain && bass == o.bass
             && middle == o.middle && treble == o.treble && contour == o.contour
             && master == o.master && room == o.room && oversampling == o.oversampling
-            && mics == o.mics;
+            && mics == o.mics && mixer == o.mixer;
     }
 };
 

@@ -11,6 +11,10 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.9.0 — 2026-12-13 — Parallel outputs
+
+Expose ProtocodusDSP 0.90.0's optional DI, amp and cabinet output levels to the Reason wrapper. Existing clients keep the serial signal path by default.
+
 ### 3.8.1 — 2026-12-13 — Oversampling after release
 
 A pending quality change could stall playback when the last note faded, even

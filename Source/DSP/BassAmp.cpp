@@ -92,6 +92,7 @@ BassCabinetModel fromStageCabinet(rigs::Cabinet c) noexcept
 rigs::AmpStageSettings toStageSettings(const BassAmpSettings& s) noexcept
 {
     rigs::AmpStageSettings out {};
+    out.mixer = s.mixer;
     out.on = s.on;
     out.cabinetOn = s.cabinetOn;
     out.amp = toStageAmp(s.model);
@@ -118,6 +119,7 @@ rigs::AmpStageSettings toStageSettings(const BassAmpSettings& s) noexcept
 BassAmpSettings fromStageSettings(const rigs::AmpStageSettings& s) noexcept
 {
     BassAmpSettings out {};
+    out.mixer = s.mixer;
     out.on = s.on;
     out.cabinetOn = s.cabinetOn;
     out.model = fromStageAmp(s.amp);
