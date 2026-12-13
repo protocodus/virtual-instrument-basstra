@@ -11,6 +11,20 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.8.0 — 2026-12-13 — Slap, pop and the low E string
+
+Slaps and pops keep the first crack of the fret impact without a
+metallic tone following the note. Low E keeps more of the stretch
+between its upper partials. A wide thumb or slap meets the same string
+resistance when the sample rate changes.
+
+Harmonics respect the chosen string and the plucking hand. A held Pop
+uses its own finger hook even with a pick or thumb selected. A pick
+following a finger leaves the finger's skin noise behind. Only a finger
+stroke can start a descending rake.
+
+[Measurements and limitations](Docs/validation/string-contact-2026-12-13.md)
+
 ### 3.7.5 — 2026-12-12 — Softer finger contact on the J bass
 
 Fingerstyle notes on the J bass have less high-frequency edge at the
@@ -179,7 +193,14 @@ Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#h
 - **P and J only, presets & demos to come.** Future instruments and voices: the Active and Short basses, a 1970s J's bridge coil (about 1 cm nearer the bridge), five strings (MIDI 17 solo reserved), fretless, flatwound string sets, factory presets and README audio demos (`audio` tier).
 - **The sustain moves less than a recorded bass's.** Partials 1 to 8 wobble 1.3 to 1.4 dB about their decay against the recordings' 1.7 to 2.2 (`Tools/measure_life.py`). The two planes' split is the Stratocaster's (0.66 mm), 7.6e-4 of each partial's frequency, which beats a low note's first partials over tens of seconds, slower than the 2.7 s measured.
 - **The attack is cleaner than a recorded bass's above 4.5 kHz.** Between the partials in a note's first 100 ms, read against the note itself (`Tools/measure_life.py`), the owner's training set (Rick C and D, MDM 062, Low Fat) holds −20 to −24 dB of the note's 0.8–2 kHz and −8 to −22 dB of its 2–4 kHz, and the Zenodo Precision sessions −19 to −21 and −9 to −13; Basstra held −38 to −40 and −25 to −43, and with the fingertip's skin noise −25 to −29 and −21 to −22. Read in absolute bands under the note's 40–800 Hz, the skin noise puts it between the two Precision sessions up to 4.5 kHz and 8 to 12 dB under them above, which may be those recordings' own floor or the strings' stiffness above about 600 Hz (below). Those readings are 3.4.0's fit: since 3.5.1 the skin drags 16 dB under it, under both sessions in every band, at the owner's ask for a very subtle noise.
-- **Stiffness only to about 600 Hz on the low strings.** The four first-order sections that give a string its stiffness are fitted to its first 15 partials under 4 kHz; on the E the partials above about 600 Hz fall flat of a stiff string's, the 80th by about 280 cents, and line up into a click at every period where the recordings' top end runs on (9 to 11 dB of 1 ms roughness in 2–6 kHz against 3.4 to 3.6, `Tools/measure_life.py`).
+- **Upper partials on the low strings.** The open E uses eight first-order
+  dispersion sections and the other strings use four. Their fit covers the
+  first 15 partials below 4 kHz. Above that range the E still falls flat of
+  the stiff-string prediction, by about 14 cents at partial 28.
+- **Slap and pop.** The fret collision includes an estimate of two local
+  modes and a single reflection from the bridge. The model still sustains
+  more upper harmonics than the [reference basses](Docs/validation/string-contact-2026-12-13.md),
+  particularly with both J pickups.
 - **Values borrowed from a sibling, the Stratocaster or a Jazz Bass, until a bass measures them:**
   - the pickup's flux law (a Strat single coil's, Novak et al.) and calibrated across-axis share;
   - the coil's winding capacitance and loss (Fender's '62 reissue Jazz coils);

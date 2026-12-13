@@ -329,6 +329,7 @@ private:
         PluckingStyle style = PluckingStyle::fingers;
         std::uint8_t finger = 0;
         bool raked = false;
+        bool steady = true;
         bool pop = false;
         bool staccato = false;
         bool landing = false;  // strike: the fretting finger lands with the pick
@@ -376,6 +377,7 @@ private:
     void startStroke() noexcept;
     // A slide after a lift asks startStroke to pluck its string again.
     bool playOnSoundingString(const Pending& p, int& pluckedSlideString) noexcept;
+    void setPluckingHand(Event& e, bool allowRake) noexcept;
     bool playHarmonic(const Pending& p, double force) noexcept;
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.

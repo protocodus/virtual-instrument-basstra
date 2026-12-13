@@ -394,9 +394,9 @@ public:
     // deflected rest that a pluck's held force leaves out of the rails.
     double restingDeflection(double forceNewtons, double atMetres) const noexcept;
 
-    // The dispersion section count and its coefficient for the current
+    // The maximum dispersion section count and phase delay for the current
     // stiffness, exposed for the tuning check.
-    static constexpr int dispersionSections = 4;
+    static constexpr int dispersionSections = 8;
     static double allpassPhaseDelay(double omega, double coefficient) noexcept;
     static double allpassPhaseDelay(double omega, double sine, double cosine,
                                     double coefficient) noexcept;
@@ -454,6 +454,7 @@ private:
 
     double sampleRate = 48000.0;
     const Construction* spec = nullptr;
+    int sectionCount = 4;
     int write = 0;
 
     // Fret end.
@@ -655,10 +656,16 @@ private:
     double activeFleshShape = 0.0;
     double activeFleshGrain = 0.0;
     std::array<float, tapCount> coilPickOverlap {};
-    void updatePickTaps() noexcept;
+    void updatePickTaps(bool pushing) noexcept;
     void startRelease(double from, double to, double seconds) noexcept;
-    std::array<double, 3> pickOverlap {};
-    std::array<float, 3> injected {};
+    // A wide contact drives points on either side of the centre.
+    // 256 samples cover the 12 mm thumb even on a slack E at 384 kHz.
+    static constexpr int contactHistory = 256;
+    static constexpr int contactMask = contactHistory - 1;
+    std::array<double, contactHistory> pickOverlap {};
+    std::array<float, contactHistory> injected {};
+    int pickTail = 0;
+    int contactAge = 0;
     double forceHeld = 0.0;
     double blockedForce = 0.0;
     // Each stroke's tilt applies only to that stroke's force change. The
@@ -694,7 +701,7 @@ private:
     int pressPosition = 0, pressLength = 0;
     float roughPole = 0.0f;
 
-    // Slap & Pop transient fret-crown impact, waveguide thump/clack exciters,
+    // Slap & Pop transient fret-crown impact, thumb thump, the first echo,
     // and elastic attack pitch snap (all zero/neutral for standard strokes).
     double slapImpactEnv = 0.0;
     double slapImpactDecay = 0.0;
@@ -705,7 +712,16 @@ private:
     int slapThumpLength = 0;
     double slapThumpAmplitude = 0.0;
 
+    // The local fret impact crosses each pickup on the way to
+    // the bridge and once more after reflection at the saddle.
     int slapClackRemaining = 0;
+    double clackTime = 0.0, clackHit = 0.0;
+    double clackTravel = 0.0; // seconds per metre at impact
+    double clackMid = 0.0, clackHigh = 0.0;
+    void startClack(double hit, const SlapPopParams& stroke) noexcept;
+    double clackPacket(double seconds) const noexcept;
+    void readClack(std::array<float, tapCount>& towardPoles) noexcept;
+
     // The plucking fingertip's skin dragging on the string (pluck): its
     // noise, a velocity, at full level for skinHold samples and then
     // fading; xorshift32 through a one-pole lowpass (skinCornerHz).
@@ -737,11 +753,6 @@ private:
     float skinPole = 0.0f;
     float skinFloorPole = 0.0f;
     float skinUnit = 1.0f;
-    double slapClackTime = 0.0;
-    double slapClackAmplitude = 0.0;
-    double slapClackMidShare = 0.5;
-    double slapClackDecayRate = 0.0;
-
     double pitchSnapOffset = 0.0;
     double pitchSnapDecay = 0.0;
 

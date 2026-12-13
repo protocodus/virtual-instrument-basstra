@@ -625,7 +625,11 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     sampleRate = sanitizeSampleRate(rate);
     rampSamples = updateSamples < 1 ? 1 : updateSamples;
     spec = &construction(stringIndex);
+    // The E packs the most partials below the pickup resonance, and
+    // has the stiffest core. Keep the shorter dispersion line on the
+    // other strings to leave room for their contacts on the live rail.
     neckSlot = math::Clamp(stringIndex, 0, stringCount - 1);
+    sectionCount = neckSlot == 0 ? dispersionSections : 4;
     const double openFactor = 2.0 * scaleMetres * spec->openHz;
     const double openTension = spec->kilogramsPerMetre * openFactor * openFactor;
     stretchStiffness = 2.0 * scaleMetres * math::Sqrt(steelModulus * openTension * spec->stiffness / pi);
@@ -700,8 +704,6 @@ void BassString::settle() noexcept
     slapThumpRemaining = slapThumpLength = 0;
     slapThumpAmplitude = 0.0;
     slapClackRemaining = 0;
-    slapClackTime = slapClackAmplitude = slapClackDecayRate = 0.0;
-    slapClackMidShare = 0.5;
     pitchSnapOffset = pitchSnapDecay = 0.0;
     skinEnvelope = skinLow = skinFloor = skinDraw = skinDrawNext = 0.0f;
     skinHold = 0;
@@ -1036,7 +1038,7 @@ void BassString::designDispersion(double stiffnessNow, double f0) noexcept
     // dB at 2.5 to 6 kHz). Every rate under that finds its optimum inside.
     allpassCoefficient = filters::FitWaveguideDispersion<-995>(
         sampleRate, f0, stiffnessNow, {lossGain, lossZero, lossPole, wrapPole},
-        dispersionSections);
+        sectionCount);
 }
 
 double BassString::positionSamples(double metres) const noexcept
@@ -1178,7 +1180,7 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     neckDelay = neckPhaseDelay(w0);
     const double filterDelay = lossPhaseDelay(w0, s0, c0, lossZero, lossPole)
         - (wrapPole != 0.0f ? math::Arg(wrapResponse(s0, c0)) / w0 : 0.0)
-        + dispersionSections * allpassPhaseDelay(w0, s0, c0, allpassCoefficient) + neckDelay;
+        + sectionCount * allpassPhaseDelay(w0, s0, c0, allpassCoefficient) + neckDelay;
     baseLoopDelay = sampleRate / fundamental - filterDelay;
     double total = clamp(baseLoopDelay, 8.0, 2.0 * (railSize - 2 * leftOffset - 8));
     damperDelay = 0.0;
@@ -1284,7 +1286,7 @@ double BassString::lastUsablePosition() const noexcept
     return (read < target ? read : target) - 3.0;
 }
 
-void BassString::updatePickTaps() noexcept
+void BassString::updatePickTaps(bool pushing) noexcept
 {
     const double usable = math::Max(1.0, lastUsablePosition());
     const double center = clamp(positionSamples(pickMetres), 1.0, usable);
@@ -1326,8 +1328,8 @@ void BassString::updatePickTaps() noexcept
             pickSpreadWeight[static_cast<size_t>(k)] = static_cast<float>(pickSpreadWeight[static_cast<size_t>(k)] / sum);
         pickSpreadCount = n;
     }
-    auto tapCorrelation = [](const Tap& dst, const Tap& src, int m) -> double {
-        const int shift = dst.base - src.base - m;
+    auto tapCorrelation = [](const Tap& dst, const Tap& src) -> double {
+        const int shift = dst.base - src.base;
         double sum = 0.0;
         for (int i = 0; i < 4; ++i)
         {
@@ -1337,29 +1339,53 @@ void BassString::updatePickTaps() noexcept
         }
         return sum;
     };
-    // An injection m samples old sits m samples on along both rails, where the
-    // pick's read weighs it by the weights' correlation at lag m.
-    auto spreadCorrelation = [&](const Tap& dst, int m) -> double {
+    // A wave injected at j reaches the centre read at i after
+    // |i - j| samples. Include both directions: the two correlations
+    // need not be equal for a fractional, distributed contact. Three
+    // samples only cover a point. Missing the outer part of a pad
+    // makes the spring feel its own push as a reflected wave.
+    pickTail = 0;
+    const int sources = usePickAperture ? pickSpreadCount : 1;
+    for (int k = 0; pushing && k < sources; ++k)
+    {
+        const size_t index = static_cast<size_t>(k);
+        const Tap& source = usePickAperture ? pickSpread[index] : pick;
+        const double share = usePickAperture ? pickSpreadWeight[index] : 1.0;
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j)
+            {
+                const int offset = pick.base + i - source.base - j;
+                const int lag = offset < 0 ? -offset : offset;
+                if (lag == 0 || lag > contactHistory)
+                    continue;
+                while (pickTail < lag)
+                    pickOverlap[static_cast<size_t>(pickTail++)] = 0.0;
+                pickOverlap[static_cast<size_t>(lag - 1)] += share * (pick.weight[i] * source.weight[j]);
+            }
+    }
+    // Each rail gets F/(2Z). At coincident points the pickup reads
+    // both outgoing waves. Subtract just one copy so the local velocity
+    // is F/(2Z), as on either side. Dropping both copies left a hole
+    // in the wavefront and a spurious step in integrated displacement.
+    // Average over the actual pad and pole widths.
+    const auto pickAtTap = [&](const Tap& dst) {
         if (!usePickAperture)
-            return tapCorrelation(dst, pick, m);
+            return tapCorrelation(dst, pick);
         double sum = 0.0;
         for (int k = 0; k < pickSpreadCount; ++k)
-            sum += pickSpreadWeight[static_cast<size_t>(k)] * tapCorrelation(dst, pickSpread[static_cast<size_t>(k)], m);
+        {
+            const size_t index = static_cast<size_t>(k);
+            sum += pickSpreadWeight[index] * tapCorrelation(dst, pickSpread[index]);
+        }
         return sum;
     };
-    for (int m = 1; m <= 3; ++m)
-        pickOverlap[static_cast<size_t>(m - 1)] = spreadCorrelation(pick, m);
-    // Zero-lag spatial overlap between this pluck's distributed injection and
-    // each pickup tap, so stationary force steps cannot leak directly into
-    // pickup velocity integration when pluck and pickup sit within +-3 samples.
-    auto pickAtTap = [&](const Tap& dst) -> double { return spreadCorrelation(dst, 0); };
     for (int k = 0; k < tapCount; ++k)
     {
         const size_t idx = static_cast<size_t>(k);
         double overlap = pickAtTap(taps[idx]);
         if (useTapAperture)
             overlap = 0.50 * overlap + 0.25 * (pickAtTap(apertureLeft[idx]) + pickAtTap(apertureRight[idx]));
-        coilPickOverlap[idx] = static_cast<float>(2.0 * overlap);
+        coilPickOverlap[idx] = static_cast<float>(overlap);
     }
 }
 
@@ -1404,7 +1430,7 @@ void BassString::setTaps(const std::array<double, tapCount>& metresFromBridge) n
             apertureRight[static_cast<size_t>(k)] = taps[static_cast<size_t>(k)];
         }
     }
-    updatePickTaps();
+    updatePickTaps(stickRemaining > 0);
     fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, usable));
     placeObstacle();
 }
@@ -1732,6 +1758,68 @@ bool BassString::acceptsPluck(double forceNewtons, double metresFromBridge, doub
     return releaseSeconds * sampleRate < INT_MAX;
 }
 
+namespace
+{
+constexpr double clackDuration = 0.0038;
+constexpr double clackDecay = 0.00085;
+constexpr double clackMidHz = 2050.0;
+constexpr double clackHighHz = 4150.0;
+}
+
+void BassString::startClack(double hit, const SlapPopParams& stroke) noexcept
+{
+    // The nonlinear crown already drives the sounding string. The
+    // two short impact modes represent the local deformation during
+    // the collision. Feeding those into the loop as well gave a
+    // fretted note a persistent whistle at both mode frequencies.
+    // Approximate the contact as absorbing the packet on its return.
+    const double length = fretMetres(fret);
+    clackHit = clamp(hit, 0.0, length);
+    clackTravel = samplesPerMetre / sampleRate;
+    clackTime = 0.0;
+    const double end = clackDuration + (clackHit + length) * clackTravel;
+    slapClackRemaining = static_cast<int>(math::Ceil(end * sampleRate));
+
+    // The centre of the aperture reads half of each mode, the
+    // flanks a quarter each, as for the travelling string waves.
+    const auto aperture = [&](double hz) {
+        return hz < 0.5 * sampleRate
+            ? 0.5 + 0.5 * math::Cos(pi * hz * tapApertureMetres * clackTravel) : 0.0;
+    };
+    const double velocity = stroke.slapClackImpulse / (2.0 * characteristicImpedance);
+    const double mid = clamp(stroke.slapClackMidShare, 0.0, 1.0);
+    clackMid = velocity * mid * aperture(clackMidHz);
+    clackHigh = velocity * (1.0 - mid) * aperture(clackHighHz);
+}
+
+double BassString::clackPacket(double seconds) const noexcept
+{
+    if (seconds <= 0.0 || seconds >= clackDuration)
+        return 0.0;
+    const double tau = seconds / clackDecay;
+    double env = tau * math::Exp(1.0 - tau);
+    // At 3.8 ms the envelope is still 14% of its peak. Release
+    // smoothly during the last decay time instead of cutting it.
+    if (seconds > clackDuration - clackDecay)
+        env *= 0.5 - 0.5 * math::Cos(pi * (clackDuration - seconds) / clackDecay);
+    return env * (clackMid * math::Sin(2.0 * pi * clackMidHz * seconds)
+                + clackHigh * math::Sin(2.0 * pi * clackHighHz * seconds + 0.45));
+}
+
+void BassString::readClack(std::array<float, tapCount>& towardPoles) noexcept
+{
+    clackTime += 1.0 / sampleRate;
+    --slapClackRemaining;
+    for (int k = 0; k < activeTaps; ++k)
+    {
+        const size_t i = static_cast<size_t>(k);
+        const double x = tapMetres[i];
+        const double direct = clackTime - math::Abs(clackHit - x) * clackTravel;
+        const double reflected = clackTime - (clackHit + x) * clackTravel;
+        towardPoles[i] += static_cast<float>(clackPacket(direct) - clackPacket(reflected));
+    }
+}
+
 void BassString::pluck(double forceNewtons, double metresFromBridge,
                         double releaseSeconds, double strokeMetresPerSecond,
                         bool opposedPlanes, double heldShare,
@@ -1762,6 +1850,13 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
         skinClock = 0.0;
         skinDraw = 0.0f;
         skinDrawNext = shapedSkinDraw();
+    }
+    else
+    {
+        // The rough force belongs to the old fingertip at its old
+        // position. A pick, slap or pop must not carry it along.
+        skinEnvelope = 0.0f;
+        skinHold = 0;
     }
     if (openJoinPending)
         finishOpenJoin();
@@ -1818,19 +1913,9 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
         slapThumpAmplitude = 0.0;
     }
     if (slapPop.technique != PluckTechnique::standard && slapPop.slapClackImpulse > 0.0)
-    {
-        constexpr double clackDurationSec = 0.0038;
-        slapClackRemaining = math::Max(1, static_cast<int>(math::Lround(clackDurationSec * sampleRate)));
-        slapClackTime = 0.0;
-        slapClackAmplitude = slapPop.slapClackImpulse / (2.0 * characteristicImpedance);
-        slapClackMidShare = clamp(slapPop.slapClackMidShare, 0.0, 1.0);
-        slapClackDecayRate = 1.0 / 0.00085;
-    }
+        startClack(obstacleClearance > 0.0 ? obstacleMetres : metresFromBridge, slapPop);
     else
-    {
         slapClackRemaining = 0;
-        slapClackTime = slapClackAmplitude = slapClackDecayRate = 0.0;
-    }
     if (slapPop.technique != PluckTechnique::standard && slapPop.attackPitchSnapCents > 0.0
         && slapPop.attackPitchSnapDecaySeconds > 0.0)
     {
@@ -1849,7 +1934,8 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     stretchCountdown = recountCountdown = 0;
     stickRemaining = 0;
     pickMetres = metresFromBridge;
-    updatePickTaps();
+    contactAge = 0;
+    updatePickTaps(strokeMetresPerSecond > 0.0 && forceNewtons != 0.0);
     if (obstacleClearance > 0.0)
     {
         const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
@@ -1910,7 +1996,7 @@ void BassString::startRelease(double from, double to, double seconds) noexcept
     // the ripple adds its 4 to 8 kHz and leaves the corner as it was.
     releaseWraps = 0.0;
     releaseWrapMean = 0.0;
-    if (spec != nullptr && spec->wrapMetres > 0.0)
+    if (stickRelease > 0.0 && activeWrapScrape > 0.0 && spec != nullptr && spec->wrapMetres > 0.0)
     {
         const double palmStretch = clamp((static_cast<double>(releaseLength) / sampleRate) / pickScrapeRefSeconds,
                                          1.0, 3.5);
@@ -2529,22 +2615,18 @@ float BassString::arrive() noexcept
         top.wrapState = y[1];
     }
     const Float2 a = Float2::Splat(allpassCoefficient);
-    const Float2 s0 = Float2::Of(poles.allpassState[0], top.allpassState[0]);
-    const Float2 s1 = Float2::Of(poles.allpassState[1], top.allpassState[1]);
-    const Float2 s2 = Float2::Of(poles.allpassState[2], top.allpassState[2]);
-    const Float2 s3 = Float2::Of(poles.allpassState[3], top.allpassState[3]);
-    const Float2 w0 = y - a * s0; y = a * w0 + s0;
-    const Float2 w1 = y - a * s1; y = a * w1 + s1;
-    const Float2 w2 = y - a * s2; y = a * w2 + s2;
-    const Float2 w3 = y - a * s3; y = a * w3 + s3;
-    poles.allpassState[0] = w0[0];
-    top.allpassState[0] = w0[1];
-    poles.allpassState[1] = w1[0];
-    top.allpassState[1] = w1[1];
-    poles.allpassState[2] = w2[0];
-    top.allpassState[2] = w2[1];
-    poles.allpassState[3] = w3[0];
-    top.allpassState[3] = w3[1];
+    const auto section = [&](size_t i) {
+        const Float2 state = Float2::Of(poles.allpassState[i], top.allpassState[i]);
+        const Float2 w = y - a * state;
+        y = a * w + state;
+        poles.allpassState[i] = w[0];
+        top.allpassState[i] = w[1];
+    };
+    for (size_t i = 0; i < 4; ++i)
+        section(i);
+    if (sectionCount > 4)
+        for (size_t i = 4; i < dispersionSections; ++i)
+            section(i);
     if (fingerRampRemaining > 0)
     {
         fingerReflection += fingerReflectionStep;
@@ -2708,12 +2790,13 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
 
     if (stickRemaining > 0)
     {
-        // The pick pushes its point of the string at the stroke's speed less
-        // what the arriving waves already give it. The pick's read spans its
-        // own last three injections; take them out.
-        const double arriving = readRight(poles, pick) + readLeft(poles, pick)
-            - 2.0 * (pickOverlap[0] * injected[0] + pickOverlap[1] * injected[1]
-                     + pickOverlap[2] * injected[2]);
+        // Only waves from outside this contact drive the spring.
+        double self = 0.0;
+        const int past = math::Min(pickTail, contactAge);
+        for (int i = 0; i < past; ++i)
+            self += pickOverlap[static_cast<size_t>(i)]
+                  * injected[static_cast<size_t>((contactAge - i - 1) & contactMask)];
+        const double arriving = readRight(poles, pick) + readLeft(poles, pick) - self;
         // The hand reaches the string through a spring, its grip and the
         // pick's bend: f' = k (v - arriving - f / 2Z), solved exactly over
         // the sample with the arriving waves held, f relaxing toward 2Z (v -
@@ -2840,7 +2923,11 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
     }
     float polesInject = thumpVel != 0.0f ? v + thumpVel : v;
     float topVelocity = static_cast<float>(topBlockedForce / (2.0 * characteristicImpedance));
-    injected = {v, injected[0], injected[1]};
+    if (stickRemaining > 0)
+    {
+        injected[static_cast<size_t>(contactAge & contactMask)] = v;
+        ++contactAge;
+    }
     if (skinEnvelope > 0.0f)
     {
         // The skin's rough force, half each way as the stroke's own, in the
@@ -3010,36 +3097,6 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         }
     }
 
-    if (slapClackRemaining > 0)
-    {
-        slapClackTime += 1.0 / sampleRate;
-        const double tau = slapClackTime * slapClackDecayRate;
-        const double env = tau * math::Exp(1.0 - tau);
-        const double midMode = math::Sin(2.0 * pi * 2050.0 * slapClackTime);
-        const double highMode = math::Sin(2.0 * pi * 4150.0 * slapClackTime + 0.45);
-        const float clackVel = static_cast<float>(
-            slapClackAmplitude * env
-            * (slapClackMidShare * midMode + (1.0 - slapClackMidShare) * highMode));
-        --slapClackRemaining;
-        if (obstacleClearance > 0.0)
-        {
-            const size_t r = static_cast<size_t>((write - obstaclePosition) & railMask);
-            const size_t l = static_cast<size_t>((write + leftOffset + obstaclePosition) & railMask);
-            const size_t r1 = static_cast<size_t>((write - obstaclePosition - 1) & railMask);
-            const size_t l1 = static_cast<size_t>((write + leftOffset + obstaclePosition + 1) & railMask);
-            const float near = static_cast<float>(1.0 - obstacleFraction) * clackVel;
-            const float far = static_cast<float>(obstacleFraction) * clackVel;
-            poles.right[r] += near;
-            poles.left[l] += near;
-            poles.right[r1] += far;
-            poles.left[l1] += far;
-        }
-        else
-        {
-            injectPick(poles, clackVel);
-        }
-    }
-
     if (dampers[0].absorption != 0.0f || dampers[1].absorption != 0.0f
         || dampers[0].absorptionRamp > 0 || dampers[1].absorptionRamp > 0)
     {
@@ -3066,6 +3123,8 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         alongTop[idx] -= coilPickOverlap[idx] * topVelocity;
     }
 
+    if (slapClackRemaining > 0)
+        readClack(towardPoles);
     write = (write + 1) & railMask;
 }
 

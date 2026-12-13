@@ -127,6 +127,74 @@ double cents(double measured, double expected)
     return 1200.0 * std::log2(measured / expected);
 }
 
+void testPickAtCoil()
+{
+    // Until either reflection comes back, the released step travels
+    // out both ways at F/(2Z). At the source it has that velocity too.
+    for (double rate : {44100.0, 48000.0, 192000.0})
+        for (int s : {0, 3})
+        {
+            const double speed = 2.0 * BassString::scaleMetres * BassString::construction(s).openHz;
+            const double x = std::round(0.15 * rate / speed) * speed / rate;
+            auto str = makeString(rate, s, 0.0, x);
+            str->pluck(lightNewtons, x, 0.0);
+            std::array<float, BassString::tapCount> p {}, t {};
+            str->process(p, t);
+            const double expected = -lightNewtons / (2.0 * str->impedance());
+            check(std::abs(p[0] / expected - 1.0) < 1e-5 && std::abs(t[0] / expected - 1.0) < 1e-5,
+                  "a coil directly under the pluck sees one wave in each plane");
+        }
+}
+
+void testUpperLowEPartials()
+{
+    // The usual fit stops at partial 15. Listen another octave up on
+    // the open E, where closely spaced partials used to collapse back
+    // towards the harmonic series. Neither tap is near these nodes.
+    const auto& spec = BassString::construction(0);
+    for (double rate : {44100.0, 96000.0, 192000.0})
+    {
+        auto string = makeString(rate, 0, 0.0, 0.041);
+        string->pluck(lightNewtons, 0.136, 0.0001);
+        const auto y = run(*string, rate, 0.27);
+        for (int n : {24, 28})
+        {
+            const double b = spec.stiffness;
+            const double ideal = n * spec.openHz * std::sqrt((1.0 + b * n * n) / (1.0 + b));
+            // Find the main lobe before refining it. A search starting
+            // at the ideal can settle on a sidelobe of the same partial.
+            double peak = 0.0, frequency = ideal;
+            for (int i = -10; i <= 3; ++i)
+            {
+                const double candidate = ideal + 2.0 * i;
+                const double level = magnitude(y, rate, 0.01, 0.25, candidate);
+                if (level > peak)
+                {
+                    peak = level;
+                    frequency = candidate;
+                }
+            }
+            const double measured = peakFrequency(y, rate, 0.01, 0.25, frequency, 2.0);
+            check(peak > 0.0 && std::abs(cents(measured, ideal)) < (n == 24 ? 9.0 : 16.0),
+                  "the upper partials of the low E keep their stiffness");
+        }
+    }
+}
+
+void testSkinStopsAtNextStroke()
+{
+    // A pick following a finger must not carry the pad's fading rough
+    // force onto another point of the string. Replace the first stroke
+    // before processing any samples to isolate the new contact.
+    auto picked = makeString(48000.0, 1, 0.0);
+    auto changed = makeString(48000.0, 1, 0.0);
+    changed->pluck(0.0, 0.17, 0.0, 0.0, false, 0.0, 800.0, 0.0, 0.0, 0.0, 0.0, {}, 0.1, 0.03);
+    for (auto* string : {picked.get(), changed.get()})
+        string->pluck(1.0, 0.1, 0.00035, 2.0);
+    check(run(*picked, 48000.0, 0.05) == run(*changed, 48000.0, 0.05),
+          "switching to a pick stops the preceding fingertip's skin noise");
+}
+
 // MIDI notes of standard tuning, E to G.
 constexpr int openNotes[BassString::stringCount] = {28, 33, 38, 43};
 
@@ -171,15 +239,9 @@ void testTuningAndStiffness(double rate, double age = 0.0)
                 "%.2f cents\n",
                 rate, age, worstFundamental, worstPartial);
     check(worstFundamental < 0.5, "every fret is in tune");
-    // Four identical first-order allpass sections cannot follow the stiffest
-    // string across the band: the E at its 17th and 20th frets keeps
-    // partials 3 to 11 3.5 to 8.4 cents sharp of the stiff string (fret 17,
-    // partial 5) at the least-squares fit. The other strings stay within
-    // 5.1 cents, the most where the neck's bending at 110 to 147 Hz pulls a
-    // second partial (neckPull). Electry's guitar, whose stiffest string
-    // reached 7.4, fenced this at 8 cents; the bass's E needs 9. Both are
-    // under the 1 % (17 cents) listeners need to hear one low partial
-    // mistuned (Moore, Peters and Glasberg, JASA 77, 1985).
+    // The four-section fit used to miss by 8.4 cents high on
+    // the low E. Keep the same bound on all strings. The separate
+    // upper-partial check reaches beyond the 15 used in the fit.
     check(worstPartial < 9.0, "partials follow the stiff string");
 }
 
@@ -1210,6 +1272,72 @@ void testFretJumpsStayBounded()
     check(peak < 40.0, "frets, bends and plucks keep the string bounded");
 }
 
+void testImpactTravel()
+{
+    // Isolate the two local collision modes from the normal string
+    // motion. A stationary saddle reflects the packet inverted. It
+    // must not keep recirculating through an otherwise quiet string.
+    constexpr double tap = 0.149, hit = 0.272;
+    const double speed = 2.0 * BassString::scaleMetres * BassString::construction(0).openHz;
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0})
+    {
+        auto string = makeString(rate, 0, 0.0, tap);
+        string->setFretObstacle(hit, 0.002);
+        BassString::SlapPopParams impact {};
+        impact.technique = BassString::PluckTechnique::pop;
+        impact.slapClackImpulse = 8.0;
+        string->pluck(0.0, pickMetres, 0.0, 0.0, false, 0.0, 800.0, 0.0, 0.0, 0.0, 0.0, impact);
+        const auto x = run(*string, rate, 0.050);
+        double first = 0.0, echo = 0.0, outside = 0.0;
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            const double t = (static_cast<double>(i) + 1.0) / rate;
+            const double a = t - (hit - tap) / speed;
+            const double b = t - (hit + tap) / speed;
+            const double energy = static_cast<double>(x[i]) * x[i];
+            if (a > 0.0 && a < 0.0038)
+                first += energy;
+            else if (b > 0.0 && b < 0.0038)
+                echo += energy;
+            else
+                outside += energy;
+        }
+        check(first > 0.0 && std::abs(echo / first - 1.0) < 0.002,
+              "the pickup hears the direct collision and one saddle reflection");
+        check(outside == 0.0, "the local collision modes neither arrive early nor ring in the loop");
+    }
+}
+
+void testWideContact()
+{
+    // Same spring as testPickContact. Read beyond the pad before
+    // either reflection can return. The 12 mm thumb spans dozens of
+    // rail samples at the highest clock, yet it must not feel its
+    // own outgoing waves as a push back from the string.
+    constexpr double tap = 0.216, pick = 0.17;
+    const double waveSpeed = 2.0 * BassString::scaleMetres * BassString::construction(0).openHz;
+    for (double rate : {44100.0, 96000.0, 192000.0, 384000.0})
+        for (double width : {0.002, 0.0055, 0.012})
+        {
+            auto string = makeString(rate, 0, 0.0, tap);
+            const double k = BassString::contactStiffness;
+            const double tau = 2.0 * string->impedance() / k;
+            const double leaky = 1.0 / (1.0 / tau + 2.0 * pi * 5.0);
+            string->pluck(100.0, pick, 0.0002, 1.0, false, 0.0, k, 0.0, width);
+            const auto y = run(*string, rate, 0.006);
+            double worst = 0.0;
+            for (size_t i = 0; i < y.size(); ++i)
+            {
+                const double t = (static_cast<double>(i) + 1.0) / rate - (tap - pick) / waveSpeed;
+                if (t < 0.05 / waveSpeed || t > 0.30 / waveSpeed)
+                    continue;
+                const double want = leaky / tau * (1.0 - std::exp(-t / leaky));
+                worst = std::max(worst, std::abs(y[i] - want));
+            }
+            check(worst < 0.001, "a wide contact drives the string through its grip at every clock");
+        }
+}
+
 void testPickContact()
 {
     // Until its reflections return, the string meets the pick as 2Z, so the
@@ -2019,6 +2147,9 @@ void testNonFiniteAndInvalidSetters()
 
 int main()
 {
+    testPickAtCoil();
+    testUpperLowEPartials();
+    testSkinStopsAtNextStroke();
     testTuningAndStiffness(44100.0);
     testTuningAndStiffness(48000.0);
     testTuningAndStiffness(96000.0);
@@ -2051,6 +2182,8 @@ int main()
     testLargeBendRelocatesBothRails();
     testReversedBend();
     testFretJumpsStayBounded();
+    testWideContact();
+    testImpactTravel();
     testPickContact();
     testRestingDeflection();
     testDeterminism();

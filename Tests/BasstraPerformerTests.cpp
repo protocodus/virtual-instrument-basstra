@@ -1049,6 +1049,74 @@ void testLegatoAndSlide()
           "a slide lands in tune");
 }
 
+void testHarmonicAttack()
+{
+    const auto take = [](int key, double gauge) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.pick = gauge;
+        p->setControls(c);
+        p->noteOn(0, key, 95);
+        if (key != BasstraPerformer::popKey)
+            p->noteOff(0, key);
+        p->noteOn(0, harmonicKey, 95);
+        p->noteOff(0, harmonicKey);
+        p->noteOn(0, 40, 90, 0);
+        return render(*p, 0.1);
+    };
+    check(take(pickDownKey, 0.0) != take(pickDownKey, 1.0), "pick thickness reaches a natural harmonic");
+    check(take(fingerKey, 0.0) == take(fingerKey, 1.0), "a finger harmonic ignores pick thickness");
+    check(take(fingerKey, 0.5) != take(BasstraPerformer::thumbKey, 0.5), "the thumb keeps its own harmonic attack");
+    check(take(BasstraPerformer::slapKey, 0.5) != take(BasstraPerformer::popKey, 0.5),
+          "slap and pop keep distinct harmonic attacks");
+
+    auto alternating = makePerformer();
+    alternating->noteOn(0, harmonicKey, 1);
+    for (int i = 0; i < 3; ++i)
+    {
+        alternating->noteOn(0, 40, 90, 0);
+        render(*alternating, 0.14);
+        check(alternating->lastPluckFingerUsed() == i % 2, "fingers alternate on repeated harmonics");
+        alternating->noteOff(0, 40);
+        render(*alternating, 0.09);
+    }
+}
+
+void testTabbedOctaveHarmonic()
+{
+    auto p = makePerformer();
+    p->noteOn(0, harmonicKey, 90);
+    p->noteOff(0, harmonicKey);
+    // An A is also available on the open A string. A tab calls for
+    // stopping the E at fret five and touching its octave instead.
+    p->noteOn(0, 45, 88, 0);
+    render(*p, 0.10);
+    check(p->stringNote(0) == 45 && p->stringFret(0) == 5,
+          "an artificial octave honors a playable tabbed string");
+}
+
+void testPopOverride()
+{
+    const auto take = [](int previous, double gauge, int articulation) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.pick = gauge;
+        p->setControls(c);
+        p->noteOn(0, previous, 1);
+        p->noteOff(0, previous);
+        p->noteOn(0, articulation, 1);
+        p->noteOn(0, BasstraPerformer::popKey, 1);
+        p->noteOn(0, 40, 90, 0);
+        return render(*p, 0.14);
+    };
+    for (int articulation : {sustainKey, harmonicKey})
+    {
+        const auto pop = take(fingerKey, 0.5, articulation);
+        for (int key : {BasstraPerformer::thumbKey, pickDownKey, pickAlternateKey, BasstraPerformer::slapKey})
+            check(pop == take(key, 0.8, articulation), "a pop uses its own hook regardless of the latched hand");
+    }
+}
+
 // Natural harmonics on the E (12th and 7th fret), the G (12th and 7th) and
 // the D (7th), an octave harmonic over a fretted note, and on the strings a
 // tab names: the E's 5th fret (its 4th partial; untabbed, the A's 7th takes
@@ -3389,6 +3457,23 @@ void testSimandlAndRightHandTechnique()
     check(p->lastStrokeWasRake() && p->lastPluckFingerUsed() == f2,
           "descending string-crossing triggers right-hand raking");
 
+    // A pick, thumb, slap or pop did not leave the alternating
+    // finger resting against the next string. It cannot start a rake.
+    for (int key : {BasstraPerformer::pickDownKey, BasstraPerformer::thumbKey,
+                    BasstraPerformer::slapKey, BasstraPerformer::popKey})
+    {
+        auto changed = makePerformer();
+        changed->noteOn(0, key, 100);
+        changed->noteOn(0, 38, 90, 2);
+        render(*changed, 0.08);
+        changed->noteOff(0, 38);
+        changed->noteOff(0, key);
+        changed->noteOn(0, fingerKey, 100);
+        changed->noteOn(0, 33, 90, 1);
+        render(*changed, 0.03);
+        check(!changed->lastStrokeWasRake(), "a non-finger stroke cannot start a descending finger rake");
+    }
+
     // 3. Floating-thumb muting keeps lower idle E quiet while G is played
     auto thumbMute = makePerformer();
     thumbMute->noteOn(0, 43, 100, 3);
@@ -4600,6 +4685,9 @@ int main()
     testEveryKey();
     testMasterTune();
     testGestureKeys();
+    testTabbedOctaveHarmonic();
+    testHarmonicAttack();
+    testPopOverride();
     testHarmonics();
     testPalm();
     testWheelAndPressure();
