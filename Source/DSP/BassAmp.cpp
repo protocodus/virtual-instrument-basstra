@@ -42,7 +42,8 @@ constexpr rigs::AmpStageConfig kStageConfig {
     false, // useSpringReverb
     false, // enableDualMono
     true,  // monoSingleMic (automatic mono centering + single-mic unity compensation)
-    true   // buildBassAmps
+    true,  // buildBassAmps
+    true   // bassEq
 };
 
 rigs::Amp toStageAmp(BassAmpModel m) noexcept
@@ -93,6 +94,8 @@ rigs::AmpStageSettings toStageSettings(const BassAmpSettings& s) noexcept
 {
     rigs::AmpStageSettings out {};
     out.mixer = s.mixer;
+    out.inputEq = s.inputEq;
+    out.cabEq = s.cabEq;
     out.on = s.on;
     out.cabinetOn = s.cabinetOn;
     out.amp = toStageAmp(s.model);
@@ -120,6 +123,8 @@ BassAmpSettings fromStageSettings(const rigs::AmpStageSettings& s) noexcept
 {
     BassAmpSettings out {};
     out.mixer = s.mixer;
+    out.inputEq = s.inputEq;
+    out.cabEq = s.cabEq;
     out.on = s.on;
     out.cabinetOn = s.cabinetOn;
     out.model = fromStageAmp(s.amp);
