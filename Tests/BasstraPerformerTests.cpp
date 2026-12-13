@@ -550,7 +550,7 @@ void testReleasedChordCancelsLateStroke()
             p->noteOff(0, dampKey);
         render(*p, 0.250);
         // Damp lets the whole shape go at 70 ms. Without Damp the
-        // chord grace ends at 150 ms unless the pedal holds it.
+        // short chord releases at 30 ms unless the pedal holds it.
         check(p->stringNote(3) == (hand == Hand::pedal ? 43 : -1), "only the pedal retains the G string");
         check(p->hasActiveNotes(), "held notes and ringing release tails keep the strings active");
         const auto first = onsets(*p, static_cast<int>(0.020 * rate));
@@ -740,6 +740,48 @@ void testGestureBoundsAtEveryHostRate()
         }
         check(valid, "extreme valid gestures stay finite and inside their host buffers");
     }
+}
+
+void testShortChordRelease()
+{
+    auto p = makePerformer();
+    for (int n : {30, 37, 42})
+        p->noteOn(0, n, 99);
+    const auto chord = render(*p, 0.090);
+    for (int n : {30, 37, 42})
+        p->noteOff(0, n);
+    const auto rest = render(*p, 0.100);
+    const double held = energy(chord, 0.050, 0.035);
+    check(held > 1e-10 && energy(rest, 0.060, 0.035) < 0.05 * held,
+          "a short chord leaves the rest clear before the next sixteenth");
+}
+
+// Key-up ends the mute gesture. It must not uncover the old vibration,
+// even when Damp interrupted a pending strum release.
+void testDampTap()
+{
+    for (int root : {28, 30})
+        for (double tap : {0.020, 0.033, 0.075, 0.125, 0.400})
+        {
+            auto p = makePerformer();
+            for (int n : {root, root + 7, root + 12})
+                p->noteOn(0, n, 99);
+            const auto chord = render(*p, 0.106);
+            const double ringing = energy(chord, 0.056, 0.045);
+            for (int n : {root, root + 7, root + 12})
+                p->noteOff(0, n);
+            render(*p, 0.001);
+            p->noteOn(0, BasstraPerformer::dampKey, 100);
+            render(*p, tap);
+            p->noteOff(0, BasstraPerformer::dampKey);
+            const auto tail = render(*p, 0.700 - tap);
+            const double late = energy(tail, 0.550 - tap, 0.100);
+            check(ringing > 1e-10 && late < 1e-4 * ringing,
+                  "a short Damp tap cannot bring back an open or fretted chord");
+            p->noteOn(0, root, 99);
+            check(energy(render(*p, 0.150), 0.050, 0.090) > 0.01 * ringing,
+                  "the string speaks again on the next stroke after Damp");
+        }
 }
 
 // 16 held lays both hands across the strings: what the pedal holds stops, a
@@ -3225,7 +3267,7 @@ void testPerformerStateFixes()
         auto p = makePerformer();
         for (int n : {28, 35, 40})
             p->noteOn(0, n, 77);
-        render(*p, 0.1);
+        render(*p, 0.3);
         for (int n : {28, 35, 40})
             p->noteOff(0, n);
         render(*p, 0.05);
@@ -4706,6 +4748,8 @@ int main()
     testUpstrokeLandsNearerTheBridge();
     testInvalidHostRate();
     testGestureBoundsAtEveryHostRate();
+    testShortChordRelease();
+    testDampTap();
     testDampAll();
     testReleaseAndPedal();
     testStrumHoldsTheShape();

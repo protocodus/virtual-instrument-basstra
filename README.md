@@ -11,6 +11,14 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.10.1 — 2026-12-13 — Damping and drive
+
+Damp lifts for the next stroke without releasing old string motion.
+Chords of 125 ms or less stop at key-up. Longer gates add grace gradually
+up to 120 ms for a connected strum. The sustain pedal still holds notes.
+ProtocodusDSP 0.92.0 spreads Overdrive and Distortion across the Gain
+control and smooths both ends of speaker fades.
+
 ### 3.9.0 — 2026-12-13 — Parallel outputs
 
 Expose ProtocodusDSP 0.90.0's optional DI, amp and cabinet output levels to the Reason wrapper. Existing clients keep the serial signal path by default.

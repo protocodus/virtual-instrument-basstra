@@ -766,6 +766,9 @@ constexpr double alternateWithinSeconds = 2.0;
 // 120 ms covers the 100 ms gap the owner asked for (2026-11-23) with a
 // humanised timing's margin.
 constexpr double strumGraceSeconds = 0.120;
+// A sixteenth at 120 BPM leaves its rests clear. Lengthen the grace
+// continuously with the gate until an eighth gets the full connection.
+constexpr double chopSeconds = 0.125;
 // Notes struck this close together are one chord's, even when a player or a
 // humanise function spreads them (typically 10 to 20 ms).
 constexpr double chordWithinSeconds = 0.030;
@@ -1434,10 +1437,13 @@ void BasstraPerformer::playNoteOff(int channel, int note) noexcept
             st.sustained = true;
         else if (st.chord)
         {
-            // The shape stays for the next strum (strumGraceSeconds).
+            // Time from the key, not the staggered pick. A short chop
+            // releases the whole shape together, including queued strings.
+            const double held = static_cast<double>(now - st.keyDownAt) / sampleRate;
+            const double grace = clamp(held - chopSeconds, 0.0, strumGraceSeconds);
             st.strumHeld = true;
             Event letGo;
-            letGo.time = now + static_cast<std::int64_t>(strumGraceSeconds * sampleRate);
+            letGo.time = now + static_cast<std::int64_t>(grace * sampleRate);
             letGo.kind = EventKind::letGo;
             letGo.string = s;
             schedule(letGo);
@@ -1661,33 +1667,24 @@ void BasstraPerformer::restOnIdleStrings(int struck) noexcept
     }
 }
 
-void BasstraPerformer::liftRestingHand() noexcept
-{
-    for (int t = 0; t < BasstraEngine::stringCount; ++t)
-    {
-        StringState& st = strings[static_cast<size_t>(t)];
-        if (!st.handResting)
-            continue;
-        guitar->setDamper(t, 1, 0.0, 0.0);
-        st.handResting = false;
-    }
-}
-
 // The fretting hand laid flat across the strings where it is: the flesh of a
 // released note's finger (release, above) on every string, which lets go of
 // its fret. It stays while the key is held, so strokes under it are muted.
 void BasstraPerformer::dampStrings(bool down) noexcept
 {
     damping = down;
+    // Key-up admits new strokes. The notes we stopped have no pending
+    // release left, so keep each contact until its own string is played.
     if (!down)
-    {
-        liftRestingHand();
         return;
-    }
+    chordStart = -1000000;
+    chordStrings = 0;
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
         StringState& st = strings[static_cast<size_t>(s)];
         // Damp drops the whole shape, including strings not yet struck.
+        cancelEvents(s, EventKind::staccatoRelease);
+        cancelEvents(s, EventKind::letGo);
         cancelEvents(s, EventKind::strike);
         cancelEvents(s, EventKind::slapBounce);
         cancelEvents(s, EventKind::liftTouch);
@@ -2482,6 +2479,7 @@ void BasstraPerformer::startStroke() noexcept
         st = StringState {};
         st.place = place;
         st.note = wanted[i];
+        st.keyDownAt = now;
         st.channel = notes[i].channel;
         st.keyDown = true;
         st.fret = e.fret;

@@ -89,8 +89,8 @@ struct BasstraControls
 // a string flat. Pitch bend on channels 2 to 16 bends that channel's string
 // at MPE's 48-semitone range. The mod wheel lays the plucking hand's palm on
 // the strings, from off to a full palm mute at the top; channel pressure
-// adds fretting-hand vibrato; the sustain pedal lets released notes ring. A
-// chord's key let go holds its string through to the next strum, for
+// adds fretting-hand vibrato; the sustain pedal lets released notes ring. A held
+// chord's key-up carries its string through to the next strum, for up to
 // strumGraceSeconds (BasstraPerformer.cpp), as a strumming hand keeps the
 // shape between strokes.
 //
@@ -250,6 +250,7 @@ private:
         bool keyDown = false;
         bool sustained = false; // key up while the pedal is down
         bool chord = false;     // struck in a stroke across two strings or more
+        std::int64_t keyDownAt = 0; // before the pick travels across the chord
         bool strumHeld = false; // a chord's key up, held for the next strum
         double fret = 0.0;      // where the fretting hand is
         // Where its fingertip lies behind the fret, a share of the way to
@@ -400,7 +401,6 @@ private:
     // handMoves: the hand may glide on as it lets go (glideShare); not on
     // all notes off, where nothing moves it.
     void release(int stringIndex, bool handMoves = true) noexcept;
-    void liftRestingHand() noexcept;
     // The playing hands lie across every string but `struck` that holds no
     // note (BasstraPerformer.cpp).
     void restOnIdleStrings(int struck) noexcept;
