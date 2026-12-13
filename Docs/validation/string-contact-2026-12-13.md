@@ -51,6 +51,40 @@ with B = 0.000078, the 24th partial moves from about 10.6 to 7.7 cents
 flat and the 28th from 18.6 to 14.0 cents flat. Higher partials remain
 an approximation.
 
+## Low notes at high internal rates
+
+The bridge needs one period of arrivals to separate the standing
+deflection from the vibrating string. The former feeds a slow DC
+correction. The latter sets the tension rise. At 384 kHz an open A
+needs about 6,982 samples of history in addition to the live wave
+on the same 8,192-cell rail. A truncated period fed part of the
+fundamental into the correction. In the 3.7.5 Rack Init patch,
+MIDI 25 at velocity 77 settled about three cents flat at 96 kHz, 4×.
+
+When the rail would be too short, keep the sums of both velocities
+and the sum of squared normal velocities over successive groups of
+eight arrivals. The window rounds to the nearest group. Every sample
+contributes. A slide can cross the boundary in either direction.
+The groups take 24 KiB per string. At 96 kHz internal and below the
+engine skips recording groups on all four strings.
+
+`testLongBridgeHistory` checks the extended E at −5 and −3 frets
+and the open E and A at internal rates from 192 to 384 kHz. A light
+0.05 N pluck keeps the pitch rise small. The largest error against
+equal temperament at 200–700 ms fell from 0.77 cents with a truncated
+window to 0.008 cents. A slide test traverses both kinds of window
+and checks a reset mid-group against a fresh note.
+
+For a separate comparison, store each individual arrival in a long
+test buffer. Render all four strings at 192 and 384 kHz at frets 0,
+3 (−5 instead on the E), 11 and 19 and forces of 0.05, 1.8 and 5 N.
+Read a velocity tap 180 mm from the saddle every 1/48,000 second
+for 470 ms. Across these 96 strokes, the largest RMS difference
+between grouped and individual history was −78.2 dB relative to the
+reference. This checks only the choice of history representation.
+The audio rails, fret interpolation and pickup sampling run at the
+full string rate.
+
 ## Body motion and high frets
 
 The string drives the existing loaded neck model. Use its first three

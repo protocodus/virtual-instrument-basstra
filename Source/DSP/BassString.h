@@ -506,6 +506,23 @@ private:
     int recountCountdown = 0;
     void measureStretch() noexcept;
 
+    // On the lowest notes the moving wave and the last period of
+    // arrivals no longer fit on one rail at high rates. Store sums
+    // over eight arrivals, including every sample in the energy.
+    static constexpr int groupSize = 8;
+    static constexpr int groupCount = 2 * railSize / groupSize;
+    static_assert((groupCount & (groupCount - 1)) == 0, "arrival groups wrap by mask");
+    struct BridgeGroup
+    {
+        float normal = 0.0f, lateral = 0.0f, squares = 0.0f;
+    };
+    bool collectGroups = false, groupedHistory = false;
+    int groupHead = 0, groupSamples = 0;
+    BridgeGroup pendingGroup;
+    std::array<BridgeGroup, groupCount> bridgeGroups {};
+    void recordArrivals(float normal, float lateral) noexcept;
+    void resizeGroupedHistory(int requested) noexcept;
+
     // The loop filter through the open string's measured losses, with the
     // per-second share scaled to the current trip's time.
     void designLoss(double share) noexcept;

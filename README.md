@@ -18,7 +18,8 @@ a fret. A second stroke lets the first impact finish travelling to
 the pickup. Slides keep the same fret contact high up the neck.
 Each pickup senses how the string moves relative to its mount.
 
-Low E keeps more of the stretch between its upper partials. A wide
+Low E keeps more of the stretch between its upper partials. The
+lowest notes stay in tune at high oversampling settings. A wide
 thumb or slap meets more consistent resistance across sample rates.
 Harmonics respect the chosen string and the plucking hand. A held Pop
 uses its own finger hook even with a pick or thumb selected. A pick

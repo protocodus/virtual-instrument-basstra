@@ -200,6 +200,53 @@ constexpr int openNotes[BassString::stringCount] = {28, 33, 38, 43};
 
 double equalTempered(int note) { return 440.0 * std::pow(2.0, (note - 69) / 12.0); }
 
+void testLongBridgeHistory()
+{
+    // At 384 kHz an open A needs 6,982 samples behind the saddle
+    // while the string still needs about 3,400 in front of it. With
+    // a partial period, even the 3.5 Hz DC servo pulls on the note.
+    struct Note { double rate; int string, fret; };
+    double worst = 0.0;
+    for (auto note : {Note {192000.0, 0, -5}, Note {352800.0, 0, 0},
+                      Note {384000.0, 0, -3}, Note {384000.0, 1, 0}})
+    {
+        auto str = makeString(note.rate, note.string, note.fret, neckMetres);
+        const double f0 = equalTempered(openNotes[note.string] + note.fret);
+        str->pluck(lightNewtons, pickMetres, 0.0002);
+        const auto y = run(*str, note.rate, 0.7);
+        const double error = cents(peakFrequency(y, note.rate, f0, 2.0), f0);
+        check(std::isfinite(error), "low-note tuning measurement is finite");
+        worst = std::max(worst, std::abs(error));
+    }
+    std::printf("high-rate bass, worst long-period pitch error %.4f cents\n", worst);
+    check(worst < 0.5, "the bridge measures a full low note at high string rates");
+
+    // A bend and a slide can move between the rail and the longer
+    // window. Reset part way through a group after both rings wrap.
+    constexpr double rate = 384000.0;
+    auto used = makeString(rate, 0, 0.0);
+    used->pluck(2.0, pickMetres, 0.0003);
+    std::array<float, BassString::tapCount> taps {}, top {};
+    bool finite = true;
+    for (int i = 0; i < 65539; ++i)
+    {
+        if (i % 512 == 0)
+        {
+            const double fret = 14.0 * (1.0 - std::abs(i - 32768) / 32768.0);
+            used->setTuning(fret, 1.0, true);
+        }
+        used->process(taps, top);
+        finite = finite && std::isfinite(taps[0]) && std::isfinite(top[0]);
+    }
+    check(finite, "a slide in and out of the long window remains finite");
+    used->reset();
+    auto fresh = makeString(rate, 0, 0.0);
+    for (auto* string : {used.get(), fresh.get()})
+        string->pluck(1.5, pickMetres, 0.0003);
+    check(run(*used, rate, 0.15) == run(*fresh, rate, 0.15),
+          "reset clears both complete and partial groups of bridge arrivals");
+}
+
 // A worn set (string age 1) adds the wraps' lowpass, whose phase the loop
 // takes out (BassString::setTuning): the same bounds hold.
 void testTuningAndStiffness(double rate, double age = 0.0)
@@ -2243,6 +2290,7 @@ void testNonFiniteAndInvalidSetters()
 
 int main()
 {
+    testLongBridgeHistory();
     testPickAtCoil();
     testUpperLowEPartials();
     testSkinStopsAtNextStroke();

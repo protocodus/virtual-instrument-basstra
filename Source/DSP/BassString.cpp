@@ -630,6 +630,9 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     sampleRate = sanitizeSampleRate(rate);
     rampSamples = updateSamples < 1 ? 1 : updateSamples;
     spec = &construction(stringIndex);
+    // At the longest supported extension (an octave down) the rail
+    // would need a half period in front of the bridge and one behind.
+    collectGroups = 3.0 * sampleRate > (railSize - 2 * leftOffset - controlPeriod) * spec->openHz;
     // The E packs the most partials below the pickup resonance, and
     // has the stiffest core. Keep the shorter dispersion line on the
     // other strings to leave room for their contacts on the live rail.
@@ -685,6 +688,13 @@ void BassString::settle() noexcept
     // the stretch's measuring grid: a string woken by the neck counts it from
     // its first sample, as a fresh one does.
     stretchCountdown = recountCountdown = historyLength = 0;
+    groupedHistory = false;
+    if (collectGroups)
+    {
+        groupHead = groupSamples = 0;
+        pendingGroup = {};
+        bridgeGroups.fill({});
+    }
     for (Plane* plane : {&poles, &top})
     {
         plane->right.fill(0.0f);
@@ -1710,6 +1720,54 @@ void BassString::placeDampers(double lastUsable) noexcept
     }
 }
 
+void BassString::recordArrivals(float normal, float lateral) noexcept
+{
+    pendingGroup.normal += normal;
+    pendingGroup.lateral += lateral;
+    pendingGroup.squares += normal * normal;
+    if (++groupSamples < groupSize)
+        return;
+
+    if (groupedHistory)
+    {
+        const int oldest = (groupHead - historyLength / groupSize) & (groupCount - 1);
+        const auto& out = bridgeGroups[static_cast<size_t>(oldest)];
+        poles.historySum += static_cast<double>(pendingGroup.normal) - out.normal;
+        top.historySum += static_cast<double>(pendingGroup.lateral) - out.lateral;
+        historySquares += static_cast<double>(pendingGroup.squares) - out.squares;
+    }
+    bridgeGroups[static_cast<size_t>(groupHead)] = pendingGroup;
+    groupHead = (groupHead + 1) & (groupCount - 1);
+    groupSamples = 0;
+    pendingGroup = {};
+}
+
+void BassString::resizeGroupedHistory(int requested) noexcept
+{
+    // Round only the window length. Both waveguides and the fractional
+    // delay that sets pitch continue to run at the full string clock.
+    const int groups = math::Clamp((requested + groupSize / 2) / groupSize, 1, groupCount);
+    const auto prior = [this](int age) -> const BridgeGroup& {
+        return bridgeGroups[static_cast<size_t>((groupHead - age) & (groupCount - 1))];
+    };
+    int count = historyLength / groupSize;
+    while (count < groups)
+    {
+        const auto& g = prior(++count);
+        poles.historySum += g.normal;
+        top.historySum += g.lateral;
+        historySquares += g.squares;
+    }
+    while (count > groups)
+    {
+        const auto& g = prior(count--);
+        poles.historySum -= g.normal;
+        top.historySum -= g.lateral;
+        historySquares -= g.squares;
+    }
+    historyLength = groups * groupSize;
+}
+
 void BassString::measureStretch() noexcept
 {
     stretchCountdown = controlPeriod - 1;
@@ -1723,12 +1781,20 @@ void BassString::measureStretch() noexcept
     // standing still, it arrives as a constant, the history's mean, and is no
     // part of the swing. Counted, it would start a hard pick sharper by half
     // again and more.
-    const int period = math::Min(static_cast<int>(math::Lround(sampleRate / fundamental - stretch)),
-                                 railSize - leftLength - 2 * leftOffset);
-    const auto arrival = [this](const Plane& plane, int age) {
-        return static_cast<double>(
-            plane.left[static_cast<size_t>((write + leftOffset - age) & railMask)]);
-    };
+    const int requested = static_cast<int>(math::Lround(sampleRate / fundamental - stretch));
+    const int available = railSize - leftLength - 2 * leftOffset;
+    // A partial cycle reads part of the fundamental as DC and makes
+    // the tension depend on the phase of the wave. Rebuild the window
+    // on either transition, including when a slide crosses the limit.
+    // The left end can walk one cell per sample. Leave room until
+    // the next check and a further control period before switching back.
+    const int margin = groupedHistory ? 2 * controlPeriod : controlPeriod;
+    const bool needGroups = collectGroups && requested > available - margin;
+    if (needGroups != groupedHistory)
+    {
+        groupedHistory = needGroups;
+        recountCountdown = 0;
+    }
     if (recountCountdown-- == 0)
     {
         // Now and then from scratch, so the sums' rounding cannot build up.
@@ -1736,22 +1802,32 @@ void BassString::measureStretch() noexcept
         poles.historySum = top.historySum = historySquares = 0.0;
         historyLength = 0;
     }
-    for (; historyLength < period; ++historyLength)
+    if (groupedHistory)
+        resizeGroupedHistory(requested);
+    else
     {
-        const double v = arrival(poles, historyLength + 1);
-        poles.historySum += v;
-        top.historySum += arrival(top, historyLength + 1);
-        historySquares += v * v;
-    }
-    for (; historyLength > period; --historyLength)
-    {
-        const double v = arrival(poles, historyLength);
-        poles.historySum -= v;
-        top.historySum -= arrival(top, historyLength);
-        historySquares -= v * v;
+        const int period = math::Min(requested, available);
+        const auto arrival = [this](const Plane& plane, int age) {
+            return static_cast<double>(
+                plane.left[static_cast<size_t>((write + leftOffset - age) & railMask)]);
+        };
+        for (; historyLength < period; ++historyLength)
+        {
+            const double v = arrival(poles, historyLength + 1);
+            poles.historySum += v;
+            top.historySum += arrival(top, historyLength + 1);
+            historySquares += v * v;
+        }
+        for (; historyLength > period; --historyLength)
+        {
+            const double v = arrival(poles, historyLength);
+            poles.historySum -= v;
+            top.historySum -= arrival(top, historyLength);
+            historySquares -= v * v;
+        }
     }
     const double energy = characteristicImpedance / sampleRate
-        * math::Max(0.0, historySquares - poles.historySum * poles.historySum / period);
+        * math::Max(0.0, historySquares - poles.historySum * poles.historySum / historyLength);
     // A semitone at most, far past any pick: the loop must stay inside its rails.
     const double target = math::Min(stretchSamplesPerJoule * energy, maxStretchShare * sampleRate / fundamental);
     if (math::Abs(target - stretch) < 1e-12)
@@ -2592,8 +2668,11 @@ float BassString::arrive() noexcept
     // The window of arrivals at the bridge moves on a sample: one a sample
     // old is final, as nothing behind the bridge is written.
     const size_t newest = static_cast<size_t>((write + leftOffset - 1) & railMask);
-    const size_t oldest = static_cast<size_t>((write + leftOffset - 1 - historyLength) & railMask);
+    if (collectGroups)
+        recordArrivals(poles.left[newest], top.left[newest]);
+    if (!groupedHistory)
     {
+        const size_t oldest = static_cast<size_t>((write + leftOffset - 1 - historyLength) & railMask);
         const float in = poles.left[newest];
         const float out = poles.left[oldest];
         poles.historySum += static_cast<double>(in) - out;
