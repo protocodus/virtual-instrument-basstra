@@ -178,7 +178,12 @@ public:
     void setTempoBpm(double bpm) noexcept;
     void allNotesOff() noexcept;
 
-    void render(float* left, float* right, int samples) noexcept;
+    using Taps = protocodus::dsp::rigs::InstrumentTaps;
+    // Recording feeds are pre-fader volts. The host can compensate the
+    // stages after the tap without changing the main limiter or its gain.
+    void render(float* left, float* right, int samples, Taps taps = {}) noexcept;
+    int limiterDelay() const noexcept { return limiter.DelaySamples(); }
+    int ampDelay() const noexcept { return amp->delaySamples(); }
     void render(float* out, int samples) noexcept;
     // A gliding finger is grazing the string (for tests). A silent
     // reach still lands on the scheduled fret.

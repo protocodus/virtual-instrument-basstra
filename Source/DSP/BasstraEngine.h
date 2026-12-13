@@ -6,6 +6,7 @@
 #include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "ProtocodusDSP/Pickups/MagneticPickup.h"
+#include "ProtocodusDSP/Rigs/InstrumentTaps.h"
 
 #include <array>
 #include <utility>
@@ -129,7 +130,8 @@ public:
     double pluckMetres(int stringIndex) const noexcept;
 
     // Writes `samples` of the voltage at the jack.
-    void process(float* jackVolts, int samples) noexcept;
+    using CoilBuffers = std::array<float*, coilCount>;
+    void process(float* jackVolts, int samples, CoilBuffers coils = {}) noexcept;
 
 private:
     struct Pending
@@ -178,6 +180,7 @@ private:
     static constexpr int secondStagePairs = 8;
     protocodus::dsp::oversampling::KaiserHalfband2xN<halfbandPairs, float, 1> decimator {};
     protocodus::dsp::oversampling::KaiserHalfband2xN<secondStagePairs, float, 1> decimator2 {};
+    protocodus::dsp::rigs::PickupRecorder<coilCount, decltype(decimator), decltype(decimator2)> recorder;
     BassBridge fixedBridge;
     bool bridgeMoved = false;
     BassCircuit circuit;

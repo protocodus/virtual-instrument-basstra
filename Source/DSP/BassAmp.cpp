@@ -166,9 +166,10 @@ void BassAmp::setSettings(const BassAmpSettings& s) noexcept
     currentSettings = fromStageSettings(stage.Settings());
 }
 
-void BassAmp::process(const float* in, float* left, float* right, int samples) noexcept
+void BassAmp::process(const float* in, float* left, float* right, int samples,
+                     protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
-    stage.Process(in, left, right, samples);
+    stage.Process(in, left, right, samples, {}, taps);
 }
 
 } // namespace basstra

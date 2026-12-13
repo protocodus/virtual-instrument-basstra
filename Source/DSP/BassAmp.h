@@ -95,7 +95,8 @@ public:
     void setSettings(const BassAmpSettings& settings) noexcept;
     const BassAmpSettings& settings() const noexcept { return currentSettings; }
 
-    void process(const float* in, float* left, float* right, int samples) noexcept;
+    void process(const float* in, float* left, float* right, int samples,
+                     protocodus::dsp::rigs::AmpTaps taps = {}) noexcept;
     int delaySamples() const noexcept { return stage.DelaySamples(); }
 
 private:

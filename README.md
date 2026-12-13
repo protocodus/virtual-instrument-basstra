@@ -11,6 +11,12 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.11.0 — 2026-12-13 — Recording outputs
+
+Optional pre-fader DI, amp and stereo cabinet feeds plus the individual
+open-circuit pickup voltages. Disconnected pickups skip the extra
+decimation. Uses ProtocodusDSP 0.95.0.
+
 ### 3.10.2 — 2026-12-13 — Lower CPU use
 
 - Pick and damper contacts process four adjacent string samples together.

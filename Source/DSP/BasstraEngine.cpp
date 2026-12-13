@@ -459,6 +459,7 @@ void BasstraEngine::prepare(double sampleRate) noexcept
         placeOnNeck(s);
     designKaiserDecimator<halfbandPairs>(decimator, halfbandBeta);
     designKaiserDecimator<secondStagePairs>(decimator2, halfbandBeta);
+    recorder.Prepare(decimator, decimator2);
     reset();
 }
 
@@ -485,6 +486,7 @@ void BasstraEngine::reset() noexcept
     modelFade.Reset();
     decimator.Reset();
     decimator2.Reset();
+    recorder.Reset();
     phase = 0;
 }
 
@@ -932,11 +934,12 @@ double BasstraEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
     }));
 }
 
-void BasstraEngine::process(float* jackVolts, int samples) noexcept
+void BasstraEngine::process(float* jackVolts, int samples, CoilBuffers coils) noexcept
 {
     if (!jackVolts || samples <= 0)
         return;
     static_assert((controlPeriod & (controlPeriod - 1)) == 0, "controlPeriod must be power of 2");
+    const bool record = recorder.Begin(coils);
     if (oversampling == 1)
     {
         for (int i = 0; i < samples; ++i)
@@ -946,6 +949,7 @@ void BasstraEngine::process(float* jackVolts, int samples) noexcept
             phase = (phase + 1) & (controlPeriod - 1);
             float emf[coilCount] {};
             stepStrings(emf);
+            if (record) recorder.Push(coils, i, 0, 1, emf);
             const float out = static_cast<float>(stepCircuit(emf));
             jackVolts[i] = math::IsFinite(out) ? out : 0.0f;
         }
@@ -963,6 +967,7 @@ void BasstraEngine::process(float* jackVolts, int samples) noexcept
             {
                 float emf[coilCount] {};
                 stepStrings(emf);
+                if (record) recorder.Push(coils, i, k, 4, emf);
                 sub[k] = static_cast<float>(stepCircuit(emf));
             }
             if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1])
@@ -989,6 +994,7 @@ void BasstraEngine::process(float* jackVolts, int samples) noexcept
         {
             float emf[coilCount] {};
             stepStrings(emf);
+            if (record) recorder.Push(coils, i, k, 2, emf);
             sub[k] = static_cast<float>(stepCircuit(emf));
         }
         if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1]))

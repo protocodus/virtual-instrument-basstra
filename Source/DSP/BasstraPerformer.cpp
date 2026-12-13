@@ -3393,7 +3393,7 @@ void BasstraPerformer::controlUpdate() noexcept
     }
 }
 
-void BasstraPerformer::render(float* left, float* right, int samples) noexcept
+void BasstraPerformer::render(float* left, float* right, int samples, Taps taps) noexcept
 {
     if (!left || !right || samples <= 0)
         return;
@@ -3449,13 +3449,15 @@ void BasstraPerformer::render(float* left, float* right, int samples) noexcept
             if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
                 chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
             const int n = static_cast<int>(chunk);
-            guitar->process(dry + blockDone, n);
+            guitar->process(dry + blockDone, n, taps.Offset(outerDone + blockDone).Coils<2>(false, true));
             blockDone += n;
             now += chunk;
         }
         float* outL = left + outerDone;
         float* outR = right + outerDone;
-        amp->process(dry, outL, outR, blockSamples);
+        const auto part = taps.Offset(outerDone);
+        part.MirrorCoils(blockSamples);
+        amp->process(dry, outL, outR, blockSamples, part.rig);
         for (int i = 0; i < blockSamples; ++i)
         {
             // The limiter runs on every sample, silence included, so its
