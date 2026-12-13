@@ -91,6 +91,11 @@ if(BUILD_TESTING)
         add_test(NAME Basstra.${short} COMMAND Basstra${short}Tests)
     endforeach()
 
+    add_executable(BasstraPlayingAudioTests Tests/PlayingAudioTests.cpp)
+    target_link_libraries(BasstraPlayingAudioTests PRIVATE BasstraDSP)
+    add_test(NAME Basstra.PlayingAudio COMMAND BasstraPlayingAudioTests)
+    set_tests_properties(Basstra.PlayingAudio PROPERTIES LABELS audio)
+
     add_executable(BasstraParameterMatrixTests Tests/ParameterMatrixTests.cpp)
     target_link_libraries(BasstraParameterMatrixTests PRIVATE BasstraDSP Threads::Threads)
     add_test(NAME Basstra.ParameterReach

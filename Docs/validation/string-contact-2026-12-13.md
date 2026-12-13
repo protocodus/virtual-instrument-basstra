@@ -206,3 +206,37 @@ velocity 80. Shifting energy from the lower impact mode into the
 higher one weakened the measured midrange crack. The chosen model
 keeps the existing slap contrast, pop attack and ghost-note checks.
 These comparisons cannot establish the exact tone of one Fender.
+
+## Repeatable audio checks
+
+Run `ctest --test-dir build-dsp -L audio -V` in a Release build.
+`Basstra.PlayingAudio` exercises the full performer in 64-frame blocks.
+At 48 kHz it strikes each string at frets 0, 5 and 12 with velocity 80,
+once for each combination of slap or pop and P or J. Align the first
+sample above 8% of peak. Compare 2.5–6 kHz in the first 35 ms with
+175–425 ms using a 512-point transform of 10 ms periodic Hann windows
+every 5 ms. The two levels use total held power as reference. This
+differs from the preceding broadband comparison with the low band.
+
+| Stroke | Attack (dB) | Held (dB) | Treble drop (dB) |
+| --- | ---: | ---: | ---: |
+| P slap | −7.5 → −21.0 | −22.4 → −42.9 | 14.0 → 18.3 |
+| P pop | −6.9 → −22.7 | −16.4 → −36.5 | 9.3 → 15.9 |
+| J slap | +3.9 → −11.4 | −12.1 → −38.5 | 14.9 → 26.3 |
+| J pop | +3.2 → −14.1 | −7.1 → −33.0 | 10.8 → 21.0 |
+
+Each column gives the median of 12 differences. The drop is computed
+per stroke before taking the median. On the same positions, taking the
+median of the nine IDMT recordings per position first, the corresponding
+drops were 28.6 dB for slap and 24.9 dB for pop. The test asks for a
+drop greater than 14 dB, below the fifth percentile of both sets, with
+the initial treble between −30 and −4 dB and the held treble below
+−30 dB. These limits allow both basses to keep their own tone. All
+four combinations failed the held limit on 3.7.5.
+
+At 96 kHz the test plays a finger stroke at velocity 77 on MIDI notes
+23, 25, 28 and 33. Use a symmetric Hann window from 210 to 770 ms,
+a 131,072-point transform and a parabolic fit to log power at the
+fundamental. Require less than half a cent of absolute error and less
+than 0.1 cent change from 1× to 4×. The largest change was 0.002 cents
+in 3.8.0. The first note alone changed by 2.72 cents in 3.7.5.

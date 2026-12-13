@@ -46,8 +46,8 @@ jobs:
       - name: Unit tier
         run: ctest --test-dir build-dsp -L '^unit$' --no-tests=error --output-on-failure
 
-      # The audio and perf tiers, and the demo upload, join this job with the
-      # factory presets and demos (README, Known gaps).
+      - name: Bass stroke and tuning audio checks
+        run: ctest --test-dir build-dsp -L '^audio$' --no-tests=error --output-on-failure
 
   dsp-tests-macos:
     name: DSP unit tier, macOS
