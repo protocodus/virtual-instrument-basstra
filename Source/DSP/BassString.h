@@ -46,6 +46,7 @@ class BassNeck
 public:
     static constexpr int modeCount = 5;
     static constexpr int stringSlots = 4;
+    static constexpr double bodyFret = 19.0; // last measured point toward the bridge
 
     struct Resonance
     {
@@ -70,8 +71,9 @@ public:
     // One sample: push[s] is 2 Z y for each string, its impedance times
     // twice the velocity arriving at its fret. Writes the velocity the neck
     // moves at under each one; each string's fret sends back that less what
-    // arrived.
-    void move(const float (&push)[stringSlots], float (&velocity)[stringSlots]) noexcept;
+    // arrived. Returns the body's normal velocity at bodyFret from the
+    // three measured bending shapes, to read motion relative to the coils.
+    float move(const float (&push)[stringSlots], float (&velocity)[stringSlots]) noexcept;
     // The largest of those velocities, last sample.
     float peak() const noexcept { return peakVelocity; }
 
@@ -90,6 +92,7 @@ private:
         double low = 0.0;
     };
     std::array<Mode, modeCount> modes {};
+    std::array<double, 3> bodyShapes {};
     // coupling[k][s] = mode k's shape at string s's fret; impedance[s] its load.
     std::array<std::array<float, stringSlots>, modeCount> coupling {};
     std::array<float, stringSlots> impedance {};
@@ -383,7 +386,7 @@ public:
     {
         return stickRemaining > 0 || releasePosition < releaseLength || blockedForce != 0.0
             || topBlockedForce != 0.0 || pendingTopForce != 0.0
-            || slapThumpRemaining > 0 || slapClackRemaining > 0
+            || slapThumpRemaining > 0 || impactWindow > 0 || clack.remaining > 0 || previousClack.remaining > 0
             || fingerActive || pressPosition < pressLength || skinEnvelope > 0.0f;
     }
 
@@ -563,6 +566,11 @@ private:
     // Unilateral fret-crown obstacle (disabled when obstacleClearance <= 0).
     double obstacleMetres = 0.272;
     double obstacleClearance = 0.0;
+    // At the last frets, the end filters use part of the speaking
+    // length. Refer the crown to the last readable point on the rail.
+    double obstacleRead = 0.0;
+    double obstacleGap = 0.0;
+    double obstacleLever = 1.0;
     // The crown between the rails' points obstaclePosition and the next,
     // obstacleFraction of the way (placeObstacle), and the velocity it sent
     // there last sample, which comes back through the other point.
@@ -714,13 +722,23 @@ private:
 
     // The local fret impact crosses each pickup on the way to
     // the bridge and once more after reflection at the saddle.
-    int slapClackRemaining = 0;
-    double clackTime = 0.0, clackHit = 0.0;
-    double clackTravel = 0.0; // seconds per metre at impact
-    double clackMid = 0.0, clackHigh = 0.0;
-    void startClack(double hit, const SlapPopParams& stroke) noexcept;
-    double clackPacket(double seconds) const noexcept;
-    void readClack(std::array<float, tapCount>& towardPoles) noexcept;
+    int impactWindow = 0; // one trip for this stroke to meet the row
+    bool returningPop = false;
+    double armedMid = 0.0, armedHigh = 0.0;
+    double clackDepth = 0.0;
+    struct ImpactWave
+    {
+        int remaining = 0;
+        double scale = 0.0;
+        double time = 0.0, hit = 0.0;
+        double travel = 0.0; // seconds per metre at impact
+        double mid = 0.0, high = 0.0;
+        double packet(double seconds) const noexcept;
+    };
+    ImpactWave clack, previousClack;
+    void armImpact(const SlapPopParams& stroke) noexcept;
+    void startClack(double touch) noexcept;
+    void readClack(ImpactWave& wave, std::array<float, tapCount>& towardPoles) const noexcept;
 
     // The plucking fingertip's skin dragging on the string (pluck): its
     // noise, a velocity, at full level for skinHold samples and then

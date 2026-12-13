@@ -161,10 +161,10 @@ double decibels(double ratio)
 // caller then read two stretches of one length, but testReleaseChatter set
 // 40 ms against 0.5 s and read 21.9 dB low.
 double levelBetween(const std::vector<float>& x, double start, double length, double low,
-                    double high)
+                    double high, double sampleRate = rate)
 {
-    const auto a = static_cast<size_t>(std::lround(start * rate));
-    const auto n = static_cast<size_t>(std::lround(length * rate));
+    const auto a = static_cast<size_t>(std::lround(start * sampleRate));
+    const auto n = static_cast<size_t>(std::lround(length * sampleRate));
     std::vector<double> w(n);
     double windowEnergy = 0.0;
     for (size_t i = 0; i < n; ++i)
@@ -3573,6 +3573,43 @@ void testNewKeyswitches030()
     check(!popCheck->isPopping(), "key 15 noteOff clears isPopping()");
 }
 
+void testHighSlapAcrossRates()
+{
+    // At frets 17 and 18, a hard slap can shorten the line past the
+    // obstacle. The clack then depends on how much room the end read
+    // took at this host rate. Check both large and small fret spacing.
+    double worst = 0.0;
+    for (int string : {0, 3})
+    {
+        for (int velocity : {72, 120})
+        {
+            double lo = 1e6, hi = -1e6;
+            for (double sr : {44100.0, 48000.0, 192000.0})
+            {
+                auto p = std::make_unique<BasstraPerformer>();
+                p->prepare(sr);
+                auto c = p->controls();
+                c.oversampling = 1;
+                c.pickMetres = 0.17;
+                p->setControls(c);
+                p->noteOn(0, BasstraPerformer::slapKey, 100);
+                p->noteOff(0, BasstraPerformer::slapKey);
+                const int fret = string == 0 ? 18 : 17;
+                p->noteOn(0, openNote[string] + fret, velocity, string);
+                std::vector<float> out(static_cast<size_t>(std::lround(0.06 * sr)));
+                p->render(out.data(), static_cast<int>(out.size()));
+                const double db = levelBetween(out, 0.0, 0.040, 2500.0, 6000.0, sr);
+                check(db > -90.0, "upper slap reaches the frets");
+                hi = std::max(hi, db);
+                lo = std::min(lo, db);
+            }
+            worst = std::max(worst, hi - lo);
+        }
+    }
+    std::printf("upper slap, 2.5-6 kHz range across rates %.2f dB\n", worst);
+    check(worst < 1.5, "high slaps keep the contact across host rates");
+}
+
 void testCrownOnsetAcrossRates()
 {
     // The G at the 12th fret, plucked by the finger hard enough to reach the
@@ -4715,6 +4752,7 @@ int main()
     testSimandlAndRightHandTechnique();
     testNewKeyswitches030();
     testRealism050();
+    testHighSlapAcrossRates();
     testCrownOnsetAcrossRates();
     testJazzFingerRelease();
     testRepeatedNotesVary();

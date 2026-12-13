@@ -296,18 +296,32 @@ double BasstraEngine::coilMetres(int stringIndex, int coil, BassCircuit::Bass ba
     return coilMetres(stringIndex);
 }
 
+void BasstraEngine::setCoilTaps(int stringIndex) noexcept
+{
+    const size_t k = static_cast<size_t>(stringIndex);
+    BassString& string = strings[k];
+    const double span = string.fretMetres(BassNeck::bodyFret);
+    std::array<double, coilCount> at {};
+    for (int c = 0; c < coilCount; ++c)
+    {
+        const size_t i = static_cast<size_t>(c);
+        at[i] = coilMetres(stringIndex, c < activeCoils ? c : 0, circuit.controls().bass);
+        // Approximate the short run of body between the last measured
+        // point and the fixed saddle by a straight line. The J's bridge
+        // pickup moves less than its neck pickup. Each P half has its own
+        // arm. This is a read of the loaded modes, with no second load.
+        bodyShare[k][i] = static_cast<float>(at[i] / span);
+    }
+    string.setActiveTaps(activeCoils);
+    string.setTaps(at);
+}
+
 void BasstraEngine::placeCoils() noexcept
 {
-    const BassCircuit::Bass bass = circuit.controls().bass;
-    activeCoils = coilsOf(bass);
+    activeCoils = coilsOf(circuit.controls().bass);
     for (int s = 0; s < stringCount; ++s)
     {
-        BassString& string = strings[static_cast<size_t>(s)];
-        std::array<double, coilCount> at {};
-        for (int c = 0; c < coilCount; ++c)
-            at[static_cast<size_t>(c)] = coilMetres(s, c < activeCoils ? c : 0, bass);
-        string.setActiveTaps(activeCoils);
-        string.setTaps(at);
+        setCoilTaps(s);
         // What the coils had seen of the string's rest belongs to the old
         // places.
         swing[static_cast<size_t>(s)] = {};
@@ -419,11 +433,7 @@ void BasstraEngine::prepare(double sampleRate) noexcept
         string.setRestPitch(restPitch(s) * masterTune);
         string.prepare(stringRate, s, controlPeriod * oversampling);
         string.setTapAperture(pickupApertureMetres);
-        string.setActiveTaps(activeCoils);
-        std::array<double, coilCount> at {};
-        for (int c = 0; c < coilCount; ++c)
-            at[static_cast<size_t>(c)] = coilMetres(s, c < activeCoils ? c : 0, circuit.controls().bass);
-        string.setTaps(at);
+        setCoilTaps(s);
         gapSetSpeaking[static_cast<size_t>(s)] = string.fretMetres(gapSetFret);
         steel[static_cast<size_t>(s)] = static_cast<float>(steelCoupling(s));
         // Two loops of the open string slackened to a quarter of its
@@ -686,27 +696,15 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
         gapSteps[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
             = static_cast<float>((gapMetres(stringIndex) + raised) / fluxStepMetres);
     }
-    if (fret >= 19.0)
-    {
-        strings[static_cast<size_t>(stringIndex)].setFretObstacle(0.272, 0.0);
-    }
-    else
-    {
-        const double obsFret = fret <= 15.0 ? 20.0 : math::Min(20.0, fret + 2.0);
-        const double obsMetres = fretMetres(stringIndex, obsFret);
-        const double relief = fret <= 0.0 ? openReliefMetres : frettedReliefMetres;
-        // A fretted string runs straight from the crown that stops it
-        // (`speaking` from the saddle, at the crowns' height) up to the
-        // saddle, so over a crown obsMetres from the saddle it stands
-        // saddle (speaking - obsMetres) / speaking above it: least just past
-        // the fretting finger, most toward the saddle, as the open string's
-        // actionMetres does from the nut. Until 0.7.0 this read
-        // saddle obsMetres / speaking, the line turned end for end, which
-        // gave the high frets the room the low frets should have had.
-        const double line = fret <= 0.0 ? actionMetres(obsFret) : saddle * (speaking - obsMetres) / speaking;
-        const double clearance = setupShare[stringIndex] * line + relief;
-        strings[static_cast<size_t>(stringIndex)].setFretObstacle(obsMetres, clearance);
-    }
+    // Keep the row on the same physical crown throughout a slide.
+    // Switching to two frets above the finger past fret 15 moved the
+    // impact about 50 mm in one step and changed the pickup phase.
+    // Only at fret 20 itself is there no crown left on the string.
+    const double relief = fret <= 0.0 ? openReliefMetres : frettedReliefMetres;
+    const double line = fret <= 0.0 ? actionMetres(gapSetFret)
+        : saddle * (speaking - setSpeaking) / speaking;
+    const double clearance = fret < gapSetFret ? setupShare[stringIndex] * line + relief : 0.0;
+    strings[static_cast<size_t>(stringIndex)].setFretObstacle(setSpeaking, clearance);
 }
 
 void BasstraEngine::setDamper(int stringIndex, int damper, double metresFromBridge,
@@ -885,7 +883,7 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         return;
     }
     float neckVelocity[BassNeck::stringSlots] {};
-    neck.move(push, neckVelocity);
+    const float body = neck.move(push, neckVelocity);
 
     std::array<float, BassString::tapCount> taps {};
     std::array<float, BassString::tapCount> alongTop {};
@@ -902,7 +900,8 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
             const float u = alongTop[static_cast<size_t>(c)];
             quiet = quiet && math::Abs(v) < quietVelocity && math::Abs(u) < quietVelocity;
             const auto coil = static_cast<size_t>(c);
-            emf[c] = pickupField.Process(v, u, gapSteps[k][coil], bendOffset[k][coil],
+            const float relative = v - bodyShare[k][coil] * body;
+            emf[c] = pickupField.Process(relative, u, gapSteps[k][coil], bendOffset[k][coil],
                                          steel[k], swing[k][coil], swingTop[k][coil], emf[c]);
         }
         // Asked last: a sounding string is rarely quiet at every coil, and

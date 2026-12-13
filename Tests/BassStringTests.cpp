@@ -764,7 +764,7 @@ void testNeckResponseAtEveryRate()
         BassNeck neck;
         neck.prepare(rate);
         neck.place(0, fret, z);
-        std::array<Complex, BassNeck::modeCount> phase, step, measured {};
+        std::array<Complex, BassNeck::modeCount> phase, step, measured {}, body {};
         phase.fill(1.0);
         for (size_t j = 0; j < step.size(); ++j)
             step[j] = std::polar(1.0, -2.0 * pi * BassNeck::resonances[j].hz / rate);
@@ -774,30 +774,37 @@ void testNeckResponseAtEveryRate()
         {
             float push[BassNeck::stringSlots] {i == 0 ? 1.0f : 0.0f};
             float velocity[BassNeck::stringSlots] {};
-            neck.move(push, velocity);
+            const double atBody = neck.move(push, velocity);
             for (size_t j = 0; j < step.size(); ++j)
             {
                 measured[j] += static_cast<double>(velocity[0]) * phase[j];
+                body[j] += atBody * phase[j];
                 phase[j] *= step[j];
             }
         }
         for (size_t j = 0; j < step.size(); ++j)
         {
             const double f = BassNeck::resonances[j].hz;
-            Complex y = 0.0;
+            Complex y = 0.0, transfer = 0.0;
             for (int k = 0; k < BassNeck::modeCount; ++k)
             {
                 const auto& mode = BassNeck::resonances[static_cast<size_t>(k)];
                 const double r = std::tan(pi * f / rate) / std::tan(pi * mode.hz / rate);
                 const Complex b(0.0, r / mode.q);
-                y += BassNeck::conductance(k, 0, fret) * b / (1.0 - r * r + b);
+                const Complex h = b / (1.0 - r * r + b);
+                y += BassNeck::conductance(k, 0, fret) * h;
+                if (k < 3)
+                    transfer += BassNeck::shape(k, 0, fret) * BassNeck::shape(k, 0, 19.0) * h;
             }
             const double error = std::abs(measured[j] / (y / (1.0 + z * y)) - 1.0);
             check(error < 1e-5, "loaded neck retains its complex admittance at every rate");
             worst = std::max(worst, error);
+            const double motionError = std::abs(body[j] / (transfer / (1.0 + z * y)) - 1.0);
+            check(motionError < 1e-5, "a loaded fret moves the pickup support with the signed bending shapes");
+            worst = std::max(worst, motionError);
         }
     }
-    std::printf("loaded neck, 44.1 to 384 kHz: worst complex error %.3g %%\n", 100.0 * worst);
+    std::printf("loaded neck and pickup support, 44.1 to 384 kHz: worst complex error %.3g %%\n", 100.0 * worst);
 }
 
 void testNeck()
@@ -1274,38 +1281,127 @@ void testFretJumpsStayBounded()
 
 void testImpactTravel()
 {
-    // Isolate the two local collision modes from the normal string
-    // motion. A stationary saddle reflects the packet inverted. It
-    // must not keep recirculating through an otherwise quiet string.
-    constexpr double tap = 0.149, hit = 0.272;
+    // Isolate the two local modes by subtracting an otherwise identical
+    // stroke. The first contact must follow the actual displacement.
+    // Once launched, a packet has one inverted saddle reflection.
+    constexpr double tap = 0.149, hit = 0.272, at = 0.17;
     const double speed = 2.0 * BassString::scaleMetres * BassString::construction(0).openHz;
     for (double rate : {44100.0, 48000.0, 96000.0, 192000.0})
     {
-        auto string = makeString(rate, 0, 0.0, tap);
-        string->setFretObstacle(hit, 0.002);
-        BassString::SlapPopParams impact {};
-        impact.technique = BassString::PluckTechnique::pop;
-        impact.slapClackImpulse = 8.0;
-        string->pluck(0.0, pickMetres, 0.0, 0.0, false, 0.0, 800.0, 0.0, 0.0, 0.0, 0.0, impact);
-        const auto x = run(*string, rate, 0.050);
-        double first = 0.0, echo = 0.0, outside = 0.0;
-        for (size_t i = 0; i < x.size(); ++i)
-        {
-            const double t = (static_cast<double>(i) + 1.0) / rate;
-            const double a = t - (hit - tap) / speed;
-            const double b = t - (hit + tap) / speed;
-            const double energy = static_cast<double>(x[i]) * x[i];
-            if (a > 0.0 && a < 0.0038)
-                first += energy;
-            else if (b > 0.0 && b < 0.0038)
-                echo += energy;
+        auto strike = [=](bool pop, double impulse, double gap, double drive,
+                          double repeat = 0.0, double second = -1.0) {
+            auto string = makeString(rate, 0, 0.0, tap);
+            string->setFretObstacle(hit, gap);
+            BassString::SlapPopParams impact {};
+            impact.technique = pop ? BassString::PluckTechnique::pop : BassString::PluckTechnique::slap;
+            impact.slapThumpImpulse = pop ? 0.0 : drive;
+            impact.slapClackImpulse = impulse;
+            impact.fretImpactDecaySeconds = 0.016;
+            impact.fretImpactStiffness = 3.6e7;
+            string->pluck(pop ? -drive : 0.0, at, 0.00025, 0.0, false, 0.0,
+                          BassString::contactStiffness, 0.0, 0.0, 0.0, 0.0, impact);
+            if (repeat <= 0.0)
+                return run(*string, rate, 0.050);
+            auto first = run(*string, rate, repeat);
+            if (second < 0.0)
+                string->pluck(0.35, at, 0.0007);
             else
-                outside += energy;
+            {
+                impact.technique = BassString::PluckTechnique::slap;
+                impact.slapThumpImpulse = 10.5;
+                impact.slapClackImpulse = second;
+                string->pluck(6.0, at, 0.00025, 0.0, false, 0.0,
+                              BassString::contactStiffness, 0.0, 0.0, 0.0, 0.0, impact);
+            }
+            auto tail = run(*string, rate, 0.050 - first.size() / rate);
+            first.insert(first.end(), tail.begin(), tail.end());
+            return first;
+        };
+        for (bool pop : {false, true})
+        {
+            const double drive = pop ? 5.4 : 10.5;
+            const auto x = strike(pop, 8.0, 0.0006, drive);
+            const auto plain = strike(pop, 0.0, 0.0006, drive);
+            const double earliest = ((hit - at) + (hit - tap)) / speed;
+            const double returnTime = 2.0 * tap / speed;
+            double first = 0.0, echo = 0.0, outside = 0.0, onset = -1.0;
+            for (size_t i = 0; i < x.size(); ++i)
+            {
+                const double t = (static_cast<double>(i) + 1.0) / rate;
+                const double packet = x[i] - plain[i];
+                if (packet == 0.0)
+                    continue;
+                if (onset < 0.0)
+                    onset = t;
+                const double a = t - onset;
+                const double b = a - returnTime;
+                if (a < 0.0038)
+                    first += packet * packet;
+                else if (b >= -2.0 / rate && b < 0.0038 + 1.0 / rate)
+                    echo += packet * packet;
+                else
+                    outside += packet * packet;
+            }
+            check(onset > earliest && onset < 0.020, "the wave must actually hit before the fret sounds");
+            check(first > 0.0 && std::abs(echo / first - 1.0) < 0.002,
+                  "the pickup hears the direct collision and one saddle reflection");
+            check(outside == 0.0, "the local collision modes do not ring in the loop");
+            // Pluck again while the first packet is crossing the pickup.
+            // The new gesture changes the string but the travelling impact
+            // and its bridge reflection must finish uninterrupted.
+            const double repeat = onset + 0.0008;
+            for (double second : {-1.0, 6.0})
+            {
+                const auto again = strike(pop, 8.0, 0.0006, drive, repeat, second);
+                const auto dry = strike(pop, 0.0, 0.0006, drive, repeat, second);
+                if (second > 0.0)
+                    check(dry != strike(pop, 0.0, 0.0006, drive, repeat, 0.0),
+                          "a second impact can sound while the first is travelling");
+                double diff = 0.0;
+                for (size_t i = 0; i < x.size(); ++i)
+                {
+                    const double error = (again[i] - dry[i]) - (x[i] - plain[i]);
+                    diff += error * error;
+                }
+                check(diff < 1e-10 * first, "a rapid new stroke cannot cut off a travelling impact");
+            }
+            check(strike(pop, 8.0, 0.0, drive) == strike(pop, 0.0, 0.0, drive),
+                  "the picking hand cannot strike a missing fret");
+            check(strike(pop, 8.0, 0.004, 0.01) == strike(pop, 0.0, 0.004, 0.01),
+                  "a stroke that misses the fret excites no local impact modes");
         }
-        check(first > 0.0 && std::abs(echo / first - 1.0) < 0.002,
-              "the pickup hears the direct collision and one saddle reflection");
-        check(outside == 0.0, "the local collision modes neither arrive early nor ring in the loop");
     }
+}
+
+void testFractionalSlip()
+{
+    // One point contact, directly under the coil. Start unloaded and
+    // reach the slip force a quarter sample in, then repeat with the
+    // string already held at the slip force, as for a fingertip.
+    const double speed = 2.0 * BassString::scaleMetres * BassString::construction(0).openHz;
+    for (double rate : {44100.0, 96000.0, 384000.0})
+        for (double force : {-lightNewtons, lightNewtons})
+        {
+            const double at = std::round(0.15 * rate / speed) * speed / rate;
+            auto str = makeString(rate, 0, 0.0, at);
+            const double twoZ = 2.0 * str->impedance();
+            const double k = BassString::contactStiffness;
+            const double push = std::abs(force) / (twoZ * -std::expm1(-0.25 * k / (rate * twoZ)));
+            for (double held : {0.0, 1.0})
+            {
+                str->reset();
+                str->pluck(force, at, 4.0 / rate, push, false, held, k, 0.0, 0.0, 0.34);
+                const double u = (held > 0.0 ? 1.0 : 0.75) / 4.0;
+                const double left = 0.66 * std::cos(0.5 * pi * u) + 0.17 * (1.0 + std::cos(pi * u));
+                const double v = run(*str, rate, 1.0 / rate).front();
+                check(std::abs(v * twoZ / force - (left - held)) < 1e-5,
+                      "the release starts inside the slip sample in either direction");
+            }
+            str->reset();
+            str->pluck(force, at, 0.5 / rate, push, false, 0.0, k, 0.0);
+            check(run(*str, rate, 1.0 / rate).front() == 0.0f,
+                  "a release shorter than the rest of the slip sample completes immediately");
+        }
 }
 
 void testWideContact()
@@ -2182,6 +2278,7 @@ int main()
     testLargeBendRelocatesBothRails();
     testReversedBend();
     testFretJumpsStayBounded();
+    testFractionalSlip();
     testWideContact();
     testImpactTravel();
     testPickContact();

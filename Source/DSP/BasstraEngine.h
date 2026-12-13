@@ -142,6 +142,7 @@ private:
     void updateCoilGeometry(int stringIndex) noexcept;
     // Puts every string's taps under the bass's coils (setControls).
     void placeCoils() noexcept;
+    void setCoilTaps(int stringIndex) noexcept;
     // One sample of every sounding string, and of every string while the
     // neck moves, summed into the coil's EMF.
     void stepStrings(float (&emf)[coilCount]) noexcept;
@@ -163,6 +164,7 @@ private:
     protocodus::dsp::pickups::MagneticPickup pickupField;
     std::array<float, stringCount> steel {};
     std::array<std::array<float, coilCount>, stringCount> gapSteps {};
+    std::array<std::array<float, coilCount>, stringCount> bodyShare {};
     std::array<std::array<float, coilCount>, stringCount> swing {};
     std::array<std::array<float, coilCount>, stringCount> swingTop {};
     std::array<std::array<float, coilCount>, stringCount> bendOffset {};

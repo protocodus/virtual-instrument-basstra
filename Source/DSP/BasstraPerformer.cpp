@@ -1157,7 +1157,7 @@ double BasstraPerformer::releaseSeconds(int s, double force, bool muted,
                                         PluckingStyle style, bool isPop, double dig) const noexcept
 {
     if (isPop)
-        return impedance(s) * (0.45 * gripDepth) / force + 0.16e-3 * math::Sqrt(ordinaryForce / force);
+        return impedance(s) * (0.30 * gripDepth) / force + 0.10e-3 * math::Sqrt(ordinaryForce / force);
     if (style == PluckingStyle::slap)
         return impedance(s) * (0.70 * gripDepth) / force + 0.34e-3 * math::Sqrt(ordinaryForce / force);
     if (style == PluckingStyle::fingers || style == PluckingStyle::thumb)
@@ -2873,7 +2873,9 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     else if (fingerStroke)
         effectiveForce *= 1.0 + fingerSplitForce * fingerSide;
     if (isPop)
-        effectiveForce = -math::Abs(effectiveForce) * (deadOrDamp ? 1.05 : 0.92);
+        // The finger hooks under the string. Allow slightly more
+        // travel than an ordinary pluck before it slips off the tip.
+        effectiveForce = -math::Abs(effectiveForce) * (deadOrDamp ? 1.05 : 1.10);
     if (isPick && !deadOrDamp && !naturalHarmonic)
         effectiveForce *= pickForceShare;
     if (e.staccato && !deadOrDamp)
@@ -2951,8 +2953,6 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         // Dead/damped strokes keep the muted 1.0 ms thump rather than
         // snapping an 8 mm taut pad into a slack muted string.
         relSeconds *= 1.0e-3 / mutedTipSeconds;
-    if (isPop && !naturalHarmonic)
-        relSeconds *= 0.34;
     // The finger and the thumb hold the string at the whole force before they
     // let it go (fingerHeldShare) when fretted/open; muted dead/damp notes
     // stay percussive (0.5) as calibrated to IDMT-SMT-Bass dead-note decays.
@@ -3013,7 +3013,10 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     else if (isSlap)
         contactWidth = deadOrDamp ? 0.004 : 0.0055;
     else if (isPop)
+    {
         contactWidth = 0.0025;
+        fleshShape = 0.55;
+    }
     if (isThumb && !deadOrDamp)
         contactStiffness = 280.0;
     else if (isSlap)
@@ -3034,6 +3037,10 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     BassString::SlapPopParams slapPop {};
     if ((isSlap || isPop) && !naturalHarmonic)
     {
+        // The extra stiffness lasts only while a thumb or a hook
+        // drives the string into the frets. A steel-hard point here
+        // overstates sustained treble. Keep the row's progressive
+        // contact with a short, firmer response (see validation).
         const double velScale = clamp(force / ordinaryForce, 0.25, 2.2);
         const double stringThumpLift = 1.18 + 0.16 * static_cast<double>(s);
         if (isSlap)
@@ -3041,7 +3048,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             effectiveHeld = 0.0;
             slapPop.technique = BassString::PluckTechnique::slap;
             slapPop.topPlaneScale = 0.18;
-            slapPop.fretImpactStiffness = deadOrDamp ? 2.0e9 : 3.6e9;
+            slapPop.fretImpactStiffness = deadOrDamp ? 2.0e7 : 3.6e7;
             slapPop.fretImpactDecaySeconds = 0.014;
             slapPop.fretClearanceScale = deadOrDamp ? 0.50 : 0.22;
             slapPop.slapThumpImpulse = (deadOrDamp ? 10.5 : 22.0) * stringThumpLift * math::Pow(velScale, 1.05);
@@ -3052,14 +3059,19 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         }
         else
         {
-            effectiveHeld = 0.85;
+            // The hook pulls the string to the stroke's full deflection
+            // before releasing it. releaseSeconds already describes the
+            // faster tip. Shortening it again sharpened the corner.
+            effectiveHeld = fingerHeldShare;
             slapPop.technique = BassString::PluckTechnique::pop;
             slapPop.topPlaneScale = 0.28;
-            slapPop.fretImpactStiffness = deadOrDamp ? 2.6e9 : 4.6e9;
+            slapPop.fretImpactStiffness = deadOrDamp ? 2.6e7 : 4.6e7;
             slapPop.fretImpactDecaySeconds = 0.016;
             slapPop.fretClearanceScale = deadOrDamp ? 0.45 : 0.24;
             slapPop.slapThumpImpulse = 0.0;
-            slapPop.slapClackImpulse = (deadOrDamp ? 7.4 : 10.2) * math::Pow(velScale, 1.25);
+            // The nonlinear part comes from how far the actual
+            // collision pushes back (BassString). Keep the drive linear.
+            slapPop.slapClackImpulse = (deadOrDamp ? 7.4 : 10.2) * velScale;
             slapPop.slapClackMidShare = 0.48;
             slapPop.attackPitchSnapCents = deadOrDamp ? 0.0 : 30.0 * clamp(velScale, 0.0, 1.6);
             slapPop.attackPitchSnapDecaySeconds = 0.022;
@@ -3080,8 +3092,8 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
                   skinNewtons, skinFollowSeconds, skin);
     if (isSlap && !deadOrDamp && !naturalHarmonic)
     {
-        // Let the 4.5 ms thumb impact launch cleanly into the fretboard, then briefly
-        // rest the thumb pad (~12 ms) to carve out the punchy slap sustain contrast.
+        // As the 6.5 ms thumb pulse subsides, the pad rests on
+        // the string for 12 ms, overlapping the final 2 ms of force.
         Event bounce;
         bounce.time = now + static_cast<std::int64_t>(0.0045 * sampleRate);
         bounce.kind = EventKind::slapBounce;
