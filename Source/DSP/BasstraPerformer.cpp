@@ -960,7 +960,6 @@ void BasstraPerformer::prepare(double rate)
 
 void BasstraPerformer::reset() noexcept
 {
-    guitar->reset();
     amp->reset();
     limiter.Reset();
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
@@ -970,6 +969,9 @@ void BasstraPerformer::reset() noexcept
         guitar->setDamper(s, 1, 0.0, 0.0);
         strings[static_cast<size_t>(s)] = StringState {};
     }
+    // Rebuild loss and dispersion at the open tuning. Resetting first
+    // would retain coefficients from the last small vibrato or bend.
+    guitar->reset();
     pluckHandResting.fill(false);
     channelBend.fill(0.0);
     lastPickedString = -1;
@@ -1004,6 +1006,7 @@ void BasstraPerformer::reset() noexcept
     lastStroke = -1000000;
     chordStart = -1000000;
     chordStrings = 0;
+    orderCounter = 0;
     pendingCount = eventCount = 0;
     delayedHead = delayedCount = 0;
     now = 0;

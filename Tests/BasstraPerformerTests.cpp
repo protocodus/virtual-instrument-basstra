@@ -2438,6 +2438,34 @@ void testResetForgetsHeldKeys()
           "all notes off keeps the latched articulation and pick");
 }
 
+// A small residual bend can fall inside the string filter redesign
+// tolerance. The same part after reset must start on an unbent string.
+void testVibratoReset()
+{
+    auto p = makePerformer();
+    const auto take = [&](int note) {
+        p->reset();
+        p->noteOn(0, vibratoKey, 127);
+        p->noteOn(0, pickDownKey, 127);
+        p->noteOn(0, note, 105);
+        render(*p, 0.020);
+        p->noteOff(0, note);
+        render(*p, 0.010);
+        p->noteOn(0, note + 4, 94);
+        p->noteOn(0, note + 9, 93);
+        auto audio = render(*p, 0.070);
+        p->noteOff(0, note + 4);
+        p->noteOff(0, note + 9);
+        render(*p, 0.040);
+        return audio;
+    };
+    for (int note : {28, 29, 34, 36, 41, 47, 50})
+    {
+        const auto first = take(note);
+        check(first == take(note), "a reset after vibrato starts the next take in tune");
+    }
+}
+
 void testStopAndRestart()
 {
     auto p = makePerformer();
@@ -4762,6 +4790,7 @@ int main()
     testBackToBackLegato();
     testSoloStrings();
     testResetForgetsHeldKeys();
+    testVibratoReset();
     testStopAndRestart();
     testEveryKey();
     testMasterTune();
