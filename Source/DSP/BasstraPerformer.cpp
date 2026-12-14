@@ -925,6 +925,12 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
             best = antinode;
         }
     }
+    // Aim for the antinode, but let Position colour the attack even
+    // when there is only one reachable peak. Staying within a tenth
+    // of a node spacing retains at least 95% of the target mode.
+    const double limit = 0.10 * length / partial;
+    const double offset = 0.15 * (preferredPick - best);
+    best += offset * limit / (limit + math::Abs(offset));
     return clamp(best, 0.025, math::Min(maximumPluckMetres, math::Max(0.025, 0.85 * length)));
 }
 
