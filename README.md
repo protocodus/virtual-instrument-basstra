@@ -11,6 +11,55 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.11.0 — 2026-12-13 — Recording outputs
+
+Optional pre-fader DI, amp and stereo cabinet feeds plus the individual
+open-circuit pickup voltages. Disconnected pickups skip the extra
+decimation. Uses ProtocodusDSP 0.95.0.
+
+### 3.10.2 — 2026-12-13 — Lower CPU use
+
+- Pick and damper contacts process four adjacent string samples together.
+  Both planes keep the same pickup aperture and damping response.
+- ProtocodusDSP 0.94.1 reduces work in the tube solver while keeping the
+  same circuit, iteration limits and convergence thresholds.
+
+### 3.10.1 — 2026-12-13 — Damping and drive
+
+Damp lifts for the next stroke without releasing old string motion.
+Chords of 125 ms or less stop at key-up. Longer gates add grace gradually
+up to 120 ms for a connected strum. The sustain pedal still holds notes.
+ProtocodusDSP 0.92.0 spreads Overdrive and Distortion across the Gain
+control and smooths both ends of speaker fades.
+
+### 3.9.0 — 2026-12-13 — Parallel outputs
+
+Expose ProtocodusDSP 0.90.0's optional DI, amp and cabinet output levels to the Reason wrapper. Existing clients keep the serial signal path by default.
+
+### 3.8.1 — 2026-12-13 — Oversampling after release
+
+A pending quality change could stall playback when the last note faded, even
+with the amp and cabinet off. The amp now prepares each supported rate when
+the instrument loads. Switching rates clears the old signal and selects
+a prepared circuit. This trades extra memory for shorter audio callbacks.
+
+### 3.8.0 — 2026-12-13 — Slap, pop and the low E string
+
+A slap or pop only produces a metallic attack when the string hits
+a fret. A second stroke lets the first impact finish travelling to
+the pickup. Slides keep the same fret contact high up the neck.
+Each pickup senses how the string moves relative to its mount.
+
+Low E keeps more of the stretch between its upper partials. The
+lowest notes stay in tune at high oversampling settings. A wide
+thumb or slap meets more consistent resistance across sample rates.
+Harmonics respect the chosen string and the plucking hand. A held Pop
+uses its own finger hook even with a pick or thumb selected. A pick
+following a finger leaves the finger's skin noise behind. Only a
+finger stroke can start a descending rake.
+
+[Measurements and limitations](Docs/validation/string-contact-2026-12-13.md)
+
 ### 3.7.5 — 2026-12-12 — Softer finger contact on the J bass
 
 Fingerstyle notes on the J bass have less high-frequency edge at the
@@ -159,13 +208,13 @@ crossfades the sound. Reversing an amp switch mid-fade is smoother.
 
 ## How it works
 
-Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#how-it-works) share two components in ProtocodusDSP 0.35.2. `Filters/WaveguideDesign.h` fits the string decay and dispersion filters. `Pickups/MagneticPickup.h` converts motion in two planes to coil voltage. Basstra supplies the bass string measurements, the wider dispersion search range and the P and J pickup geometry. Each string and coil has its own motion history.
+Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#how-it-works) share two components in ProtocodusDSP 0.89.1. `Filters/WaveguideDesign.h` fits the string decay and dispersion filters. `Pickups/MagneticPickup.h` converts motion in two planes to coil voltage. Basstra supplies the bass string measurements, the wider dispersion search range and the P and J pickup geometry. Each string and coil has its own motion history.
 
-- **Strings.** A two-plane digital waveguide per string with stiffness dispersion and tension modulation. Stiffness and loss are read from IDMT-SMT-Bass: the open strings' inharmonicity (B from 7.8e-5 on the E to 3.1e-5 on the G) and each partial's decay, on bass 3, with the top octaves from the other two basses. Fretting stretches the string over the fret's crown under Fender's setup heights. Under the string a row of frets, set at a buzz test's height, meets its swing toward the board, pushing back as the square of how far it goes past them, solved exactly between samples.
-- **Neck.** The neck of Fleischer's measured Action Bass, a Precision copy, at its corrected height (his 2006 report: the bass reports print every admittance 3.16 times too large): its first bending (39 Hz), its second bending's pair (114 and 141 Hz), a broad floor and a resonance at 433 Hz, each with a conductance by fret, and the pair by string too, as the neck twists. Every string hears the neck where it is fretted and gives it a share of its sustain. The dead spots are where he measured them, at their measured depth.
+- **Strings.** A two-plane digital waveguide per string with stiffness dispersion and tension modulation. Stiffness and loss are read from IDMT-SMT-Bass: the open strings' inharmonicity (B from 7.8e-5 on the E to 3.1e-5 on the G) and each partial's decay, on bass 3, with the top octaves from the other two basses. Fretting stretches the string over the fret's crown under Fender's setup heights. One contact at the last fret represents the whole row. It pushes back in proportion to the square of how far the string presses into it. The model estimates when contact starts and ends within each sample.
+- **Neck.** The neck of Fleischer's measured Action Bass, a Precision copy, at its corrected height (his 2006 report: the bass reports print every admittance 3.16 times too large): its first bending (39 Hz), its second bending's pair (114 and 141 Hz), a broad floor and a resonance at 433 Hz, each with a conductance by fret, and the pair by string too, as the neck twists. Every string hears the neck where it is fretted and gives it a share of its sustain. The same bending modes move the pickup mounts. The J's bridge pickup moves less than its neck pickup, and each half of the P follows the body beneath it.
 - **Pickup and wiring.** The P is the Precision's split coil, its halves 149 and 124 mm from the saddle as measured on three Precisions, two poles per string, read through a flux law against the string's distance from the poles. The coil (10.5 kOhm, 5.9 H, Fender's), its winding capacitance and loss, and 250 kOhm Volume and Tone pots drive the jack via a matrix-exponential linear-ramp state-space step (`protocodus::dsp::circuits::StateSpaceCircuit<4, 1, 1>`). The J reads each string at two places, its neck and bridge coils (Fender's Pure Vintage '62 Jazz set, 15.5 and 6.4 cm from the saddle), through the vintage two-Volume wiring and one Tone (`StateSpaceCircuit<6, 2, 1>`). Each string's level against the others follows from the set gap, the flux law and the strings' steel alone, within the span of two recorded Precision sessions.
-- **The player & amp.** The performer models 34-inch Simandl `1-2-4` to `1-2-3-4` fingering transitions, idle-string and floating-thumb muting, `i`/`m` alternation and descending raking, and a finger and thumb that pluck at the stroke's whole force, and pick, slap, pop and staccato strokes. After the first stroke every stroke has its own touch, index and middle fingers differ, the fingertip drags a grain off the wraps, the fretting hand is heard: landing with the pick, rubbing as it slides and chattering as it lets a note go. Life scales how much all of it varies, from none at 0 through its default to twice as wide at 1. A stereo bass amp, speaker load/cabinet/room rig (`BassAmp`, wrapping `protocodus::dsp::rigs::AmpStage`, `External/ProtocodusDSP` `0.35.0`) sits behind the jack, bypassing bit-exactly to dry DI when off.
-- **Output.** The portfolio's shared stereo `OutputStage<2>` after the jack and amp (`outputGain` applied post-amp), configured directly in volts via `LimiterSettings::ceiling` as transparent insurance. The host takes 4.32 V at the jack as full scale, so ordinary playing reads −11 VU on Reason's meter, as Electry's does, and its attacks stay under the limiter.
+- **The player & amp.** The performer models 34-inch Simandl `1-2-4` to `1-2-3-4` fingering transitions, idle-string and floating-thumb muting, `i`/`m` alternation and descending raking, and a finger and thumb that pluck at the stroke's whole force, and pick, slap, pop and staccato strokes. After the first stroke every stroke has its own touch, index and middle fingers differ, the fingertip drags a grain off the wraps, the fretting hand is heard: landing with the pick, rubbing as it slides and chattering as it lets a note go. Life scales how much all of it varies, from none at 0 through its default to twice as wide at 1. A stereo bass amp, speaker load/cabinet/room rig (`BassAmp`, wrapping `protocodus::dsp::rigs::AmpStage`, `External/ProtocodusDSP` `0.89.1`) sits behind the jack, bypassing bit-exactly to dry DI when off.
+- **Output.** The portfolio's shared stereo `OutputStage<2>` after the jack and amp (`outputGain` applied post-amp), configured directly in volts via `LimiterSettings::ceiling` as transparent insurance. The host takes 4.57 V at the jack as full scale, so ordinary playing reads −11 VU on Reason's meter, as Electry's does, and its attacks stay under the limiter.
 
 ## Known gaps
 
@@ -179,7 +228,17 @@ Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#h
 - **P and J only, presets & demos to come.** Future instruments and voices: the Active and Short basses, a 1970s J's bridge coil (about 1 cm nearer the bridge), five strings (MIDI 17 solo reserved), fretless, flatwound string sets, factory presets and README audio demos (`audio` tier).
 - **The sustain moves less than a recorded bass's.** Partials 1 to 8 wobble 1.3 to 1.4 dB about their decay against the recordings' 1.7 to 2.2 (`Tools/measure_life.py`). The two planes' split is the Stratocaster's (0.66 mm), 7.6e-4 of each partial's frequency, which beats a low note's first partials over tens of seconds, slower than the 2.7 s measured.
 - **The attack is cleaner than a recorded bass's above 4.5 kHz.** Between the partials in a note's first 100 ms, read against the note itself (`Tools/measure_life.py`), the owner's training set (Rick C and D, MDM 062, Low Fat) holds −20 to −24 dB of the note's 0.8–2 kHz and −8 to −22 dB of its 2–4 kHz, and the Zenodo Precision sessions −19 to −21 and −9 to −13; Basstra held −38 to −40 and −25 to −43, and with the fingertip's skin noise −25 to −29 and −21 to −22. Read in absolute bands under the note's 40–800 Hz, the skin noise puts it between the two Precision sessions up to 4.5 kHz and 8 to 12 dB under them above, which may be those recordings' own floor or the strings' stiffness above about 600 Hz (below). Those readings are 3.4.0's fit: since 3.5.1 the skin drags 16 dB under it, under both sessions in every band, at the owner's ask for a very subtle noise.
-- **Stiffness only to about 600 Hz on the low strings.** The four first-order sections that give a string its stiffness are fitted to its first 15 partials under 4 kHz; on the E the partials above about 600 Hz fall flat of a stiff string's, the 80th by about 280 cents, and line up into a click at every period where the recordings' top end runs on (9 to 11 dB of 1 ms roughness in 2–6 kHz against 3.4 to 3.6, `Tools/measure_life.py`).
+- **Upper partials on the low strings.** The open E uses eight first-order
+  dispersion sections and the other strings use four. Their fit covers the
+  first 15 partials below 4 kHz. Above that range the E still falls flat of
+  the stiff-string prediction, by about 14 cents at partial 28.
+- **Body and frets.** The motion between the last measured point on
+  a Precision copy and the saddle is an estimate on both basses.
+  Individual high frets and neck relief remain approximate.
+- **Slap and pop.** The fret collision includes an estimate of two local
+  modes and a single reflection from the bridge. The model still sustains
+  more upper harmonics than the [reference basses](Docs/validation/string-contact-2026-12-13.md),
+  particularly with both J pickups.
 - **Values borrowed from a sibling, the Stratocaster or a Jazz Bass, until a bass measures them:**
   - the pickup's flux law (a Strat single coil's, Novak et al.) and calibrated across-axis share;
   - the coil's winding capacitance and loss (Fender's '62 reissue Jazz coils);
@@ -197,7 +256,7 @@ Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#h
   - the neck's upper resonance (433 Hz, Q 12, 4.5 ms/kg at frets 1 to 12, falling to 0.07 of that by the 16th, none at the nut): its height is set where the 12th fret's 3rd partial decays as the Zenodo Precisions' do, and its shape along the neck is not known. The third bending Fleischer drew at 295 to 300 Hz is left out: his curves stop at 275 Hz, his nut readings bound it under 0.7 ms/kg there, and at 3.0 ms/kg, about what a beam's modes would give it, the G's 7th fret fell 20 dB in 2 s against 16 without it;
   - the neck is one copy's. The two recorded Precision sessions' second bending stands lower, between 104 and 135 Hz: their G string dies fastest at its 3rd and 4th frets (14 to 26 dB/s) and their open G falls 8 and 17 dB/s, where this neck's G dies fastest at its 7th fret (13.4) and its open G falls 2.6. The copy's D string, which Fleischer heard dead at frets 8 to 11, is not dead here: the conductances he printed do not explain it;
   - the body's own motion: the instrument swinging as a whole on the player (25 to 35 Hz) and the bridge's yielding (0.4 ms/kg at 39 Hz corrected, half a dB/s of the open E alone) are left out, so the saddle is rigid;
-  - the frets' contact: one point stands for the row of frets past the finger (the 20th, or two frets above a note past the 15th), pushing as the square of how far the string passes it (1.6e6 N/m² on the E, scaled by each string's wave impedance), with Hunt–Crossley damping (1.0 s/m, a restitution of about 0.8 at 0.3 m/s). The setup's saddle heights (1.15 of Fender's line over the frets, the G 1.43) and relief (0.4 mm fretted, 0.5 mm open) are a buzz test's and not a bass's measured; the finger first meets the frets at velocity 105 to 120. The owner's "kissed from 75" is not met: with the true pluck, an action low enough for it chokes the level, and the row's law would need changing, unmeasured. The row comes in steeply wherever it meets the string: on the G's 12th fret its 2.5–6 kHz rises 3.9 dB over 8 velocities on the ladder (5.2 to 5.4 dB in the benchmark sweep's band at 1.43), sitting safely under 6 dB;
+  - one contact at fret 20 represents the remaining frets until the finger stops the string there. The force grows with the square of how far the string passes the crown (1.6e6 N/m² on the E, scaled by each string's wave impedance), with Hunt–Crossley damping (1.0 s/m, a restitution of about 0.8 at 0.3 m/s). The setup's saddle heights (1.15 of Fender's line over the frets, the G 1.43) and relief (0.4 mm fretted, 0.5 mm open) are a buzz test's and not a bass's measured; the finger first meets the frets at velocity 105 to 120. The owner's "kissed from 75" is not met: with the true pluck, an action low enough for it chokes the level, and the row's law would need changing, unmeasured. The row comes in steeply wherever it meets the string: on the G's 12th fret its 2.5–6 kHz rises 3.9 dB over 8 velocities on the ladder (5.2 to 5.4 dB in the benchmark sweep's band at 1.43), sitting safely under 6 dB;
   - the fingertip pad's moving mass, held constant as the pad stiffens with force up to velocity 90; past it the pad leaves faster, to a medium pick's tip at velocity 127, read from the training set's velocity layers as a whole, which no recording separates from the frets' and the strings' share; where digging in starts is set to keep the earlier fits at velocity 80 and 90, and the finger's 800 Hz–2.5 kHz brightens 7 to 9 dB more than the Rickenbacker's (`Tools/reference/dynamics_brightening.py`);
   - the thumb's pad, 2.2 times as slow as the finger's, and its force, 0.88 of the finger's at one velocity;
   - the fingertip pad's contact on the string (8 mm, the thumb's 12), from a fingertip's size, and its release time (0.78 ms at the ordinary stroke), set between Sound On Sound's bark and IDMT-SMT-Bass's finger-to-pick contrast; the finger stands 7.3 dB darker than the pick at 1 kHz at the 5th frets, 0.2 dB over the least bright of IDMT-SMT-Bass's basses. The attack's steepest edge reads 1.59, 1.94 and 2.41 of the peak per ms on the open E, A and G against the Zenodo Precisions' 1.6–1.9, 1.9–2.1 and 2.1–2.3 (the E and A inside the recordings' spans, the G 0.1 over);
@@ -224,7 +283,12 @@ git submodule update --init --recursive
 cmake -S . -B build-dsp -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build-dsp --parallel
 ctest --test-dir build-dsp -L unit --output-on-failure
+ctest --test-dir build-dsp -L audio --output-on-failure
 ```
+
+The audio test renders slap and pop on each P and J string and measures
+how quickly the attack fades. It also checks the lowest notes at 96 kHz
+with 1× and 4× oversampling. It runs from source with no sample library.
 
 `BasstraDSPCxx17` builds the engine as the Rack Extension does (C++17, no exceptions or RTTI, `-fno-builtin`); `-DBASSTRA_ENABLE_SANITIZERS=ON` enables ASan and UBSan, and `-L perf` / `-L fuzz` run the CPU budget and matrix/fuzz suites.
 

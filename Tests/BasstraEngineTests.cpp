@@ -945,8 +945,48 @@ void testJazzCoils()
           "the J's fundamental within 6 dB of the P's");
 }
 
+// Render either side of the boundaries formerly used to switch and
+// disable the fret obstacle. A tiny change in position cannot move the
+// impact to a different fret or launch a clack from the picking hand.
+// Use the original stiff contact under a 6 N push as a stress test.
+void testHighFretContact()
+{
+    for (double sampleRate : {44100.0, 48000.0, 192000.0})
+        for (int s : {0, 3})
+            for (double fret : {15.0, 19.0, 20.0})
+            {
+                auto strike = [=](double stop) {
+                    auto engine = makeEngine(sampleRate);
+                    engine->setFret(s, stop);
+                    BassString::SlapPopParams impact {};
+                    impact.technique = BassString::PluckTechnique::pop;
+                    impact.slapClackImpulse = 8.0;
+                    impact.fretClearanceScale = 0.35;
+                    impact.fretImpactDecaySeconds = 0.016;
+                    impact.fretImpactStiffness = 4.6e9;
+                    engine->pluck(s, 6.0, 0.158, 0.00056, 0.0, false, 0.0,
+                                  BassString::contactStiffness, 0.0, 0.0, 0.0, 0.0, impact);
+                    std::vector<float> out(static_cast<size_t>(sampleRate * 0.06));
+                    engine->process(out.data(), static_cast<int>(out.size()));
+                    return out;
+                };
+                const auto a = strike(fret - 1e-6);
+                const auto b = strike(fret + 1e-6);
+                double signal = 0.0, difference = 0.0;
+                for (size_t i = 0; i < a.size(); ++i)
+                {
+                    signal += a[i] * a[i] + b[i] * b[i];
+                    const double delta = a[i] - b[i];
+                    difference += delta * delta;
+                }
+                check(signal > 0.0 && difference < 1e-6 * signal,
+                      "a pop varies continuously across the upper frets");
+            }
+}
+
 int main()
 {
+    testHighFretContact();
     testCoilPlacement();
     testFluxLaw();
     testStringHeightFollowsFret();

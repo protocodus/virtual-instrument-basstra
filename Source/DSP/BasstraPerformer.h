@@ -89,8 +89,8 @@ struct BasstraControls
 // a string flat. Pitch bend on channels 2 to 16 bends that channel's string
 // at MPE's 48-semitone range. The mod wheel lays the plucking hand's palm on
 // the strings, from off to a full palm mute at the top; channel pressure
-// adds fretting-hand vibrato; the sustain pedal lets released notes ring. A
-// chord's key let go holds its string through to the next strum, for
+// adds fretting-hand vibrato; the sustain pedal lets released notes ring. A held
+// chord's key-up carries its string through to the next strum, for up to
 // strumGraceSeconds (BasstraPerformer.cpp), as a strumming hand keeps the
 // shape between strokes.
 //
@@ -178,7 +178,12 @@ public:
     void setTempoBpm(double bpm) noexcept;
     void allNotesOff() noexcept;
 
-    void render(float* left, float* right, int samples) noexcept;
+    using Taps = protocodus::dsp::rigs::InstrumentTaps;
+    // Recording feeds are pre-fader volts. The host can compensate the
+    // stages after the tap without changing the main limiter or its gain.
+    void render(float* left, float* right, int samples, Taps taps = {}) noexcept;
+    int limiterDelay() const noexcept { return limiter.DelaySamples(); }
+    int ampDelay() const noexcept { return amp->delaySamples(); }
     void render(float* out, int samples) noexcept;
     // A gliding finger is grazing the string (for tests). A silent
     // reach still lands on the scheduled fret.
@@ -250,6 +255,7 @@ private:
         bool keyDown = false;
         bool sustained = false; // key up while the pedal is down
         bool chord = false;     // struck in a stroke across two strings or more
+        std::int64_t keyDownAt = 0; // before the pick travels across the chord
         bool strumHeld = false; // a chord's key up, held for the next strum
         double fret = 0.0;      // where the fretting hand is
         // Where its fingertip lies behind the fret, a share of the way to
@@ -329,6 +335,7 @@ private:
         PluckingStyle style = PluckingStyle::fingers;
         std::uint8_t finger = 0;
         bool raked = false;
+        bool steady = true;
         bool pop = false;
         bool staccato = false;
         bool landing = false;  // strike: the fretting finger lands with the pick
@@ -376,7 +383,8 @@ private:
     void startStroke() noexcept;
     // A slide after a lift asks startStroke to pluck its string again.
     bool playOnSoundingString(const Pending& p, int& pluckedSlideString) noexcept;
-    bool playHarmonic(const Pending& p, double force) noexcept;
+    void setPluckingHand(Event& e, bool allowRake) noexcept;
+    bool prepareHarmonic(const Pending& p, double force, Event& e) noexcept;
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
     void assign(const Pending* notes, int count,
@@ -398,7 +406,6 @@ private:
     // handMoves: the hand may glide on as it lets go (glideShare); not on
     // all notes off, where nothing moves it.
     void release(int stringIndex, bool handMoves = true) noexcept;
-    void liftRestingHand() noexcept;
     // The playing hands lie across every string but `struck` that holds no
     // note (BasstraPerformer.cpp).
     void restOnIdleStrings(int struck) noexcept;

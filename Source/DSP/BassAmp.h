@@ -50,6 +50,9 @@ struct BassAmpSettings
         {false, 6, 0.04, 0.12, 0.0, 1.0, 0.0, false}
     }};
 
+    protocodus::dsp::rigs::AmpOutputMixer mixer {};
+    protocodus::dsp::rigs::ToneSettings inputEq {}, cabEq {};
+
     bool operator==(const BassAmpSettings& o) const noexcept
     {
         auto sameMic = [](const BassMicPlacement& a, const BassMicPlacement& b) noexcept {
@@ -61,7 +64,8 @@ struct BassAmpSettings
             && cabinet == o.cabinet && gain == o.gain && bass == o.bass
             && middle == o.middle && treble == o.treble && contour == o.contour
             && master == o.master && room == o.room && oversampling == o.oversampling
-            && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]);
+            && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1])
+            && mixer == o.mixer && inputEq == o.inputEq && cabEq == o.cabEq;
     }
 };
 
@@ -80,7 +84,8 @@ public:
     void setSettings(const BassAmpSettings& settings) noexcept;
     const BassAmpSettings& settings() const noexcept { return currentSettings; }
 
-    void process(const float* in, float* left, float* right, int samples) noexcept;
+    void process(const float* in, float* left, float* right, int samples,
+                     protocodus::dsp::rigs::AmpTaps taps = {}) noexcept;
     int delaySamples() const noexcept { return stage.DelaySamples(); }
 
 private:

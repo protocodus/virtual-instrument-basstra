@@ -161,10 +161,10 @@ double decibels(double ratio)
 // caller then read two stretches of one length, but testReleaseChatter set
 // 40 ms against 0.5 s and read 21.9 dB low.
 double levelBetween(const std::vector<float>& x, double start, double length, double low,
-                    double high)
+                    double high, double sampleRate = rate)
 {
-    const auto a = static_cast<size_t>(std::lround(start * rate));
-    const auto n = static_cast<size_t>(std::lround(length * rate));
+    const auto a = static_cast<size_t>(std::lround(start * sampleRate));
+    const auto n = static_cast<size_t>(std::lround(length * sampleRate));
     std::vector<double> w(n);
     double windowEnergy = 0.0;
     for (size_t i = 0; i < n; ++i)
@@ -550,7 +550,7 @@ void testReleasedChordCancelsLateStroke()
             p->noteOff(0, dampKey);
         render(*p, 0.250);
         // Damp lets the whole shape go at 70 ms. Without Damp the
-        // chord grace ends at 150 ms unless the pedal holds it.
+        // short chord releases at 30 ms unless the pedal holds it.
         check(p->stringNote(3) == (hand == Hand::pedal ? 43 : -1), "only the pedal retains the G string");
         check(p->hasActiveNotes(), "held notes and ringing release tails keep the strings active");
         const auto first = onsets(*p, static_cast<int>(0.020 * rate));
@@ -740,6 +740,48 @@ void testGestureBoundsAtEveryHostRate()
         }
         check(valid, "extreme valid gestures stay finite and inside their host buffers");
     }
+}
+
+void testShortChordRelease()
+{
+    auto p = makePerformer();
+    for (int n : {30, 37, 42})
+        p->noteOn(0, n, 99);
+    const auto chord = render(*p, 0.090);
+    for (int n : {30, 37, 42})
+        p->noteOff(0, n);
+    const auto rest = render(*p, 0.100);
+    const double held = energy(chord, 0.050, 0.035);
+    check(held > 1e-10 && energy(rest, 0.060, 0.035) < 0.05 * held,
+          "a short chord leaves the rest clear before the next sixteenth");
+}
+
+// Key-up ends the mute gesture. It must not uncover the old vibration,
+// even when Damp interrupted a pending strum release.
+void testDampTap()
+{
+    for (int root : {28, 30})
+        for (double tap : {0.020, 0.033, 0.075, 0.125, 0.400})
+        {
+            auto p = makePerformer();
+            for (int n : {root, root + 7, root + 12})
+                p->noteOn(0, n, 99);
+            const auto chord = render(*p, 0.106);
+            const double ringing = energy(chord, 0.056, 0.045);
+            for (int n : {root, root + 7, root + 12})
+                p->noteOff(0, n);
+            render(*p, 0.001);
+            p->noteOn(0, BasstraPerformer::dampKey, 100);
+            render(*p, tap);
+            p->noteOff(0, BasstraPerformer::dampKey);
+            const auto tail = render(*p, 0.700 - tap);
+            const double late = energy(tail, 0.550 - tap, 0.100);
+            check(ringing > 1e-10 && late < 1e-4 * ringing,
+                  "a short Damp tap cannot bring back an open or fretted chord");
+            p->noteOn(0, root, 99);
+            check(energy(render(*p, 0.150), 0.050, 0.090) > 0.01 * ringing,
+                  "the string speaks again on the next stroke after Damp");
+        }
 }
 
 // 16 held lays both hands across the strings: what the pedal holds stops, a
@@ -1047,6 +1089,96 @@ void testLegatoAndSlide()
     check(middle > from && middle < to, "a slide's finger passes the frets between");
     check(q->stringNote(s) == 45 && std::abs(q->engine().fundamentalHz(s) / want - 1.0) < 1e-9,
           "a slide lands in tune");
+}
+
+void testHarmonicStrum()
+{
+    const auto take = [](bool chord, double strum) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.strumSeconds = strum;
+        p->setControls(c);
+        p->noteOn(0, harmonicKey, 127);
+        p->noteOn(0, 40, 100);
+        if (chord) p->noteOn(0, 45, 100);
+        return render(*p, 0.080);
+    };
+    const auto lead = take(false, 0.04);
+    const auto spread = take(true, 0.04);
+    const auto together = take(true, 0.0);
+    const auto early = static_cast<size_t>(rate * 0.010);
+    check(std::equal(lead.begin(), lead.begin() + early, spread.begin()),
+          "the first harmonic keeps its onset when strummed");
+    check(!std::equal(lead.begin(), lead.begin() + early, together.begin()) && lead != spread,
+          "Strum spaces harmonic attacks across the strings");
+}
+
+void testHarmonicAttack()
+{
+    const auto take = [](int key, double gauge) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.pick = gauge;
+        p->setControls(c);
+        p->noteOn(0, key, 95);
+        if (key != BasstraPerformer::popKey)
+            p->noteOff(0, key);
+        p->noteOn(0, harmonicKey, 95);
+        p->noteOff(0, harmonicKey);
+        p->noteOn(0, 40, 90, 0);
+        return render(*p, 0.1);
+    };
+    check(take(pickDownKey, 0.0) != take(pickDownKey, 1.0), "pick thickness reaches a natural harmonic");
+    check(take(fingerKey, 0.0) == take(fingerKey, 1.0), "a finger harmonic ignores pick thickness");
+    check(take(fingerKey, 0.5) != take(BasstraPerformer::thumbKey, 0.5), "the thumb keeps its own harmonic attack");
+    check(take(BasstraPerformer::slapKey, 0.5) != take(BasstraPerformer::popKey, 0.5),
+          "slap and pop keep distinct harmonic attacks");
+
+    auto alternating = makePerformer();
+    alternating->noteOn(0, harmonicKey, 1);
+    for (int i = 0; i < 3; ++i)
+    {
+        alternating->noteOn(0, 40, 90, 0);
+        render(*alternating, 0.14);
+        check(alternating->lastPluckFingerUsed() == i % 2, "fingers alternate on repeated harmonics");
+        alternating->noteOff(0, 40);
+        render(*alternating, 0.09);
+    }
+}
+
+void testTabbedOctaveHarmonic()
+{
+    auto p = makePerformer();
+    p->noteOn(0, harmonicKey, 90);
+    p->noteOff(0, harmonicKey);
+    // An A is also available on the open A string. A tab calls for
+    // stopping the E at fret five and touching its octave instead.
+    p->noteOn(0, 45, 88, 0);
+    render(*p, 0.10);
+    check(p->stringNote(0) == 45 && p->stringFret(0) == 5,
+          "an artificial octave honors a playable tabbed string");
+}
+
+void testPopOverride()
+{
+    const auto take = [](int previous, double gauge, int articulation) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.pick = gauge;
+        p->setControls(c);
+        p->noteOn(0, previous, 1);
+        p->noteOff(0, previous);
+        p->noteOn(0, articulation, 1);
+        p->noteOn(0, BasstraPerformer::popKey, 1);
+        p->noteOn(0, 40, 90, 0);
+        return render(*p, 0.14);
+    };
+    for (int articulation : {sustainKey, harmonicKey})
+    {
+        const auto pop = take(fingerKey, 0.5, articulation);
+        for (int key : {BasstraPerformer::thumbKey, pickDownKey, pickAlternateKey, BasstraPerformer::slapKey})
+            check(pop == take(key, 0.8, articulation), "a pop uses its own hook regardless of the latched hand");
+    }
 }
 
 // Natural harmonics on the E (12th and 7th fret), the G (12th and 7th) and
@@ -2328,6 +2460,34 @@ void testResetForgetsHeldKeys()
           "all notes off keeps the latched articulation and pick");
 }
 
+// A small residual bend can fall inside the string filter redesign
+// tolerance. The same part after reset must start on an unbent string.
+void testVibratoReset()
+{
+    auto p = makePerformer();
+    const auto take = [&](int note) {
+        p->reset();
+        p->noteOn(0, vibratoKey, 127);
+        p->noteOn(0, pickDownKey, 127);
+        p->noteOn(0, note, 105);
+        render(*p, 0.020);
+        p->noteOff(0, note);
+        render(*p, 0.010);
+        p->noteOn(0, note + 4, 94);
+        p->noteOn(0, note + 9, 93);
+        auto audio = render(*p, 0.070);
+        p->noteOff(0, note + 4);
+        p->noteOff(0, note + 9);
+        render(*p, 0.040);
+        return audio;
+    };
+    for (int note : {28, 29, 34, 36, 41, 47, 50})
+    {
+        const auto first = take(note);
+        check(first == take(note), "a reset after vibrato starts the next take in tune");
+    }
+}
+
 void testStopAndRestart()
 {
     auto p = makePerformer();
@@ -3157,7 +3317,7 @@ void testPerformerStateFixes()
         auto p = makePerformer();
         for (int n : {28, 35, 40})
             p->noteOn(0, n, 77);
-        render(*p, 0.1);
+        render(*p, 0.3);
         for (int n : {28, 35, 40})
             p->noteOff(0, n);
         render(*p, 0.05);
@@ -3389,6 +3549,23 @@ void testSimandlAndRightHandTechnique()
     check(p->lastStrokeWasRake() && p->lastPluckFingerUsed() == f2,
           "descending string-crossing triggers right-hand raking");
 
+    // A pick, thumb, slap or pop did not leave the alternating
+    // finger resting against the next string. It cannot start a rake.
+    for (int key : {BasstraPerformer::pickDownKey, BasstraPerformer::thumbKey,
+                    BasstraPerformer::slapKey, BasstraPerformer::popKey})
+    {
+        auto changed = makePerformer();
+        changed->noteOn(0, key, 100);
+        changed->noteOn(0, 38, 90, 2);
+        render(*changed, 0.08);
+        changed->noteOff(0, 38);
+        changed->noteOff(0, key);
+        changed->noteOn(0, fingerKey, 100);
+        changed->noteOn(0, 33, 90, 1);
+        render(*changed, 0.03);
+        check(!changed->lastStrokeWasRake(), "a non-finger stroke cannot start a descending finger rake");
+    }
+
     // 3. Floating-thumb muting keeps lower idle E quiet while G is played
     auto thumbMute = makePerformer();
     thumbMute->noteOn(0, 43, 100, 3);
@@ -3486,6 +3663,43 @@ void testNewKeyswitches030()
     check(popCheck->isPopping(), "key 15 held sets isPopping()");
     popCheck->noteOff(0, BasstraPerformer::popKey);
     check(!popCheck->isPopping(), "key 15 noteOff clears isPopping()");
+}
+
+void testHighSlapAcrossRates()
+{
+    // At frets 17 and 18, a hard slap can shorten the line past the
+    // obstacle. The clack then depends on how much room the end read
+    // took at this host rate. Check both large and small fret spacing.
+    double worst = 0.0;
+    for (int string : {0, 3})
+    {
+        for (int velocity : {72, 120})
+        {
+            double lo = 1e6, hi = -1e6;
+            for (double sr : {44100.0, 48000.0, 192000.0})
+            {
+                auto p = std::make_unique<BasstraPerformer>();
+                p->prepare(sr);
+                auto c = p->controls();
+                c.oversampling = 1;
+                c.pickMetres = 0.17;
+                p->setControls(c);
+                p->noteOn(0, BasstraPerformer::slapKey, 100);
+                p->noteOff(0, BasstraPerformer::slapKey);
+                const int fret = string == 0 ? 18 : 17;
+                p->noteOn(0, openNote[string] + fret, velocity, string);
+                std::vector<float> out(static_cast<size_t>(std::lround(0.06 * sr)));
+                p->render(out.data(), static_cast<int>(out.size()));
+                const double db = levelBetween(out, 0.0, 0.040, 2500.0, 6000.0, sr);
+                check(db > -90.0, "upper slap reaches the frets");
+                hi = std::max(hi, db);
+                lo = std::min(lo, db);
+            }
+            worst = std::max(worst, hi - lo);
+        }
+    }
+    std::printf("upper slap, 2.5-6 kHz range across rates %.2f dB\n", worst);
+    check(worst < 1.5, "high slaps keep the contact across host rates");
 }
 
 void testCrownOnsetAcrossRates()
@@ -4584,6 +4798,8 @@ int main()
     testUpstrokeLandsNearerTheBridge();
     testInvalidHostRate();
     testGestureBoundsAtEveryHostRate();
+    testShortChordRelease();
+    testDampTap();
     testDampAll();
     testReleaseAndPedal();
     testStrumHoldsTheShape();
@@ -4596,10 +4812,15 @@ int main()
     testBackToBackLegato();
     testSoloStrings();
     testResetForgetsHeldKeys();
+    testVibratoReset();
     testStopAndRestart();
     testEveryKey();
     testMasterTune();
     testGestureKeys();
+    testTabbedOctaveHarmonic();
+    testHarmonicStrum();
+    testHarmonicAttack();
+    testPopOverride();
     testHarmonics();
     testPalm();
     testWheelAndPressure();
@@ -4627,6 +4848,7 @@ int main()
     testSimandlAndRightHandTechnique();
     testNewKeyswitches030();
     testRealism050();
+    testHighSlapAcrossRates();
     testCrownOnsetAcrossRates();
     testJazzFingerRelease();
     testRepeatedNotesVary();

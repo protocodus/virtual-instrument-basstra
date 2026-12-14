@@ -3,8 +3,10 @@
 #include "BassBridge.h"
 #include "BassCircuit.h"
 #include "BassString.h"
+#include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Oversampling/LinearPhaseHalfband.h"
 #include "ProtocodusDSP/Pickups/MagneticPickup.h"
+#include "ProtocodusDSP/Rigs/InstrumentTaps.h"
 
 #include <array>
 #include <utility>
@@ -128,7 +130,8 @@ public:
     double pluckMetres(int stringIndex) const noexcept;
 
     // Writes `samples` of the voltage at the jack.
-    void process(float* jackVolts, int samples) noexcept;
+    using CoilBuffers = std::array<float*, coilCount>;
+    void process(float* jackVolts, int samples, CoilBuffers coils = {}) noexcept;
 
 private:
     struct Pending
@@ -142,6 +145,7 @@ private:
     void updateCoilGeometry(int stringIndex) noexcept;
     // Puts every string's taps under the bass's coils (setControls).
     void placeCoils() noexcept;
+    void setCoilTaps(int stringIndex) noexcept;
     // One sample of every sounding string, and of every string while the
     // neck moves, summed into the coil's EMF.
     void stepStrings(float (&emf)[coilCount]) noexcept;
@@ -163,6 +167,7 @@ private:
     protocodus::dsp::pickups::MagneticPickup pickupField;
     std::array<float, stringCount> steel {};
     std::array<std::array<float, coilCount>, stringCount> gapSteps {};
+    std::array<std::array<float, coilCount>, stringCount> bodyShare {};
     std::array<std::array<float, coilCount>, stringCount> swing {};
     std::array<std::array<float, coilCount>, stringCount> swingTop {};
     std::array<std::array<float, coilCount>, stringCount> bendOffset {};
@@ -175,9 +180,12 @@ private:
     static constexpr int secondStagePairs = 8;
     protocodus::dsp::oversampling::KaiserHalfband2xN<halfbandPairs, float, 1> decimator {};
     protocodus::dsp::oversampling::KaiserHalfband2xN<secondStagePairs, float, 1> decimator2 {};
+    protocodus::dsp::rigs::PickupRecorder<coilCount, decltype(decimator), decltype(decimator2)> recorder;
     BassBridge fixedBridge;
     bool bridgeMoved = false;
     BassCircuit circuit;
+    protocodus::dsp::control::StateCrossfade<BassCircuit> pickupFade;
+    protocodus::dsp::control::SourceSwitch modelFade;
     // The coils the bass reads (coilsOf).
     int activeCoils = 1;
     int phase = 0;

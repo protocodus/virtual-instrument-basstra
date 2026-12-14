@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ProtocodusDSP/Filters/DelayLine.h"
-#include "ProtocodusDSP/Filters/WaveguideBridge.h"
 #include "ProtocodusDSP/Filters/WaveguideDamper.h"
 #include "ProtocodusDSP/Filters/WaveguideDesign.h"
 #include "ProtocodusDSP/Filters/WaveguideFret.h"
@@ -55,6 +54,7 @@ class BassNeck
 public:
     static constexpr int modeCount = 5;
     static constexpr int stringSlots = 4;
+    static constexpr double bodyFret = 19.0; // last measured point toward the bridge
 
     using Resonance = protocodus::dsp::modal::NeckResonanceSpec;
     // The first bending, the second bending's pair (each with the neck's
@@ -75,8 +75,9 @@ public:
     // One sample: push[s] is 2 Z y for each string, its impedance times
     // twice the velocity arriving at its fret. Writes the velocity the neck
     // moves at under each one; each string's fret sends back that less what
-    // arrived.
-    void move(const float (&push)[stringSlots], float (&velocity)[stringSlots]) noexcept;
+    // arrived. Returns the body's normal velocity at bodyFret from the
+    // three measured bending shapes, to read motion relative to the coils.
+    float move(const float (&push)[stringSlots], float (&velocity)[stringSlots]) noexcept;
     // The largest of those velocities, last sample.
     float peak() const noexcept { return peakVelocity; }
 
@@ -95,6 +96,7 @@ private:
         double low = 0.0;
     };
     std::array<Mode, modeCount> modes {};
+    std::array<double, 3> bodyShapes {};
     // coupling[k][s] = mode k's shape at string s's fret; impedance[s] its load.
     std::array<std::array<float, stringSlots>, modeCount> coupling {};
     std::array<float, stringSlots> impedance {};
@@ -388,7 +390,7 @@ public:
     {
         return stickRemaining > 0 || releasePosition < releaseLength || blockedForce != 0.0
             || topBlockedForce != 0.0 || pendingTopForce != 0.0
-            || slapThumpRemaining > 0 || slapClackRemaining > 0
+            || slapThumpRemaining > 0 || impactWindow > 0 || clack.remaining > 0 || previousClack.remaining > 0
             || fingerActive || pressPosition < pressLength || skinEnvelope > 0.0f;
     }
 
@@ -399,9 +401,9 @@ public:
     // deflected rest that a pluck's held force leaves out of the rails.
     double restingDeflection(double forceNewtons, double atMetres) const noexcept;
 
-    // The dispersion section count and its coefficient for the current
+    // The maximum dispersion section count and phase delay for the current
     // stiffness, exposed for the tuning check.
-    static constexpr int dispersionSections = 4;
+    static constexpr int dispersionSections = 8;
     static double allpassPhaseDelay(double omega, double coefficient) noexcept;
     static double allpassPhaseDelay(double omega, double sine, double cosine,
                                     double coefficient) noexcept;
@@ -417,16 +419,19 @@ private:
     static constexpr int leftOffset = 8;
 
     using Tap = protocodus::dsp::filters::WaveguideTap<4>;
-    using Damper = protocodus::dsp::filters::WaveguideDamper;
+    static Tap tapAt(double position) noexcept;
     // The fret end reads once per round trip, so its interpolator's top-end
     // loss adds to the string's on every trip: seventh order keeps it under
     // 4 dB/s on the high E at 8 kHz (third order loses 75, more than the
     // string's own 37).
     protocodus::dsp::filters::Lagrange7TapPair fretTap;
 
-    // One plane of the swing: its counter-propagating circular rails.
+    // One plane of the swing: its counter-propagating circular rails and
+    // bridge DC/energy history accumulators.
     struct Plane
     {
+        float dcMean = 0.0f;
+        double historySum = 0.0;
         std::array<float, railSize> right {};
         std::array<float, railSize> left {};
     };
@@ -439,6 +444,7 @@ private:
 
     double sampleRate = 48000.0;
     const Construction* spec = nullptr;
+    int sectionCount = 4;
     int write = 0;
 
     // Fret end.
@@ -468,9 +474,35 @@ private:
     // and ramped between.
     double stretchSamplesPerJoule = 0.0;
     double stretchStiffness = 0.0;
-    protocodus::dsp::filters::WaveguideBridge<controlPeriod> bridge {};
+    double stretch = 0.0;
+    double stretchStep = 0.0;
+    int stretchCountdown = 0;
+    // The last historyLength arrivals at the bridge, as running sums of the
+    // samples (Plane::historySum) and of their squares, recounted every so
+    // often.
+    double historySquares = 0.0;
     float dcPole = 0.0f;
     float dcBleed = 0.0f;
+    int historyLength = 0;
+    int recountCountdown = 0;
+    void measureStretch() noexcept;
+
+    // On the lowest notes the moving wave and the last period of
+    // arrivals no longer fit on one rail at high rates. Store sums
+    // over eight arrivals, including every sample in the energy.
+    static constexpr int groupSize = 8;
+    static constexpr int groupCount = 2 * railSize / groupSize;
+    static_assert((groupCount & (groupCount - 1)) == 0, "arrival groups wrap by mask");
+    struct BridgeGroup
+    {
+        float normal = 0.0f, lateral = 0.0f, squares = 0.0f;
+    };
+    bool collectGroups = false, groupedHistory = false;
+    int groupHead = 0, groupSamples = 0;
+    BridgeGroup pendingGroup;
+    std::array<BridgeGroup, groupCount> bridgeGroups {};
+    void recordArrivals(float normal, float lateral) noexcept;
+    void resizeGroupedHistory(int requested) noexcept;
 
     // The loop filter through the open string's measured losses, with the
     // per-second share scaled to the current trip's time.
@@ -480,7 +512,8 @@ private:
     double age = 0.0;
     double designedStringAge = 0.0;
     protocodus::dsp::filters::WaveguideLoss loss {};
-    protocodus::dsp::filters::WaveguideFret<dispersionSections, protocodus::dsp::filters::WrapBypass::Track> fretFilter {};
+    protocodus::dsp::filters::WaveguideFret<4, protocodus::dsp::filters::WrapBypass::Track> fretFilter4 {};
+    protocodus::dsp::filters::WaveguideFret<dispersionSections, protocodus::dsp::filters::WrapBypass::Track> fretFilter8 {};
     protocodus::dsp::math::Complex wrapResponse(double omega) const noexcept;
     protocodus::dsp::math::Complex wrapResponse(double sine, double cosine) const noexcept;
     // The neck process() plays on, this string alone at its fret.
@@ -529,6 +562,11 @@ private:
     // Unilateral fret-crown obstacle (disabled when obstacleClearance <= 0).
     double obstacleMetres = 0.272;
     double obstacleClearance = 0.0;
+    // At the last frets, the end filters use part of the speaking
+    // length. Refer the crown to the last readable point on the rail.
+    double obstacleRead = 0.0;
+    double obstacleGap = 0.0;
+    double obstacleLever = 1.0;
     // The crown between the rails' points obstaclePosition and the next,
     // obstacleFraction of the way (placeObstacle), and the velocity it sent
     // there last sample, which comes back through the other point.
@@ -565,6 +603,7 @@ private:
     std::array<Tap, tapCount> apertureRight {};
     int activeTaps = 1;
 
+    using Damper = protocodus::dsp::filters::WaveguideDamper;
     std::array<Damper, damperCount> dampers {};
 
     // The pick's force as a step the release ramps through, injected at the
@@ -607,10 +646,16 @@ private:
     double activeFleshShape = 0.0;
     double activeFleshGrain = 0.0;
     std::array<float, tapCount> coilPickOverlap {};
-    void updatePickTaps() noexcept;
+    void updatePickTaps(bool pushing) noexcept;
     void startRelease(double from, double to, double seconds) noexcept;
-    std::array<double, 3> pickOverlap {};
-    std::array<float, 3> injected {};
+    // A wide contact drives points on either side of the centre.
+    // 256 samples cover the 12 mm thumb even on a slack E at 384 kHz.
+    static constexpr int contactHistory = 256;
+    static constexpr int contactMask = contactHistory - 1;
+    std::array<double, contactHistory> pickOverlap {};
+    std::array<float, contactHistory> injected {};
+    int pickTail = 0;
+    int contactAge = 0;
     double forceHeld = 0.0;
     double blockedForce = 0.0;
     // Each stroke's tilt applies only to that stroke's force change. The
@@ -641,7 +686,7 @@ private:
     double pressLanding = 0.0;
     int pressPosition = 0, pressLength = 0;
 
-    // Slap & Pop transient fret-crown impact, waveguide thump/clack exciters,
+    // Slap & Pop transient fret-crown impact, thumb thump, the first echo,
     // and elastic attack pitch snap (all zero/neutral for standard strokes).
     double slapImpactEnv = 0.0;
     double slapImpactDecay = 0.0;
@@ -652,7 +697,26 @@ private:
     int slapThumpLength = 0;
     double slapThumpAmplitude = 0.0;
 
-    int slapClackRemaining = 0;
+    // The local fret impact crosses each pickup on the way to
+    // the bridge and once more after reflection at the saddle.
+    int impactWindow = 0; // one trip for this stroke to meet the row
+    bool returningPop = false;
+    double armedMid = 0.0, armedHigh = 0.0;
+    double clackDepth = 0.0;
+    struct ImpactWave
+    {
+        int remaining = 0;
+        double scale = 0.0;
+        double time = 0.0, hit = 0.0;
+        double travel = 0.0; // seconds per metre at impact
+        double mid = 0.0, high = 0.0;
+        double packet(double seconds) const noexcept;
+    };
+    ImpactWave clack, previousClack;
+    void armImpact(const SlapPopParams& stroke) noexcept;
+    void startClack(double touch) noexcept;
+    void readClack(ImpactWave& wave, std::array<float, tapCount>& towardPoles) const noexcept;
+
     // The plucking fingertip's skin dragging on the string (pluck): its
     // noise, a velocity, at full level for skinHold samples and then
     // fading; xorshift32 through a one-pole lowpass (skinCornerHz).
@@ -681,11 +745,6 @@ private:
     float skinPole = 0.0f;
     float skinFloorPole = 0.0f;
     float skinUnit = 1.0f;
-    double slapClackTime = 0.0;
-    double slapClackAmplitude = 0.0;
-    double slapClackMidShare = 0.5;
-    double slapClackDecayRate = 0.0;
-
     double pitchSnapOffset = 0.0;
     double pitchSnapDecay = 0.0;
 

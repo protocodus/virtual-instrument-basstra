@@ -42,7 +42,8 @@ constexpr rigs::AmpStageConfig kStageConfig {
     false, // useSpringReverb
     false, // enableDualMono
     true,  // monoSingleMic (automatic mono centering + single-mic unity compensation)
-    true   // buildBassAmps
+    true,  // buildBassAmps
+    true   // bassEq
 };
 
 rigs::Amp toStageAmp(BassAmpModel m) noexcept
@@ -92,6 +93,9 @@ BassCabinetModel fromStageCabinet(rigs::Cabinet c) noexcept
 rigs::AmpStageSettings toStageSettings(const BassAmpSettings& s) noexcept
 {
     rigs::AmpStageSettings out {};
+    out.mixer = s.mixer;
+    out.inputEq = s.inputEq;
+    out.cabEq = s.cabEq;
     out.on = s.on;
     out.cabinetOn = s.cabinetOn;
     out.amp = toStageAmp(s.model);
@@ -114,6 +118,9 @@ rigs::AmpStageSettings toStageSettings(const BassAmpSettings& s) noexcept
 BassAmpSettings fromStageSettings(const rigs::AmpStageSettings& s) noexcept
 {
     BassAmpSettings out {};
+    out.mixer = s.mixer;
+    out.inputEq = s.inputEq;
+    out.cabEq = s.cabEq;
     out.on = s.on;
     out.cabinetOn = s.cabinetOn;
     out.model = fromStageAmp(s.amp);
@@ -151,9 +158,10 @@ void BassAmp::setSettings(const BassAmpSettings& s) noexcept
     currentSettings = fromStageSettings(stage.Settings());
 }
 
-void BassAmp::process(const float* in, float* left, float* right, int samples) noexcept
+void BassAmp::process(const float* in, float* left, float* right, int samples,
+                     protocodus::dsp::rigs::AmpTaps taps) noexcept
 {
-    stage.Process(in, left, right, samples);
+    stage.Process(in, left, right, samples, {}, taps);
 }
 
 } // namespace basstra

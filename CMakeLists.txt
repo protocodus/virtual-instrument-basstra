@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Basstra: a physically modelled electric bass, Electry's sibling. The
 # JUCE-free engine and performer and their tools; there is no plug-in or
 # editor yet (Rack-first, standard P4).
-project(Basstra VERSION 3.7.5 LANGUAGES CXX)
+project(Basstra VERSION 3.11.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -90,6 +90,11 @@ if(BUILD_TESTING)
         target_link_libraries(Basstra${short}Tests PRIVATE BasstraDSP)
         add_test(NAME Basstra.${short} COMMAND Basstra${short}Tests)
     endforeach()
+
+    add_executable(BasstraPlayingAudioTests Tests/PlayingAudioTests.cpp)
+    target_link_libraries(BasstraPlayingAudioTests PRIVATE BasstraDSP)
+    add_test(NAME Basstra.PlayingAudio COMMAND BasstraPlayingAudioTests)
+    set_tests_properties(Basstra.PlayingAudio PROPERTIES LABELS audio)
 
     add_executable(BasstraParameterMatrixTests Tests/ParameterMatrixTests.cpp)
     target_link_libraries(BasstraParameterMatrixTests PRIVATE BasstraDSP Threads::Threads)
