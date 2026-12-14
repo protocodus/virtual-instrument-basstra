@@ -107,11 +107,7 @@ rigs::AmpStageSettings toStageSettings(const BassAmpSettings& s) noexcept
     out.controls.contour = s.contour;
     out.room = math::IsFinite(s.room) ? math::Clamp(s.room, 0.0, 1.0) : 0.25;
     out.oversampling = s.oversampling >= 4 ? 4 : (s.oversampling == 2 ? 2 : 1);
-    for (std::size_t side = 0; side < 2; ++side)
-    {
-        const auto& m = s.mics[side];
-        out.mics[side] = {m.on, m.type, m.position, m.distance, m.angle, m.volume, m.pan, m.phaseInvert};
-    }
+    out.mics = s.mics;
     return out;
 }
 
@@ -131,11 +127,7 @@ BassAmpSettings fromStageSettings(const rigs::AmpStageSettings& s) noexcept
     out.master = s.controls.master;
     out.room = s.room;
     out.oversampling = s.oversampling;
-    for (std::size_t side = 0; side < 2; ++side)
-    {
-        const auto& m = s.mics[side];
-        out.mics[side] = {m.on, m.type, m.position, m.distance, m.angle, m.volume, m.pan, m.phaseInvert};
-    }
+    out.mics = s.mics;
     return out;
 }
 

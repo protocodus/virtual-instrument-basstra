@@ -28,24 +28,7 @@ enum class BassCabinetModel : int
     Cab410 = 2  // 4x10" crisp modern studio bass cabinet
 };
 
-struct BassMicPlacement
-{
-    bool on = true;
-    int type = 5;             // 0..9 in ProtocodusDSP::rigs::kMicrophoneList
-    double position = 0.0;    // metres off-axis from cone centre (0..0.15)
-    double distance = 0.03;   // metres from grille (0.01..1.0)
-    double angle = 0.0;       // radians toward cone axis (0..pi/2)
-    double volume = 1.0;      // linear gain (0..2, 1.0 = 0 dB unity)
-    double pan = 0.0;         // stereo pan (-1 hard L .. 0 centre .. +1 hard R)
-    bool phaseInvert = false; // true inverts polarity (-1x)
-
-    bool operator==(const BassMicPlacement& o) const noexcept
-    {
-        return on == o.on && type == o.type && position == o.position
-            && distance == o.distance && angle == o.angle
-            && volume == o.volume && pan == o.pan && phaseInvert == o.phaseInvert;
-    }
-};
+using BassMicPlacement = protocodus::dsp::rigs::MicPlacement;
 
 struct BassAmpSettings
 {
@@ -69,11 +52,16 @@ struct BassAmpSettings
 
     bool operator==(const BassAmpSettings& o) const noexcept
     {
+        auto sameMic = [](const BassMicPlacement& a, const BassMicPlacement& b) noexcept {
+            return a.on == b.on && a.type == b.type && a.position == b.position
+                && a.distance == b.distance && a.angle == b.angle
+                && a.volume == b.volume && a.pan == b.pan && a.phaseInvert == b.phaseInvert;
+        };
         return on == o.on && cabinetOn == o.cabinetOn && model == o.model && channel == o.channel
             && cabinet == o.cabinet && gain == o.gain && bass == o.bass
             && middle == o.middle && treble == o.treble && contour == o.contour
             && master == o.master && room == o.room && oversampling == o.oversampling
-            && mics == o.mics;
+            && sameMic(mics[0], o.mics[0]) && sameMic(mics[1], o.mics[1]);
     }
 };
 

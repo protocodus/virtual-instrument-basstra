@@ -1,5 +1,6 @@
 #include "BasstraEngine.h"
 
+#include "ProtocodusDSP/Filters/StringIntonation.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
 
@@ -281,6 +282,19 @@ constexpr double actionFromNut17 = 0x1.148a04e32f282p-1;
 constexpr double actionNutMetres = 0x1.bd018a633a6eap-12;
 constexpr double actionSaddleMetres = 0x1.d1bb2d29d7a3ep-9;
 constexpr double actionBaseHypotMetres = 0x1.ba2a85a91747bp-1;
+constexpr double actionAtFirst = 0.0006;
+constexpr double actionAtSeventeenth = 6.0 / 64.0 * 0.0254;
+constexpr protocodus::dsp::filters::PreparedActionGeometry bassActionGeometry {
+    BassString::scaleMetres,
+    actionAtFirst,
+    actionAtSeventeenth,
+    actionFromNut1,
+    actionFromNut17,
+    actionNutMetres,
+    actionSaddleMetres,
+    actionBaseHypotMetres,
+    (actionAtSeventeenth - actionAtFirst) / (actionFromNut17 - actionFromNut1)
+};
 
 } // namespace
 
@@ -337,26 +351,13 @@ void BasstraEngine::placeCoils() noexcept
 std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 {
     constexpr int frets = 20;
-    const double length = BassString::scaleMetres;
-    double n = 0.0, sw = 0.0, sww = 0.0, sy = 0.0, swy = 0.0;
-    for (int fret = 1; fret <= frets; ++fret)
-    {
-        BassBridge alone;
-        alone.setPress(stringIndex, fretPressMetres + actionStretchMetres(fret));
-        const double sharp = math::Sqrt(alone.tensionRatio(stringIndex));
-        // openMetres - setback * w = y puts this fret on its tempered pitch.
-        const double w = math::Pow(2.0, fret / 12.0) / sharp;
-        const double y = length / sharp;
-        n += 1.0;
-        sw += w;
-        sww += w * w;
-        sy += y;
-        swy += w * y;
-    }
-    const double det = n * sww - sw * sw;
-    const double openMetres = (sy * sww - sw * swy) / det;
-    const double setback = (sw * sy - n * swy) / det;
-    return {openMetres, setback};
+    const auto solution = protocodus::dsp::filters::SolveCompensatedIntonation(
+        BassString::scaleMetres, frets, [stringIndex](int fret) noexcept {
+            BassBridge alone;
+            alone.setPress(stringIndex, fretPressMetres + actionStretchMetres(fret));
+            return alone.tensionRatio(stringIndex);
+        });
+    return {solution.openMetres, solution.setbackMetres};
 }
 
 // The player tunes each open string with a tuner at an ordinary stroke and
@@ -513,25 +514,12 @@ const double BasstraEngine::fretPressMetres = 25.3e-6;
 // saddle, the height grows along the string; the neck's relief is left out.
 double BasstraEngine::actionMetres(double fret) noexcept
 {
-    if (fret == 0.0)
-        return actionNutMetres;
-    if (fret >= 1.0e8)
-        return actionSaddleMetres;
-    constexpr double atFirst = 0.0006, atSeventeenth = 6.0 / 64.0 * 0.0254;
-    const double fromNut = BassString::scaleMetres * (1.0 - math::Pow(2.0, -fret / 12.0));
-    return atFirst + (atSeventeenth - atFirst) * (fromNut - actionFromNut1)
-        / (actionFromNut17 - actionFromNut1);
+    return protocodus::dsp::filters::ActionMetres(bassActionGeometry, fret);
 }
 
 double BasstraEngine::actionStretchMetres(double fret) noexcept
 {
-    if (fret <= 0.0)
-        return 0.0;
-    const double length = BassString::scaleMetres;
-    const double toFret = length * (1.0 - math::Pow(2.0, -fret / 12.0));
-    return math::Hypot(toFret, actionNutMetres)
-        + math::Hypot(length - toFret, actionSaddleMetres)
-        - actionBaseHypotMetres;
+    return protocodus::dsp::filters::ActionStretchMetres(bassActionGeometry, fret);
 }
 
 void BasstraEngine::setFret(int stringIndex, double fret, bool glide) noexcept

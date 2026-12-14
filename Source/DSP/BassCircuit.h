@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ProtocodusDSP/Circuits/StateSpaceCircuit.h"
+#include "ProtocodusDSP/Circuits/PickupNetwork.h"
 
 namespace basstra
 {
@@ -145,8 +145,8 @@ private:
 
     double sampleRate = 48000.0;
     Controls current;
-    protocodus::dsp::circuits::StateSpaceCircuit<stateCount, inputCount, 1> solver;
-    protocodus::dsp::circuits::StateSpaceCircuit<jStateCount, jInputCount, 1> jazz;
+    protocodus::dsp::circuits::SwitchBusPickupNetwork<inputCount, 1> precision;
+    protocodus::dsp::circuits::DualVolumePickupNetwork jazz;
 };
 
 } // namespace basstra

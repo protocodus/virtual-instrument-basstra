@@ -1,17 +1,17 @@
 #include "BassBridge.h"
 
+#include "ProtocodusDSP/Filters/StringIntonation.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 
 namespace basstra
 {
 namespace
 {
-constexpr double pi = protocodus::dsp::math::kPi;
 constexpr double inch = 0.0254;
 constexpr int count = BassBridge::stringCount;
 
 // Steel's Young's modulus, as for the strings' stiffness.
-constexpr double youngsModulus = 207e9;
+constexpr double youngsModulus = protocodus::dsp::filters::kSteelYoungsModulusPa;
 
 // The steel that carries the tension: the core of each wound string, as the
 // stiffness of the open string implies it (BassString.cpp). The wraps over it
@@ -32,15 +32,14 @@ double runLength(int s) noexcept
 
 double BassBridge::axialStiffness(int s) noexcept
 {
-    const double d = loadDiameter[s];
-    return youngsModulus * pi * d * d / 4.0 / runLength(s);
+    return protocodus::dsp::filters::AxialStiffness(loadDiameter[s], runLength(s), youngsModulus);
 }
 
 double BassBridge::restTension(int s) noexcept
 {
     const auto& spec = BassString::construction(s);
-    const double c = 2.0 * BassString::scaleMetres * spec.openHz;
-    return spec.kilogramsPerMetre * c * c;
+    return protocodus::dsp::filters::RestTension(BassString::scaleMetres, spec.openHz,
+                                                 spec.kilogramsPerMetre);
 }
 
 BassBridge::BassBridge() noexcept

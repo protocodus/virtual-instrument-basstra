@@ -1,7 +1,16 @@
 #pragma once
 
 #include "ProtocodusDSP/Filters/DelayLine.h"
+#include "ProtocodusDSP/Filters/WaveguideBridge.h"
+#include "ProtocodusDSP/Filters/WaveguideDamper.h"
+#include "ProtocodusDSP/Filters/WaveguideDesign.h"
+#include "ProtocodusDSP/Filters/WaveguideFret.h"
+#include "ProtocodusDSP/Filters/WaveguideSplit.h"
+#include "ProtocodusDSP/Filters/WaveguideTap.h"
 #include "ProtocodusDSP/Math/Complex.h"
+#include "ProtocodusDSP/Math/RandomBits.h"
+#include "ProtocodusDSP/Modal/FretboardAdmittance.h"
+#include "ProtocodusDSP/Oscillators/StringRub.h"
 
 #include <array>
 #include <cstdint>
@@ -47,11 +56,7 @@ public:
     static constexpr int modeCount = 5;
     static constexpr int stringSlots = 4;
 
-    struct Resonance
-    {
-        double hz;
-        double q;
-    };
+    using Resonance = protocodus::dsp::modal::NeckResonanceSpec;
     // The first bending, the second bending's pair (each with the neck's
     // twist), the floor and the resonance near 433 Hz (BassString.cpp).
     static const std::array<Resonance, modeCount> resonances;
@@ -411,46 +416,26 @@ private:
     // Rail L slot for position s is write + leftOffset + s.
     static constexpr int leftOffset = 8;
 
-    struct Tap
-    {
-        int base = 1;
-        float weight[4] {0.0f, 1.0f, 0.0f, 0.0f};
-    };
-    static Tap tapAt(double position) noexcept;
+    using Tap = protocodus::dsp::filters::WaveguideTap<4>;
+    using Damper = protocodus::dsp::filters::WaveguideDamper;
     // The fret end reads once per round trip, so its interpolator's top-end
     // loss adds to the string's on every trip: seventh order keeps it under
     // 4 dB/s on the high E at 8 kHz (third order loses 75, more than the
     // string's own 37).
     protocodus::dsp::filters::Lagrange7TapPair fretTap;
 
-    // One plane of the swing: its rails and its fret end's filter states.
+    // One plane of the swing: its counter-propagating circular rails.
     struct Plane
     {
-        float lossInput = 0.0f;
-        float lossState = 0.0f;
-        float wrapState = 0.0f;
-        std::array<float, dispersionSections> allpassState {};
-        float dcMean = 0.0f;
-        double historySum = 0.0;
         std::array<float, railSize> right {};
         std::array<float, railSize> left {};
     };
-    // Writes the fret's reflection onto the left rail.
-    void leaveFret(Plane& plane, float reflected) noexcept;
-    // Where the left rail grew this sample, -1 if it did not.
-    int skipped = -1;
     float arrivingAtNeck = 0.0f;
 
     void designDispersion(double stiffnessNow, double f0) noexcept;
     double positionSamples(double metres) const noexcept;
-    float readRight(const Plane& plane, const Tap& tap) const noexcept;
-    float readLeft(const Plane& plane, const Tap& tap) const noexcept;
-    void readPickupPair(const Tap& tap, float& towardPoles, float& alongTop) const noexcept;
     void clearLeft(int fromPosition, int toPosition) noexcept;
     void clearRight(int fromPosition, int toPosition) noexcept;
-    void inject(Plane& plane, const Tap& at, float velocity) noexcept;
-    // Every damper on both planes.
-    void damp() noexcept;
 
     double sampleRate = 48000.0;
     const Construction* spec = nullptr;
@@ -464,16 +449,10 @@ private:
     double restPitch = 1.0;
     double samplesPerMetre = 0.0;
     double characteristicImpedance = 0.0;
-    int leftLength = 0;       // rail L, integer
-    int leftTarget = 0;       // where a glide is taking it
-    // The whole loop in samples less the fret-end filters' phase delay;
-    // rail R is read at loopDelay - leftLength.
+    protocodus::dsp::filters::WaveguideSplit<railSize, leftOffset> split {};
+    // The whole loop in samples less the fret-end filters' phase delay.
     double baseLoopDelay = 0.0;
     double damperDelay = 0.0;
-    double loopDelay = 0.0;
-    double loopDelayTarget = 0.0;
-    double loopDelayStep = 0.0;
-    int rampRemaining = 0;
     int rampSamples = controlPeriod;
     bool tuned = false;
     // What the last full setTuning was given and left (setTuning's skip);
@@ -489,18 +468,9 @@ private:
     // and ramped between.
     double stretchSamplesPerJoule = 0.0;
     double stretchStiffness = 0.0;
-    double stretch = 0.0;
-    double stretchStep = 0.0;
-    int stretchCountdown = 0;
-    // The last historyLength arrivals at the bridge, as running sums of the
-    // samples (Plane::historySum) and of their squares, recounted every so
-    // often.
-    double historySquares = 0.0;
+    protocodus::dsp::filters::WaveguideBridge<controlPeriod> bridge {};
     float dcPole = 0.0f;
     float dcBleed = 0.0f;
-    int historyLength = 0;
-    int recountCountdown = 0;
-    void measureStretch() noexcept;
 
     // The loop filter through the open string's measured losses, with the
     // per-second share scaled to the current trip's time.
@@ -509,11 +479,8 @@ private:
     // setStringAge's age, and the age the loop filter was last designed at.
     double age = 0.0;
     double designedStringAge = 0.0;
-    float lossGain = 1.0f;
-    float lossZero = 0.0f;
-    float lossPole = 0.0f;
-    // The wraps: a one-pole lowpass (1 - p) / (1 - p z^-1), unity at DC.
-    float wrapPole = 0.0f;
+    protocodus::dsp::filters::WaveguideLoss loss {};
+    protocodus::dsp::filters::WaveguideFret<dispersionSections, protocodus::dsp::filters::WrapBypass::Track> fretFilter {};
     protocodus::dsp::math::Complex wrapResponse(double omega) const noexcept;
     protocodus::dsp::math::Complex wrapResponse(double sine, double cosine) const noexcept;
     // The neck process() plays on, this string alone at its fret.
@@ -598,21 +565,6 @@ private:
     std::array<Tap, tapCount> apertureRight {};
     int activeTaps = 1;
 
-    struct Damper
-    {
-        double metres = 0.0;
-        double resistance = 0.0;
-        double width = 0.0;
-        int position = 0; // the first sample point it covers
-        int count = 1;
-        float absorption = 0.0f; // at each point
-        float targetAbsorption = 0.0f;
-        float absorptionStep = 0.0f;
-        int absorptionRamp = 0;
-        // A point between two samples: its share of the next one, which it
-        // reads and loads with the current one in proportion.
-        float next = 0.0f;
-    };
     std::array<Damper, damperCount> dampers {};
 
     // The pick's force as a step the release ramps through, injected at the
@@ -682,17 +634,12 @@ private:
     float rubSpeed = 0.0f, rubTarget = 0.0f, rubStep = 0.0f;
     float rubNewtons = 0.0f;
     int rubRemaining = 0;
-    double rubPhase = 0.0;
     static constexpr std::uint32_t rubNoiseSeed = 0x2545F491u;
-    std::uint32_t rubNoise = rubNoiseSeed; // xorshift32
-    float rubRough = 0.0f, rubRoughNext = 0.0f;
-    double roughClock = 0.0, roughStep = 1.0;
+    protocodus::dsp::oscillators::StringRub rubOsc {};
     float rubbing() noexcept;
-    float nextRough(float last) noexcept;
     double pressDepth = 0.0;
     double pressLanding = 0.0;
     int pressPosition = 0, pressLength = 0;
-    float roughPole = 0.0f;
 
     // Slap & Pop transient fret-crown impact, waveguide thump/clack exciters,
     // and elastic attack pitch snap (all zero/neutral for standard strokes).
@@ -720,10 +667,7 @@ private:
     double skinClock = 0.0, skinStep = 1.0;
     float nextSkinDraw() noexcept
     {
-        skinNoise ^= skinNoise << 13;
-        skinNoise ^= skinNoise >> 17;
-        skinNoise ^= skinNoise << 5;
-        return static_cast<float>(static_cast<std::int32_t>(skinNoise)) * (1.0f / 2147483648.0f);
+        return protocodus::dsp::math::SignedXorShift32(skinNoise);
     }
     // The next draw through the lowpass and the floor, both on the clock.
     float shapedSkinDraw() noexcept
