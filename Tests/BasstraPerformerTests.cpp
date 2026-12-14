@@ -1091,6 +1091,28 @@ void testLegatoAndSlide()
           "a slide lands in tune");
 }
 
+void testHarmonicStrum()
+{
+    const auto take = [](bool chord, double strum) {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.strumSeconds = strum;
+        p->setControls(c);
+        p->noteOn(0, harmonicKey, 127);
+        p->noteOn(0, 40, 100);
+        if (chord) p->noteOn(0, 45, 100);
+        return render(*p, 0.080);
+    };
+    const auto lead = take(false, 0.04);
+    const auto spread = take(true, 0.04);
+    const auto together = take(true, 0.0);
+    const auto early = static_cast<size_t>(rate * 0.010);
+    check(std::equal(lead.begin(), lead.begin() + early, spread.begin()),
+          "the first harmonic keeps its onset when strummed");
+    check(!std::equal(lead.begin(), lead.begin() + early, together.begin()) && lead != spread,
+          "Strum spaces harmonic attacks across the strings");
+}
+
 void testHarmonicAttack()
 {
     const auto take = [](int key, double gauge) {
@@ -4796,6 +4818,7 @@ int main()
     testMasterTune();
     testGestureKeys();
     testTabbedOctaveHarmonic();
+    testHarmonicStrum();
     testHarmonicAttack();
     testPopOverride();
     testHarmonics();

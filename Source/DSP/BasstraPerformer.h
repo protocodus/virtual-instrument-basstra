@@ -384,7 +384,7 @@ private:
     // A slide after a lift asks startStroke to pluck its string again.
     bool playOnSoundingString(const Pending& p, int& pluckedSlideString) noexcept;
     void setPluckingHand(Event& e, bool allowRake) noexcept;
-    bool playHarmonic(const Pending& p, double force) noexcept;
+    bool prepareHarmonic(const Pending& p, double force, Event& e) noexcept;
     // held: the strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
     void assign(const Pending* notes, int count,

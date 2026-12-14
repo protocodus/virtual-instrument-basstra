@@ -2084,7 +2084,7 @@ void BasstraPerformer::setPluckingHand(Event& e, bool allowRake) noexcept
     lastPluckString = e.style == PluckingStyle::fingers && !e.pop ? e.string : -1;
 }
 
-bool BasstraPerformer::playHarmonic(const Pending& p, double force) noexcept
+bool BasstraPerformer::prepareHarmonic(const Pending& p, double force, Event& e) noexcept
 {
     // A natural harmonic, the lowest partial that gives the note, else the
     // octave harmonic over a fretted note, touched at half its length.
@@ -2156,8 +2156,6 @@ bool BasstraPerformer::playHarmonic(const Pending& p, double force) noexcept
     cancelEvents(string, EventKind::leaveString);
     cancelEvents(string, EventKind::shift);
     cancelEvents(string, EventKind::press);
-    Event e;
-    e.time = now;
     e.kind = EventKind::strike;
     e.string = string;
     e.fret = fret;
@@ -2169,12 +2167,6 @@ bool BasstraPerformer::playHarmonic(const Pending& p, double force) noexcept
     e.touchMetres = guitar->fretMetres(string, fret) * (partial - 1) / partial;
     e.touchResistance = harmonicTouchShare * impedance(string);
     e.pickOffset = strokePick;
-    schedule(e);
-    Event lift;
-    lift.time = now + static_cast<std::int64_t>(harmonicTouchSeconds * sampleRate);
-    lift.kind = EventKind::liftTouch;
-    lift.string = string;
-    schedule(lift);
 
     stopRub(string);
     StringState& st = strings[static_cast<size_t>(string)];
@@ -2182,6 +2174,7 @@ bool BasstraPerformer::playHarmonic(const Pending& p, double force) noexcept
     st.note = p.note;
     st.channel = p.channel;
     st.keyDown = true;
+    st.keyDownAt = now;
     st.fret = fret;
     st.fretted = fret > 0.0;
     st.order = ++orderCounter;
@@ -2369,6 +2362,11 @@ void BasstraPerformer::startStroke() noexcept
     Pending notes[BasstraEngine::stringCount];
     int wanted[BasstraEngine::stringCount] {};
     int pluckedSlideString = -1;
+    // Reserve the touched strings first, then time the whole stroke
+    // together, including ordinary notes below the harmonic range.
+    Event harmonics[BasstraEngine::stringCount];
+    int harmonicCount = 0;
+    double velocity = 0.0;
     int count = 0;
     for (int i = 0; i < pendingCount; ++i)
     {
@@ -2376,8 +2374,13 @@ void BasstraPerformer::startStroke() noexcept
         if ((latched == Articulation::legato || latched == Articulation::slide)
             && playOnSoundingString(p, pluckedSlideString))
             continue;
-        if (latched == Articulation::harmonic && playHarmonic(p, sign * strokeForce(p.velocity)))
+        if (latched == Articulation::harmonic && harmonicCount < BasstraEngine::stringCount
+            && prepareHarmonic(p, sign * strokeForce(p.velocity), harmonics[harmonicCount]))
+        {
+            velocity += p.velocity;
+            ++harmonicCount;
             continue;
+        }
         if (count < BasstraEngine::stringCount)
         {
             wanted[count] = p.note;
@@ -2390,18 +2393,18 @@ void BasstraPerformer::startStroke() noexcept
         }
     }
     pendingCount = 0;
-    if (count == 0)
+    if (count == 0 && harmonicCount == 0)
         return;
-    double velocity = 0.0;
     for (int i = 0; i < count; ++i)
         velocity += notes[i].velocity;
-    const double travel = effectiveStrumSeconds(current.strumSeconds, velocity / count);
+    const double travel = effectiveStrumSeconds(current.strumSeconds, velocity / (count + harmonicCount));
 
     std::array<int, BasstraEngine::stringCount> stringFor {};
     std::array<bool, BasstraEngine::stringCount> held {};
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
-    assign(notes, count, held, solo, stringFor);
+    if (count > 0)
+        assign(notes, count, held, solo, stringFor);
     int first = BasstraEngine::stringCount, last = -1;
     for (int i = 0; i < count; ++i)
         if (stringFor[static_cast<size_t>(i)] >= 0)
@@ -2410,7 +2413,27 @@ void BasstraPerformer::startStroke() noexcept
             last = stringFor[static_cast<size_t>(i)] > last ? stringFor[static_cast<size_t>(i)] : last;
         }
 
-    int activeCount = 0;
+    for (int i = 0; i < harmonicCount; ++i)
+    {
+        first = math::Min(first, harmonics[i].string);
+        last = math::Max(last, harmonics[i].string);
+    }
+    for (int i = 0; i < harmonicCount; ++i)
+    {
+        Event& e = harmonics[i];
+        const int crossed = strokeUp ? last - e.string : e.string - first;
+        e.time = now + math::RoundToInt64(crossed * travel * sampleRate);
+        schedule(e);
+        // The finger lifts relative to the actual strike, even on a
+        // wide voicing where the pick takes longer than the touch.
+        Event lift;
+        lift.time = e.time + static_cast<std::int64_t>(harmonicTouchSeconds * sampleRate);
+        lift.kind = EventKind::liftTouch;
+        lift.string = e.string;
+        schedule(lift);
+    }
+
+    int activeCount = harmonicCount;
     for (int i = 0; i < count; ++i)
         if (stringFor[static_cast<size_t>(i)] >= 0)
             ++activeCount;
@@ -2500,6 +2523,8 @@ void BasstraPerformer::startStroke() noexcept
     for (int i = 0; i < count; ++i)
         if (stringFor[static_cast<size_t>(i)] >= 0)
             chordStrings |= static_cast<std::uint8_t>(1u << stringFor[static_cast<size_t>(i)]);
+    for (int i = 0; i < harmonicCount; ++i)
+        chordStrings |= static_cast<std::uint8_t>(1u << harmonics[i].string);
     const bool chord = (chordStrings & (chordStrings - 1)) != 0; // two strings or more
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
         if ((chordStrings >> s) & 1u)
@@ -2838,7 +2863,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     }
     st.struckAt = now;
     if (st.channel == 0)
-        lastPickedString = !damping && e.fret > 0.0 && e.touchResistance == 0.0 ? s : -1;
+        lastPickedString = st.fretted ? s : -1;
     guitar->setBend(s, st.bend);
     const bool isPop = e.pop;
     const bool isPick = !isPop && (e.style == PluckingStyle::pickDown || e.style == PluckingStyle::pickAlternate);
