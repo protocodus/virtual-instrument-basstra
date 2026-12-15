@@ -436,6 +436,8 @@ private:
     // no other stroke or hand scatter changes when friction is disabled.
     static constexpr std::uint32_t glideSeed = 0x9E3779B1u;
     std::uint32_t glideHand = glideSeed;
+    static constexpr std::uint32_t muteSeed = 0xA5C3F127u;
+    std::uint32_t muteHand = muteSeed;
     double strokeForce(int velocity) noexcept;
     static constexpr std::uint32_t scatterSeed = 0x85EBCA6Bu;
     static constexpr std::uint32_t wobbleSeed = 0xC2B2AE35u;

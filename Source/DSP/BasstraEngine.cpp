@@ -638,6 +638,18 @@ void BasstraEngine::liftFromFret(int stringIndex, double kilogramsPerSecond, dou
     placeOnNeck(stringIndex);
 }
 
+void BasstraEngine::muteTouch(int stringIndex, double touchNewtons, double decaySeconds,
+                              std::uint32_t seed) noexcept
+{
+    if (stringIndex < 0 || stringIndex >= stringCount)
+        return;
+    if (touchNewtons > 0.0 && decaySeconds > 0.0)
+    {
+        strings[static_cast<size_t>(stringIndex)].muteTouch(touchNewtons, decaySeconds, seed);
+        quietSamples[static_cast<size_t>(stringIndex)] = 0;
+    }
+}
+
 void BasstraEngine::setMasterTune(double pitchRatio) noexcept
 {
     // Clamp finite master tuning within +/- 2 octaves; fall back to concert on non-finite.

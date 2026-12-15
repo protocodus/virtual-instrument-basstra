@@ -357,6 +357,9 @@ public:
                double skinNewtons = 0.0,
                double skinFollowSeconds = 0.0,
                std::uint32_t skinSeed = 1u) noexcept;
+    // Gentle warm right-hand pad touch when muting/stopping a ringing string
+    // (driven by BasstraControls::releaseNoise). Zero adds none.
+    void muteTouch(double touchNewtons, double decaySeconds, std::uint32_t seed = 1u) noexcept;
     // skinNewtons: the RMS of the rough force a fingertip's skin adds as it
     // drags on the string, from the stroke's start through its release and
     // then fading over skinFollowSeconds; skinSeed its own noise
@@ -773,6 +776,9 @@ private:
     float pickSkinPole = 0.0f;
     float pickSkinFloorPole = 0.0f;
     float pickSkinUnit = 1.0f;
+    float muteSkinPole = 0.0f;
+    float muteSkinFloorPole = 0.0f;
+    float muteSkinUnit = 1.0f;
     double pitchSnapOffset = 0.0;
     double pitchSnapDecay = 0.0;
 

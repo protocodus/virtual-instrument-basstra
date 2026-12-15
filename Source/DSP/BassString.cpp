@@ -221,6 +221,9 @@ constexpr double skinFloorHz = 100.0;
 // IDMT-SMT-Bass PS/PK between-partial attack energy in 1.5-4 kHz).
 constexpr double pickNoiseCornerHz = 1950.0;
 constexpr double pickNoiseFloorHz = 1200.0;
+// Warm low-mid pad touch band when a fingertip settles onto a ringing string to mute it.
+constexpr double muteNoiseCornerHz = 750.0;
+constexpr double muteNoiseFloorHz = 90.0;
 constexpr double fleshSlipMetres = 0.0013;
 constexpr double fleshGrainDepth = 0.006;
 // The fingertip that lets a fretted string up (setFingerEnd, leave) is not
@@ -661,6 +664,9 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     pickSkinPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * pickNoiseCornerHz / roughClockRate));
     pickSkinFloorPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * pickNoiseFloorHz / roughClockRate));
     pickSkinUnit = static_cast<float>(math::Sqrt(3.0 * (2.0 - pickSkinPole) / pickSkinPole));
+    muteSkinPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * muteNoiseCornerHz / roughClockRate));
+    muteSkinFloorPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * muteNoiseFloorHz / roughClockRate));
+    muteSkinUnit = static_cast<float>(math::Sqrt(3.0 * (2.0 - muteSkinPole) / muteSkinPole));
     skinPole = fingerSkinPole;
     skinSecondPole = 1.0f;
     skinFloorPole = fingerSkinFloorPole;
@@ -1949,6 +1955,26 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     startRelease(force, force - forceNewtons, releaseSeconds);
 }
 
+void BassString::muteTouch(double touchNewtons, double decaySeconds, std::uint32_t seed) noexcept
+{
+    if (!math::IsFinite(touchNewtons) || !math::IsFinite(decaySeconds)
+        || touchNewtons <= 0.0 || decaySeconds <= 0.0 || sampleRate <= 0.0)
+        return;
+    skinPole = muteSkinPole;
+    skinSecondPole = muteSkinPole;
+    skinFloorPole = muteSkinFloorPole;
+    skinUnit = muteSkinUnit;
+    skinVelocity = static_cast<float>(touchNewtons / (2.0 * characteristicImpedance));
+    skinEnvelope = 1.0f;
+    skinHold = 1;
+    skinFade = static_cast<float>(math::Exp(-1.0 / (math::Max(decaySeconds, 1e-4) * sampleRate)));
+    skinNoise = seed != 0u ? seed : 1u;
+    skinLow = skinLow2 = skinFloor = 0.0f;
+    skinClock = 0.0;
+    skinDraw = 0.0f;
+    skinDrawNext = shapedSkinDraw();
+}
+
 double BassString::restingDeflection(double forceNewtons, double atMetres) const noexcept
 {
     // A taut string under a point force stands as two straight lines from
@@ -2059,7 +2085,9 @@ float BassString::rubbing() noexcept
     // The flesh rides over each wrap in turn and adds skin roughness on a
     // fixed 96 kHz clock via ProtocodusDSP's StringRub.
     const float speed = rubSpeed;
-    const double textureGain = static_cast<double>(roughness) * speed / (speed + ridgeSpeed);
+    const double texRough = activeStringType == StringType::flatwound
+        ? 0.075 : static_cast<double>(roughness);
+    const double textureGain = texRough * speed / (speed + ridgeSpeed);
     const double surfaceScale = activeStringType == StringType::flatwound ? flatwoundRidgeScale : 1.0;
     return rubNewtons * rubOsc.Process(speed, spec->wrapMetres, ridgeGain * surfaceScale * speed, textureGain);
 }

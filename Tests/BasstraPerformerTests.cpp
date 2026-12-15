@@ -1317,9 +1317,9 @@ void testPalm()
               "the wheel's palm reaches past the recorded basses' mutes both ways");
     }
 
-    // Default Pick position (0.170 m, where soft v20 reaches +35 mm to 0.205 m)
+    // Default Pick position (where soft v20 reaches +35 mm)
     // still damps every string coherently, rises with pressure and spans both mutes.
-    constexpr double defaultPickMetres = 0.170;
+    constexpr double defaultPickMetres = basstra::BasstraControls {}.pickMetres;
     double defLight = 1e9, defHeavy = 0.0;
     for (int s = 0; s < strings; ++s)
     {
@@ -1330,8 +1330,8 @@ void testPalm()
     const double defL = addedDecay(28, 0, 1, 0.0, 0.2, 1.1, defaultPickMetres),
                  defM = addedDecay(28, 0, 1, 0.5, 0.2, 1.1, defaultPickMetres),
                  defH = addedDecay(28, 0, 1, 1.0, 0.2, 1.1, defaultPickMetres);
-    std::printf("default 170 mm palm: light p3 %.2f..%.2f dB/s (ratio %.2f), E1 p1 %.2f/%.2f/%.2f\n",
-                defLight, defHeavy, defHeavy / defLight, defL, defM, defH);
+    std::printf("default %.0f mm palm: light p3 %.2f..%.2f dB/s (ratio %.2f), E1 p1 %.2f/%.2f/%.2f\n",
+                1e3 * defaultPickMetres, defLight, defHeavy, defHeavy / defLight, defL, defM, defH);
     check(defLight > 0.0 && defHeavy < 1.45 * defLight && defL < defM && defM < defH,
           "a light palm damps coherently and strengthens with pressure at the default pick position");
     for (const Mute m : {Mute {43, 2, 6.2, 14.1}, Mute {45, 1, 9.7, 26.5}})
@@ -4726,7 +4726,8 @@ void testVelocityReach()
         const auto soft = firstPluck(openNote[s], 40, s, false), hard = firstPluck(openNote[s], 115, s, false);
         std::printf("string %d: v40 plucked at %.1f mm, H1 share %.2f dB; v115 at %.1f mm, %.2f dB\n", s,
                     1e3 * soft.first, soft.second, 1e3 * hard.first, hard.second);
-        nearer = nearer && std::abs(soft.first - 0.205) < 1e-9 && hard.first < 0.170;
+        const double defPick = basstra::BasstraControls {}.pickMetres;
+        nearer = nearer && std::abs(soft.first - (defPick + 0.035)) < 1e-9 && hard.first < defPick;
         rounder = rounder && soft.second > hard.second + 1.0;
     }
     check(nearer, "a soft stroke plucks 35 mm nearer the neck, a hard one nearer the bridge");
@@ -4868,6 +4869,108 @@ void testFlatwoundControl()
     check(worstStep < 1.0, "stringType changed mid-note does not click");
 }
 
+// Under full Life and Release noise, no stochastic variation in force, pluck
+// position, plane tilt or skin/contact noise may starve a note's fundamental.
+void testFundamentalFloorUnderLife()
+{
+    struct Case
+    {
+        int keyswitch;
+        BassString::StringType stringType;
+        const char* name;
+    };
+    const std::array<Case, 3> cases {{
+        {fingerKey, BassString::StringType::roundwound, "fingers round"},
+        {fingerKey, BassString::StringType::flatwound, "fingers flat"},
+        {pickAlternateKey, BassString::StringType::roundwound, "pick round"},
+    }};
+    constexpr int reps = 16;
+    double worstMedShift05 = 0.0, worstMedShift10 = 0.0;
+    double worstStrokeDrop05 = 0.0, worstStrokeDrop10 = 0.0;
+    double worstRawDrop05 = 0.0, worstRawDrop10 = 0.0;
+    double minBarkSd05 = 1e9;
+    struct Eval
+    {
+        std::vector<double> h1;
+        double med = 0.0;
+        double mn = 0.0;
+        double barkSd = 0.0;
+    };
+    for (const auto& sc : cases)
+    {
+        for (int s = 0; s < strings; ++s)
+        {
+            const int note = openNote[s];
+            const double f0 = hzOf(note);
+            auto evalLife = [&](double life) {
+                auto p = makePerformer();
+                auto c = p->controls();
+                c.life = life;
+                c.releaseNoise = 1.0;
+                c.stringType = sc.stringType;
+                p->setControls(c);
+                p->noteOn(0, sc.keyswitch, 100);
+                Eval out;
+                std::vector<double> bark;
+                for (int r = 0; r < reps; ++r)
+                {
+                    p->noteOn(s, note, 85, s);
+                    const auto held = render(*p, 0.36);
+                    p->noteOff(s, note);
+                    render(*p, 0.08);
+                    if (r > 0)
+                    {
+                        const double f = level(held, 0.03, 0.30, f0);
+                        out.h1.push_back(f);
+                        bark.push_back(levelBetween(held, 0.02, 0.20, 800.0, 2500.0)
+                                       - levelBetween(held, 0.02, 0.20, 35.0, 16000.0));
+                    }
+                }
+                auto sorted = out.h1;
+                std::sort(sorted.begin(), sorted.end());
+                out.med = sorted[sorted.size() / 2];
+                out.mn = sorted.front();
+                double bm = 0.0, bs = 0.0;
+                for (double v : bark)
+                    bm += v / static_cast<double>(bark.size());
+                for (double v : bark)
+                    bs += (v - bm) * (v - bm) / static_cast<double>(bark.size() - 1);
+                out.barkSd = std::sqrt(bs);
+                return out;
+            };
+            const auto l0 = evalLife(0.0), l05 = evalLife(0.5), l10 = evalLife(1.0);
+            auto summarizeMatched = [&](const Eval& l, double& worstMed, double& worstStroke, double& worstRaw) {
+                std::vector<double> matched(l.h1.size());
+                for (size_t i = 0; i < l.h1.size(); ++i)
+                    matched[i] = l.h1[i] - l0.h1[i];
+                std::sort(matched.begin(), matched.end());
+                const double medMatched = matched[matched.size() / 2];
+                const double minMatched = matched.front();
+                if (std::abs(medMatched) > std::abs(worstMed))
+                    worstMed = medMatched;
+                worstStroke = std::min(worstStroke, minMatched);
+                worstRaw = std::min(worstRaw, l.mn - l0.med);
+            };
+            summarizeMatched(l05, worstMedShift05, worstStrokeDrop05, worstRawDrop05);
+            summarizeMatched(l10, worstMedShift10, worstStrokeDrop10, worstRawDrop10);
+            minBarkSd05 = std::min(minBarkSd05, l05.barkSd);
+        }
+    }
+    std::printf("fundamental floor under Life+ReleaseNoise: matched median delta %.2f dB (0.5) / %.2f dB (1.0), "
+                "worst matched stroke drop %.2f dB (0.5) / %.2f dB (1.0), "
+                "worst raw vs L0 median %.2f dB (0.5) / %.2f dB (1.0), min 0.8-2.5k SD %.2f dB\n",
+                worstMedShift05, worstMedShift10, worstStrokeDrop05, worstStrokeDrop10,
+                worstRawDrop05, worstRawDrop10, minBarkSd05);
+    check(std::abs(worstMedShift05) < 1.3 && std::abs(worstMedShift10) < 1.5,
+          "Life and release noise keep median fundamental strength across all styles and strings");
+    check(worstStrokeDrop05 > -3.2 && worstStrokeDrop10 > -3.5,
+          "no single stroke loses its fundamental relative to its own Life=0 baseline");
+    check(worstRawDrop05 > -4.0 && worstRawDrop10 > -4.3,
+          "no single stroke drops deeply below the Life=0 median across alternating strokes");
+    check(minBarkSd05 > 0.6,
+          "natural timbral variation stays intact alongside the fundamental floor");
+}
+
 } // namespace
 
 int main()
@@ -4945,6 +5048,7 @@ int main()
     testVelocityReach();
     testArticulationTiming();
     testFlatwoundControl();
+    testFundamentalFloorUnderLife();
     if (failures == 0)
         std::printf("BasstraPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

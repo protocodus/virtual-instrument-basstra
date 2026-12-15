@@ -67,6 +67,7 @@ public:
     // setFret the flesh, of this resistance in kg/s, ends the string there.
     void liftFromFret(int stringIndex, double kilogramsPerSecond, double chatterMetres = 0.0,
                       double chatterSeconds = 0.0) noexcept;
+    void muteTouch(int stringIndex, double touchNewtons, double decaySeconds, std::uint32_t seed = 1u) noexcept;
     // How far a fretting finger stretches a string (BasstraEngine.cpp has the
     // measurement).
     static const double fretPressMetres;

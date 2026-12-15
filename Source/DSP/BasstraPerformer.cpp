@@ -313,8 +313,8 @@ constexpr double heldReleaseGrain = 0.15;
 // 3.5.1 the skin drags at 0.0024, 16 dB under the fit and under both
 // sessions in every band: a candidate 10 dB under it, then half of that
 // on the owner's ask, chosen by ear (Docs/decisions.md).
-constexpr double skinDragShare = 0.0024;
-constexpr double skinFollowSeconds = 0.030;
+constexpr double skinDragShare = 0.0040;
+constexpr double skinFollowSeconds = 0.016;
 // Short stochastic plectrum-on-winding contact scrape burst (zero-mean
 // 1.1-4.5 kHz bandpass, clears within ~20 ms so sustain stays clean).
 constexpr double pickContactShare = 0.135;
@@ -474,6 +474,9 @@ constexpr double steadyLift = 2.0;
 // reference force, but allow a clean lift, as requested 2026-12-12.
 constexpr double releaseBrushMetres = 0.0025;
 constexpr double releaseBrushNewtons = 0.056;
+// Soft right-hand pad touch when muting a note (scaled by releaseNoise).
+constexpr double muteTouchShare = 0.010;
+constexpr double muteTouchSeconds = 0.008;
 // At ordinary Life a brush or glide on about one in three lifts leaves
 // most lifts clear. This is a playing estimate. At Rack Init the mixed
 // run in testIncidentalFretNoise brushes 13 times in 36 instead of
@@ -1011,6 +1014,7 @@ void BasstraPerformer::reset() noexcept
     grain = grainSeed;
     skin = skinSeed;
     glideHand = glideSeed;
+    muteHand = muteSeed;
     strokePick = 0.0;
     steadyStroke = true;
     lastStroke = -1000000;
@@ -1046,7 +1050,7 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
     current.circuit.bass = controls.circuit.bass == BassCircuit::Bass::j
         ? BassCircuit::Bass::j : BassCircuit::Bass::p;
     current.pickMetres = math::IsFinite(controls.pickMetres)
-        ? clamp(controls.pickMetres, 0.025, maximumPluckMetres) : 0.170;
+        ? clamp(controls.pickMetres, 0.025, maximumPluckMetres) : BasstraControls {}.pickMetres;
     current.pick = math::IsFinite(controls.pick) ? clamp(controls.pick, 0.0, 1.0) : 0.5;
     current.strumSeconds = math::IsFinite(controls.strumSeconds)
         ? clamp(controls.strumSeconds, 0.0, 0.040) : 0.008;
@@ -1602,6 +1606,17 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
         pluckHandResting[static_cast<size_t>(s)] = true;
         placePluckingHand(s);
     }
+    muteHand ^= muteHand << 13;
+    muteHand ^= muteHand >> 17;
+    muteHand ^= muteHand << 5;
+    if (!damping && touch > 0.0)
+    {
+        // Soft low-mid pad settling onto the string to stop it (stronger on
+        // open strings where the plucking hand does all the muting).
+        const double openBoost = stopped == 0.0 ? 1.35 : 0.85;
+        guitar->muteTouch(s, muteTouchShare * ordinaryForce * touch * openBoost,
+                          muteTouchSeconds, muteHand);
+    }
     if (gliding && glideLength > 0)
     {
         st.shifting = true;
@@ -1765,7 +1780,11 @@ double BasstraPerformer::lifeDraw(double steady, double drawn) const noexcept
 
 double BasstraPerformer::strokeForce(int velocity) noexcept
 {
-    return velocityForce(velocity) * math::Exp(forceScatter * nextScatter());
+    // Keep natural human dynamic variation while flooring downward force dips
+    // so an unlucky draw never drops a bass fundamental out of the mix.
+    const double delta = forceScatter * nextScatter();
+    const double bounded = clamp(delta, -0.11, 0.14);
+    return velocityForce(velocity) * math::Exp(bounded);
 }
 
 void BasstraPerformer::pitchBend(int channel, double position) noexcept
@@ -2352,7 +2371,7 @@ void BasstraPerformer::startStroke() noexcept
     const bool rakingWindow = now - lastStroke
         < static_cast<std::int64_t>(0.75 * sampleRate);
     steadyStroke = lastStroke < 0;
-    strokePick = pickScatterMetres * nextScatter();
+    strokePick = clamp(pickScatterMetres * nextScatter(), -0.009, 0.012);
     const bool isPick = pluckStyle == PluckingStyle::pickDown || pluckStyle == PluckingStyle::pickAlternate;
     const bool palmDown = math::Max(wheel, wheelTarget) > 0.0;
     palmOffset = palmDown && !steadyStroke ? lifeShare() * palmScatter * normalDraw(press) : 0.0;
@@ -3049,7 +3068,11 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     else if (plainFinger && !deadOrDamp)
     {
         contactWidth = fingerPadMetres;
-        fleshShape = 0.55 * fingerRoll;
+        if (current.circuit.bass == BassCircuit::Bass::j)
+            fleshShape = 0.55 * fingerRoll;
+        else if (!naturalHarmonic && !e.steady && current.life > 0.0)
+            fleshShape = clamp((0.03 + 0.03 * fingerSide + 0.03 * zRelease)
+                               * (1.0 - dig * dig) * (lifeShare() + 0.5 * feel()), 0.0, 0.10);
     }
     else if (isThumb && !deadOrDamp)
         contactWidth = thumbPadMetres;
@@ -3120,8 +3143,11 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             slapPop.attackPitchSnapDecaySeconds = 0.022;
         }
     }
+    const bool opposed = nextTiltOpposed();
     if (!e.steady && !isSlap && !isPop && !deadOrDamp && current.life > 0.0)
-        slapPop.topPlaneScale = clamp(1.0 + 0.35 * zTilt, 0.45, 1.55);
+        slapPop.topPlaneScale = opposed
+            ? clamp(0.42 + 0.12 * zTilt, 0.25, 0.58)
+            : clamp(0.88 + 0.15 * zTilt, 0.65, 1.08);
     // The fingertip's and the thumb's skin dragging on the string
     // (skinDragShare), each stroke its own; none from a pick, a slap or a pop.
     skin ^= skin << 13;
@@ -3131,8 +3157,10 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     double followSeconds = skinFollowSeconds;
     if ((plainFinger || isThumb) && !isSlap && !isPop)
     {
+        const double skinGrain = !e.steady ? clamp(math::Exp(0.32 * zGrain), 0.55, 1.80) : 1.0;
+        const double skinPressure = math::Pow(clamp(force / ordinaryForce, 0.35, 1.8), 0.55);
         skinNewtons = current.life / BasstraControls::lifeDefault * skinDragShare
-            * (isThumb ? thumbSkinShare : 1.0) * force;
+            * (isThumb ? thumbSkinShare : 1.0) * skinGrain * skinPressure * force;
     }
     else if (isPick && !naturalHarmonic && current.life > 0.0)
     {
@@ -3141,7 +3169,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         followSeconds = pickContactFollowSeconds;
     }
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
-                  push * force / (2.0 * impedance(s)), nextTiltOpposed(),
+                  push * force / (2.0 * impedance(s)), opposed,
                   effectiveHeld,
                   contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain, slapPop,
                   skinNewtons, followSeconds, skin);

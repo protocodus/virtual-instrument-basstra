@@ -93,7 +93,7 @@ public:
         return {
             {"volume", 0, 1.0f},
             {"tone", 0, 1.0f},
-            {"pickMetres", 0, normRange(0.170, 0.025, 0.300)},
+            {"pickMetres", 0, normRange(basstra::BasstraControls {}.pickMetres, 0.025, 0.300)},
             {"pick", 0, 0.5f},
             {"strumSeconds", 0, normRange(0.008, 0.0, 0.040)},
             {"releaseNoise", 0, 0.5f},
