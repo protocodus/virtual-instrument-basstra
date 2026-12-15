@@ -581,7 +581,8 @@ private:
     double obstaclePluckDisp = 0.0;
     double obstacleLineShare = 0.0;
     double pressLine = 0.0;
-    // Cached Setup parameters so mid-note bend/vibrato does not re-Prepare().
+    // Cached Setup parameters so mid-note bend/vibrato updates parameters via
+    // UpdateParameters() without re-Prepare().
     double obstaclePreparedGap = 0.0;
     double obstaclePreparedStiffness = 0.0;
     double obstaclePreparedHuntCrossley = 0.0;

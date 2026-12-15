@@ -888,11 +888,12 @@ double clamp(double value, double low, double high) noexcept
 }
 
 // Calibrated Box-Muller standard normal draw from XorShift32Noise `rng`,
-// within 2.5 deviations (preserves the calibrated scatter/grain/fretHand
-// sequences validated by BasstraPerformerTests).
+// within 2.5 deviations (matches (state + 0.5) / 2^32 bit-for-bit to preserve
+// calibrated scatter/grain/fretHand/wobble/press sequences).
 double normalDraw(math::XorShift32Noise& rng) noexcept
 {
-    const double a = rng.Unit(), b = rng.Unit();
+    const double a = (static_cast<double>(rng.Next()) + 0.5) * 0x1.0p-32;
+    const double b = (static_cast<double>(rng.Next()) + 0.5) * 0x1.0p-32;
     return clamp(math::Sqrt(-2.0 * math::Log(a)) * math::Cos(2.0 * pi * b), -2.5, 2.5);
 }
 
@@ -988,7 +989,7 @@ void BasstraPerformer::reset() noexcept
     vibratoCycleHz = vibratoRateHz();
     vibratoCycleDepth = 1.0;
     vibratoHold = 0;
-    wobble = math::Random(wobbleSeed);
+    wobble.Seed(wobbleSeed);
     pedal = false;
     damping = false;
     popping = false;
@@ -1001,7 +1002,7 @@ void BasstraPerformer::reset() noexcept
     lastStrokeRaked = false;
     tilt.Seed(tiltSeed);
     scatter.Seed(scatterSeed);
-    press = math::Random(pressSeed);
+    press.Seed(pressSeed);
     fretHand.Seed(fretHandSeed);
     playerHand.Seed(playerHandSeed);
     grain.Seed(grainSeed);
@@ -2362,7 +2363,7 @@ void BasstraPerformer::startStroke() noexcept
     strokePick = clamp(pickScatterMetres * nextScatter(), -0.009, 0.012);
     const bool isPick = pluckStyle == PluckingStyle::pickDown || pluckStyle == PluckingStyle::pickAlternate;
     const bool palmDown = math::Max(wheel, wheelTarget) > 0.0;
-    palmOffset = palmDown && !steadyStroke ? lifeShare() * palmScatter * press.BoundedGaussian(2.5) : 0.0;
+    palmOffset = palmDown && !steadyStroke ? lifeShare() * palmScatter * normalDraw(press) : 0.0;
     if (palmDown)
         applyPalm();
     // The stroke keys are the pick's: the fingers pluck a chord from its
@@ -3270,8 +3271,8 @@ void BasstraPerformer::startVibrato() noexcept
             }
     vibratoPhase = 0.0;
     vibratoHold = static_cast<std::int64_t>(vibratoDelayScaledSeconds() * sampleRate);
-    vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * wobble.BoundedGaussian(2.5));
-    vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * wobble.BoundedGaussian(2.5));
+    vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * normalDraw(wobble));
+    vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * normalDraw(wobble));
 }
 
 void BasstraPerformer::controlUpdate() noexcept
@@ -3293,8 +3294,8 @@ void BasstraPerformer::controlUpdate() noexcept
         if (vibratoPhase > 2.0 * pi)
         {
             vibratoPhase -= 2.0 * pi;
-            vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * wobble.BoundedGaussian(2.5));
-            vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * wobble.BoundedGaussian(2.5));
+            vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * normalDraw(wobble));
+            vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * normalDraw(wobble));
         }
     }
     double rock = 0.0;

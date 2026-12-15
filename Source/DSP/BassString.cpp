@@ -1013,15 +1013,15 @@ void BassString::placeObstacle() noexcept
         // At the crown the swing is the lever times that on the
         // readable rail. Express the contact in rail coordinates.
         obstacleGap = obstacleClearance / obstacleLever;
-        const bool silent = !(isDriven() || historySquares > 1e-15);
         const bool needPrepare = !fretObstacle.Enabled()
-            || obstaclePreparedRate != sampleRate
+            || obstaclePreparedRate != sampleRate;
+        const bool needUpdate = needPrepare
+            || obstaclePreparedGap != obstacleGap
             || obstaclePreparedStiffness != obstacleStiffness
             || obstaclePreparedHuntCrossley != obstacleHuntCrossley
-            || (silent && (obstaclePreparedGap != obstacleGap
-                           || obstaclePreparedLever != obstacleLever
-                           || obstaclePreparedImpedance != characteristicImpedance));
-        if (needPrepare)
+            || obstaclePreparedLever != obstacleLever
+            || obstaclePreparedImpedance != characteristicImpedance;
+        if (needUpdate)
         {
             const double l = obstacleLever;
             protocodus::dsp::physics::UnilateralFretObstacle::Setup setup {};
@@ -1032,7 +1032,10 @@ void BassString::placeObstacle() noexcept
             setup.huntCrossley = obstacleHuntCrossley * l;
             setup.grazeMeters = crownGrazeMetres / l;
             setup.leakHz = 5.0;
-            fretObstacle.Prepare(setup);
+            if (needPrepare)
+                fretObstacle.Prepare(setup);
+            else
+                fretObstacle.UpdateParameters(setup);
             obstaclePreparedGap = obstacleGap;
             obstaclePreparedStiffness = obstacleStiffness;
             obstaclePreparedHuntCrossley = obstacleHuntCrossley;
@@ -2655,15 +2658,11 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
                 returningPop = false;
         }
         obstaclePluckDisp *= leak;
-        const double clearanceScale = obstaclePreparedGap > 0.0
-            ? obstacleGap / obstaclePreparedGap
-            : 1.0;
-        double effClearanceScale = clearanceScale;
+        double clearanceScale = 1.0;
         double stiffnessBoost = 0.0;
         if (slapImpactEnv > 0.0)
         {
-            effClearanceScale = clearanceScale * (1.0 + (slapFretClearanceScale - 1.0) * slapImpactEnv);
-            effClearanceScale = math::Max(0.05 * clearanceScale, effClearanceScale);
+            clearanceScale = math::Max(0.05, 1.0 + (slapFretClearanceScale - 1.0) * slapImpactEnv);
             const double l3 = obstacleLever * obstacleLever * obstacleLever;
             stiffnessBoost = slapFretStiffnessBoost * slapImpactEnv * l3;
             if (!returningPop)
@@ -2677,7 +2676,7 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         }
         const bool wasInContact = fretObstacle.InContact();
         const float dv = static_cast<float>(
-            fretObstacle.Step(v, effClearanceScale, stiffnessBoost, pressLine - obstaclePluckDisp));
+            fretObstacle.Step(v, clearanceScale, stiffnessBoost, pressLine - obstaclePluckDisp));
         if (dv != 0.0f)
         {
             if (impactWindow > 0 && (armedMid > 0.0 || armedHigh > 0.0))

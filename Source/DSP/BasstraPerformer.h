@@ -5,7 +5,6 @@
 #include "OutputStage.h"
 
 #include "ProtocodusDSP/Control/Smoother.h"
-#include "ProtocodusDSP/Math/Random.h"
 #include "ProtocodusDSP/Math/RandomBits.h"
 
 #include <array>
@@ -515,14 +514,14 @@ private:
     double vibratoCycleHz = 0.0;   // this cycle's rate and depth
     double vibratoCycleDepth = 1.0;
     std::int64_t vibratoHold = 0;  // samples before the hand starts to rock
-    protocodus::dsp::math::Random wobble {wobbleSeed}; // the rocking hand's scatter
+    protocodus::dsp::math::XorShift32Noise wobble {wobbleSeed}; // the rocking hand's scatter
     void startVibrato() noexcept;
     bool pedal = false;
     double hand = 2.0;
     bool nextStrokeUp = false;
     protocodus::dsp::math::XorShift32Noise tilt {tiltSeed}; // the picking hand's tilt from stroke to stroke
     protocodus::dsp::math::XorShift32Noise scatter {scatterSeed}; // and its place and push
-    protocodus::dsp::math::Random press {pressSeed};     // and the palm's from stroke to stroke
+    protocodus::dsp::math::XorShift32Noise press {pressSeed};     // and the palm's from stroke to stroke
     protocodus::dsp::math::XorShift32Noise fretHand {fretHandSeed}; // and the fretting hand's
     double strokePick = 0.0;    // this stroke's pick offset from the control
     bool steadyStroke = true;   // the first stroke after a reset
