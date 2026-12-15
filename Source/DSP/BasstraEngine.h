@@ -88,6 +88,10 @@ public:
     // every string, a ringing one within a control period, in tune.
     void setStringAge(double age) noexcept;
     double stringAge() const noexcept { return strings[0].stringAge(); }
+    // Roundwound vs flatwound string voicing (BassString::setStringType):
+    // every string, a ringing one within a control period, in tune.
+    void setStringType(BassString::StringType type) noexcept;
+    BassString::StringType stringType() const noexcept { return strings[0].stringType(); }
     // BassString::fretMetres: from the string's saddle to where `fret`
     // stops it, the nut at fret 0, metres.
     double fretMetres(int stringIndex, double fret) const noexcept;

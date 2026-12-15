@@ -168,7 +168,16 @@ public:
         // string age 1 (setStringAge); 0 for a plain string.
         double wornWrapLoss = 0.0;
     };
+    enum class StringType : std::uint8_t
+    {
+        roundwound = 0,
+        flatwound = 1
+    };
     static const Construction& construction(int stringIndex) noexcept;
+    // Worn roundwound damping gains on the 8th-harmonic and high targets at
+    // string age 1 (designLoss / testLossDesign).
+    static constexpr double wornEighthDampingGain = 0.65;
+    static constexpr double wornHighDampingGain = 1.25;
 
     // A string run faster than its host (BasstraEngine) takes its tuning
     // updates every updateSamples of its own.
@@ -208,6 +217,10 @@ public:
     // every string's tuning within a control period.
     void setStringAge(double age) noexcept;
     double stringAge() const noexcept { return age; }
+    // Roundwound (default) vs flatwound ribbon-wrap string voicing
+    // (BassString.cpp). A sounding string follows at the next setTuning.
+    void setStringType(StringType type) noexcept;
+    StringType stringType() const noexcept { return activeStringType; }
     // The loop filter's loss over one round trip at hz, dB (positive a
     // loss): the pole-zero through the table's three decays, and the wraps'
     // lowpass on its own. Read by the tests against the table.
@@ -508,9 +521,12 @@ private:
     // per-second share scaled to the current trip's time.
     void designLoss(double share) noexcept;
     double designedLossShare = -1.0;
-    // setStringAge's age, and the age the loop filter was last designed at.
+    // setStringAge's age and setStringType's voicing, plus the values the loop
+    // filter was last designed at.
     double age = 0.0;
     double designedStringAge = 0.0;
+    StringType activeStringType = StringType::roundwound;
+    StringType designedStringType = StringType::roundwound;
     protocodus::dsp::filters::WaveguideLoss loss {};
     protocodus::dsp::filters::WaveguideFret<4, protocodus::dsp::filters::WrapBypass::Track> fretFilter4 {};
     protocodus::dsp::filters::WaveguideFret<dispersionSections, protocodus::dsp::filters::WrapBypass::Track> fretFilter8 {};
@@ -738,13 +754,25 @@ private:
     {
         skinLow += skinPole * (nextSkinDraw() - skinLow);
         skinFloor += skinFloorPole * (skinLow - skinFloor);
-        return skinLow - skinFloor;
+        const float band = skinLow - skinFloor;
+        if (skinSecondPole >= 1.0f)
+            return band;
+        skinLow2 += skinSecondPole * (band - skinLow2);
+        return skinLow2;
     }
     float skinLow = 0.0f;
+    float skinLow2 = 0.0f;
     float skinFloor = 0.0f;
     float skinPole = 0.0f;
+    float skinSecondPole = 1.0f;
     float skinFloorPole = 0.0f;
     float skinUnit = 1.0f;
+    float fingerSkinPole = 0.0f;
+    float fingerSkinFloorPole = 0.0f;
+    float fingerSkinUnit = 1.0f;
+    float pickSkinPole = 0.0f;
+    float pickSkinFloorPole = 0.0f;
+    float pickSkinUnit = 1.0f;
     double pitchSnapOffset = 0.0;
     double pitchSnapDecay = 0.0;
 

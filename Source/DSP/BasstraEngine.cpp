@@ -413,10 +413,13 @@ void BasstraEngine::setOversampling(int factor) noexcept
         return;
     const BassCircuit::Controls savedControls = circuit.controls();
     const double savedAge = stringAge();
+    const BassString::StringType savedStringType = stringType();
     prepare(hostSampleRate);
     setControls(savedControls);
     if (savedAge != 0.0)
         setStringAge(savedAge);
+    if (savedStringType != BassString::StringType::roundwound)
+        setStringType(savedStringType);
 }
 
 void BasstraEngine::prepare(double sampleRate) noexcept
@@ -657,6 +660,17 @@ void BasstraEngine::setStringAge(double age) noexcept
     bridgeMoved = true; // restates every string's tuning, which redesigns its loss
 }
 
+void BasstraEngine::setStringType(BassString::StringType type) noexcept
+{
+    const BassString::StringType safe = type == BassString::StringType::flatwound
+        ? BassString::StringType::flatwound : BassString::StringType::roundwound;
+    if (safe == strings[0].stringType())
+        return;
+    for (BassString& string : strings)
+        string.setStringType(safe);
+    bridgeMoved = true; // restates every string's tuning, which redesigns loss and dispersion
+}
+
 void BasstraEngine::setBend(int stringIndex, double pitchRatio) noexcept
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
@@ -760,7 +774,7 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
     // coils, which read the string's distance from their poles, take it
     // here: the string under them already stands that far aside.
     const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
-    const double topSign = (opposedPlanes ? -1.0 : 1.0) * math::Clamp(slapPop.topPlaneScale, 0.0, 1.0);
+    const double topSign = (opposedPlanes ? -1.0 : 1.0) * math::Clamp(slapPop.topPlaneScale, 0.0, 1.6);
     for (int c = 0; c < activeCoils; ++c)
     {
         const double rest = string.restingDeflection(held, coilMetres(stringIndex, c, circuit.controls().bass))

@@ -11,6 +11,13 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.12.0 — 2026-12-14 — Flatwound voicing, bass two-plane beating & low-B stiffness
+
+- **Flatwound string voicing (`BassString::StringType::flatwound`).** Exposes `BasstraControls::stringType` (`roundwound` default, unchanged to the bit, or `flatwound`) modelling ribbon-wrap inter-wrap midrange/treble damping, ~1.5× bending stiffness, and smooth ground-surface wrap-ridge excitation (~16.5 dB quieter scrape/rub; Pakarinen, Penttinen and Bank, JASA 2007).
+- **Bass-measured two-plane sustain modulation.** Replaces the Stratocaster's `0.66 mm` `inPlaneShortening` with `1.02 mm` measured via Pate–Le Carrou–Fabre two-component fits on IDMT-SMT-Bass (`PS/FS`, partials 1–4, `n = 114`, median beat `0.54 Hz`, `1.87 s` period), bringing sustain partial beating into IDMT-SMT-Bass's range.
+- **Physical slackened low-B stiffness (`MIDI 23–27`).** Scales `stiffnessNow` as `2^(|fret| / 6)` below the nut so slackening tension increases inharmonicity `B` physically rather than dropping it.
+- **Midrange-balanced `stringAge` damping.** Worn roundwounds (`stringAge > 0`) now damp `t60EighthHarmonic` and `t60High` alongside `wornWrapLoss` so aging rounds off `300–2500 Hz` as well as `> 2.5 kHz`.
+
 ### 3.11.0 — 2026-12-13 — Recording outputs
 
 Optional pre-fader DI, amp and stereo cabinet feeds plus the individual
@@ -225,8 +232,8 @@ Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#h
   were not measured. The hardest notes can brighten more rapidly than
   that recording in the 0.8–2.5 kHz range. See the
   [velocity comparison](Docs/validation/fender-2026-12-12.md).
-- **P and J only, presets & demos to come.** Future instruments and voices: the Active and Short basses, a 1970s J's bridge coil (about 1 cm nearer the bridge), five strings (MIDI 17 solo reserved), fretless, flatwound string sets, factory presets and README audio demos (`audio` tier).
-- **The sustain moves less than a recorded bass's.** Partials 1 to 8 wobble 1.3 to 1.4 dB about their decay against the recordings' 1.7 to 2.2 (`Tools/measure_life.py`). The two planes' split is the Stratocaster's (0.66 mm), 7.6e-4 of each partial's frequency, which beats a low note's first partials over tens of seconds, slower than the 2.7 s measured.
+- **P and J only, presets & demos to come.** Future instruments and voices: the Active and Short basses, a 1970s J's bridge coil (about 1 cm nearer the bridge), a true five-string low-B construction (MIDI 17 solo reserved), fretless, factory presets and README audio demos (`audio` tier).
+- **The sustain moves less than some recorded basses.** Two-plane beating now follows IDMT-SMT-Bass's `1.02 mm` shortfall (`0.54 Hz`, `1.87 s` period, `n = 114` `k = 1..4` fits), though equal-plane decay ratios and stationary finger/bridge coupling leave high-frequency wobble and micro-wander quieter than some live performances (`Tools/measure_life.py`).
 - **The attack is cleaner than a recorded bass's above 4.5 kHz.** Between the partials in a note's first 100 ms, read against the note itself (`Tools/measure_life.py`), the owner's training set (Rick C and D, MDM 062, Low Fat) holds −20 to −24 dB of the note's 0.8–2 kHz and −8 to −22 dB of its 2–4 kHz, and the Zenodo Precision sessions −19 to −21 and −9 to −13; Basstra held −38 to −40 and −25 to −43, and with the fingertip's skin noise −25 to −29 and −21 to −22. Read in absolute bands under the note's 40–800 Hz, the skin noise puts it between the two Precision sessions up to 4.5 kHz and 8 to 12 dB under them above, which may be those recordings' own floor or the strings' stiffness above about 600 Hz (below). Those readings are 3.4.0's fit: since 3.5.1 the skin drags 16 dB under it, under both sessions in every band, at the owner's ask for a very subtle noise.
 - **Upper partials on the low strings.** The open E uses eight first-order
   dispersion sections and the other strings use four. Their fit covers the
@@ -250,7 +257,7 @@ Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#h
   - the palm mute's fit, the slide and bend timing, vibrato, the fretting finger's noises and the scatter of every hand gesture (all fitted on IDMT-SMT-Guitar's Stratocaster);
   - the plucking hand's rest on a released open string (the Strat palm's lightest rest).
 - **Estimates, with their reasoning beside the code:**
-  - the wraps' size (0.53 to 0.17 mm); the wraps' own lowpass stays off on a fresh set until a set's top is read string by string, and String age's worn set (400, 250, 80 and 40 dB/s at 2.8 kHz on the E, A, D and G) is voiced between Eksternal II's worn E and A and Sound On Sound's fresh set; its one-pole law takes 2.5–16 kHz first and leaves 500 Hz–2.5 kHz mostly standing, the reverse of what Eksternal II's E shows;
+  - the wraps' size (0.53 to 0.17 mm); the wraps' own lowpass stays off on a fresh roundwound set until a set's top is read string by string, and both `StringType::flatwound` and `String age` (`stringAge > 0`, adding midrange/high damping alongside `wornWrapLoss`) remain estimates voiced against open corpora until measured string by string;
   - the pickup's window along the string beyond its pole's width (the field's fringe);
   - the neck's twist along its length: under each string the second bending's pair is Fleischer's reading at the nut, and its twisting share is taken to fall in a straight line to nothing at the 16th fret, where the body holds the neck; he read the frets on the centre line only;
   - the neck's upper resonance (433 Hz, Q 12, 4.5 ms/kg at frets 1 to 12, falling to 0.07 of that by the 16th, none at the nut): its height is set where the 12th fret's 3rd partial decays as the Zenodo Precisions' do, and its shape along the neck is not known. The third bending Fleischer drew at 295 to 300 Hz is left out: his curves stop at 275 Hz, his nut readings bound it under 0.7 ms/kg there, and at 3.0 ms/kg, about what a beam's modes would give it, the G's 7th fret fell 20 dB in 2 s against 16 without it;

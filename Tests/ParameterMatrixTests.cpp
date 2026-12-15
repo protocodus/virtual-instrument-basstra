@@ -59,6 +59,7 @@ enum ParamIndex : std::size_t
     kMic1Phase,
     kBass,
     kBridgeVolume,
+    kStringType,
     kParamCount
 };
 
@@ -132,6 +133,7 @@ public:
             {"mic1Phase", 2, 0.0f},
             {"bass", 2, 0.0f},
             {"bridgeVolume", 0, 1.0f},
+            {"stringType", 2, 0.0f},
         };
     }
 
@@ -213,6 +215,7 @@ public:
             case kMic1Phase: return controls.amp.mics[1].phaseInvert ? 1.0f : 0.0f;
             case kBass: return controls.circuit.bass == BassCircuit::Bass::j ? 1.0f : 0.0f;
             case kBridgeVolume: return static_cast<float>(controls.circuit.bridgeVolume);
+            case kStringType: return controls.stringType == BassString::StringType::flatwound ? 1.0f : 0.0f;
             default: return 0.0f;
         }
     }
@@ -263,6 +266,10 @@ public:
             case kMic1Phase: controls.amp.mics[1].phaseInvert = n >= 0.5f; break;
             case kBass: controls.circuit.bass = n >= 0.5f ? BassCircuit::Bass::j : BassCircuit::Bass::p; break;
             case kBridgeVolume: controls.circuit.bridgeVolume = fromRange(n, 0.0, 1.0); break;
+            case kStringType:
+                controls.stringType = n >= 0.5f ? BassString::StringType::flatwound
+                                                : BassString::StringType::roundwound;
+                break;
             default: break;
         }
         applyControls();

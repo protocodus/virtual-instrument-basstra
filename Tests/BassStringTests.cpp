@@ -1919,8 +1919,10 @@ void testPickApertureAndFleshCurve()
 
 // The loop filter meets the table at every rate (BassString::designLoss):
 // the pole-zero loses each string's fundamental, eighth-harmonic and top
-// decays, and the wraps' lowpass the fresh table's wrapLoss plus string age
-// times wornWrapLoss at wrapHz, within 0.1 dB/s, at the strings' rates from
+// decays (scaled at age > 0 by BassString::wornEighthDampingGain and
+// BassString::wornHighDampingGain for midrange-balanced wear), and the
+// wraps' lowpass the fresh table's wrapLoss plus string age times
+// wornWrapLoss at wrapHz, within 0.1 dB/s, at the strings' rates from
 // 44.1 to 192 kHz (88.2 and 176.4 are the engine's oversampled 44.1 and 88.2,
 // BasstraEngine), fresh and worn, open, fretted and slackened under the E.
 // Each is read off the designed filter at its design point and taken back
@@ -1942,8 +1944,10 @@ void testLossDesign()
                         return decibelsPerTrip * spec.openHz / share;
                     };
                     const double hz[3] = {spec.openHz, 8.0 * spec.openHz, std::min(spec.highHz, 0.45 * rate)};
-                    const double want[3] = {60.0 / spec.t60Fundamental, 60.0 / spec.t60EighthHarmonic,
-                                            60.0 / spec.t60High};
+                    const double want[3] = {
+                        60.0 / spec.t60Fundamental,
+                        (1.0 + BassString::wornEighthDampingGain * age) * 60.0 / spec.t60EighthHarmonic,
+                        (1.0 + BassString::wornHighDampingGain * age) * 60.0 / spec.t60High};
                     for (int k = 0; k < 3; ++k)
                         worst = std::max(worst, std::abs(perSecond(string->lossDecibelsPerTrip(hz[k])) - want[k]));
                     const double wraps = spec.wrapLoss + age * spec.wornWrapLoss;
@@ -2286,6 +2290,118 @@ void testNonFiniteAndInvalidSetters()
     check(recFinite && peak > 1e-4, "string recovers cleanly after invalid setter inputs");
 }
 
+// Slackening the E string below the nut (MIDI 23-27, fret = -5 .. -1) lowers
+// tension as 2^(fret / 6), so physical stiffness B grows as 2^(-fret / 6)
+// while keeping fundamental tuning within 0.5 cents at 48 and 192 kHz.
+void testSlackenedLowBInharmonicity()
+{
+    auto fitB = [](double rate, double fret) {
+        auto str = makeString(rate, 0, fret, bridgeMetres);
+        str->pluck(lightNewtons, pickMetres, 0.0002);
+        const auto y = run(*str, rate, 0.8);
+        const double fNom = equalTempered(openNotes[0] + static_cast<int>(fret));
+        const double f1 = peakFrequency(y, rate, 0.15, 0.6, fNom, 2.0);
+        const double fundCents = std::abs(cents(f1, fNom));
+        // Fit B from partials 2..8: (f_n / (n f_1))^2 = 1 + B (n^2 - 1) / (1 + B) -> B_eff ~ ((f_n / (n f_1))^2 - 1) / (n^2 - 1)
+        const double bExpect = BassString::construction(0).stiffness * std::pow(2.0, std::abs(fret) / 6.0);
+        double num = 0.0, den = 0.0;
+        for (int n : {2, 3, 4, 6, 7, 8})
+        {
+            const double guess = n * f1 * std::sqrt((1.0 + bExpect * n * n) / (1.0 + bExpect));
+            const double fn = peakFrequency(y, rate, 0.15, 0.6, guess, 4.0);
+            const double r = fn / (n * f1);
+            const double x = static_cast<double>(n * n - 1);
+            num += x * (r * r - 1.0);
+            den += x * x;
+        }
+        return std::pair<double, double> {fundCents, num / den};
+    };
+    const auto [c0_48, b0_48] = fitB(48000.0, 0.0);
+    const auto [cb_48, bb_48] = fitB(48000.0, -5.0);
+    const auto [cb_192, bb_192] = fitB(192000.0, -5.0);
+    std::printf("slackened B0 (fret -5): pitch err %.3f/%.3f c (48/192 kHz), B=%.2e vs E1 %.2e\n",
+                cb_48, cb_192, bb_48, b0_48);
+    check(c0_48 < 0.5 && cb_48 < 0.5 && cb_192 < 0.5,
+          "slackened B0 keeps fundamental tuning at 48 and 192 kHz");
+    check(bb_48 > b0_48 * 1.5 && bb_192 > b0_48 * 1.5,
+          "slackened B0 exhibits higher physical stiffness B than open E1");
+}
+
+// Flatwound ribbon-wrap voicing: faster 300-2500 Hz and 2.5-6 kHz decay,
+// higher stiffness B, quieter finger-rub squeaks, smooth mid-note toggling,
+// and pre-prepare() configuration across 44.1-192 kHz.
+void testFlatwound()
+{
+    const double rate = 48000.0;
+    bool darker = true, stiffer = true, finite = true;
+    for (int s = 0; s < BassString::stringCount; ++s)
+    {
+        auto rw = makeString(rate, s, 3.0, bridgeMetres, 0.0);
+        auto fw = std::make_unique<BassString>();
+        fw->setStringType(BassString::StringType::flatwound); // before prepare()
+        fw->prepare(rate, s);
+        fw->setTaps({bridgeMetres});
+        fw->setTuning(3.0, 1.0);
+        check(fw->stringType() == BassString::StringType::flatwound,
+              "setStringType before prepare() is preserved");
+
+        rw->pluck(lightNewtons, pickMetres, 0.0002);
+        fw->pluck(lightNewtons, pickMetres, 0.0002);
+        const auto yr = run(*rw, rate, 0.6);
+        const auto yf = run(*fw, rate, 0.6);
+        const double midDropR = bandDb(yr, rate, 300.0, 2500.0, 0.0, 0.06) - bandDb(yr, rate, 300.0, 2500.0, 0.15, 0.25);
+        const double midDropF = bandDb(yf, rate, 300.0, 2500.0, 0.0, 0.06) - bandDb(yf, rate, 300.0, 2500.0, 0.15, 0.25);
+        const double hiDropR = bandDb(yr, rate, 2500.0, 6000.0, 0.0, 0.06) - bandDb(yr, rate, 2500.0, 6000.0, 0.08, 0.14);
+        const double hiDropF = bandDb(yf, rate, 2500.0, 6000.0, 0.0, 0.06) - bandDb(yf, rate, 2500.0, 6000.0, 0.08, 0.14);
+        darker = darker && (midDropF > midDropR + 0.5) && (hiDropF > hiDropR + 1.0);
+
+        // Stiffness check via partial 6 stretch
+        const double f0 = equalTempered(openNotes[s] + 3);
+        const double f1r = peakFrequency(yr, rate, 0.1, 0.45, f0, 2.0);
+        const double f1f = peakFrequency(yf, rate, 0.1, 0.45, f0, 2.0);
+        const double bEst = BassString::construction(s).stiffness * std::pow(2.0, 3.0 / 6.0);
+        const double f6Guess = 6.0 * f0 * std::sqrt((1.0 + 1.25 * bEst * 36.0) / (1.0 + 1.25 * bEst));
+        const double p6r = peakFrequency(yr, rate, 0.1, 0.45, f6Guess, 8.0) / (6.0 * f1r);
+        const double p6f = peakFrequency(yf, rate, 0.1, 0.45, f6Guess, 8.0) / (6.0 * f1f);
+        stiffer = stiffer && (p6f > p6r);
+    }
+    check(darker, "flatwound strings damp 300-2500 Hz and 2.5-6 kHz faster than roundwounds");
+    check(stiffer, "flatwound interlocking ribbon wraps increase bending stiffness");
+
+    // Smooth finger rub check: flatwound squeaks quieter than roundwound
+    auto rubLevel = [&](BassString::StringType type) {
+        auto str = makeString(rate, 1, 5.0, bridgeMetres);
+        str->setStringType(type);
+        str->setTuning(5.0, 1.0);
+        str->rub(0.45, 0.35, 0.3);
+        const auto y = run(*str, rate, 0.2);
+        return bandDb(y, rate, 1000.0, 6000.0, 0.02, 0.15);
+    };
+    const double rubR = rubLevel(BassString::StringType::roundwound);
+    const double rubF = rubLevel(BassString::StringType::flatwound);
+    std::printf("flatwound rub 1-6 kHz: %.1f vs roundwound %.1f dB\n", rubF, rubR);
+    check(rubF < rubR - 10.0, "flatwound ground outer surface cuts finger-rub wrap squeaks");
+
+    // Mid-note toggling and multi-rate finiteness
+    for (double r : {44100.0, 48000.0, 96000.0, 192000.0})
+        for (int s = 0; s < BassString::stringCount; ++s)
+        {
+            auto str = makeString(r, s, 5.0, bridgeMetres);
+            str->pluck(1.5, pickMetres, 0.0002);
+            auto y = run(*str, r, 0.15);
+            str->setStringType(BassString::StringType::flatwound);
+            str->setTuning(5.0, 1.0);
+            const auto z1 = run(*str, r, 0.15);
+            str->setStringType(BassString::StringType::roundwound);
+            str->setTuning(5.0, 1.0);
+            const auto z2 = run(*str, r, 0.15);
+            y.insert(y.end(), z1.begin(), z1.end());
+            y.insert(y.end(), z2.begin(), z2.end());
+            finite = finite && clean(y);
+        }
+    check(finite, "flatwound mid-note toggling stays finite and subnormal-free across 44.1-192 kHz");
+}
+
 } // namespace
 
 int main()
@@ -2341,6 +2457,8 @@ int main()
     testPickApertureAndFleshCurve();
     testOpenJoinFade();
     testNonFiniteAndInvalidSetters();
+    testSlackenedLowBInharmonicity();
+    testFlatwound();
     if (failures == 0)
         std::printf("BassString: all checks passed\n");
     return failures == 0 ? 0 : 1;

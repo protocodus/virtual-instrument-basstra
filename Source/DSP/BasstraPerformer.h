@@ -48,6 +48,7 @@ struct BasstraControls
     double articulationTiming = 0.5; // normalized 0..1 (0.5 = 1.0x Free / 1/8 Sync)
     int oversampling = 1;         // 1 = 1x (default), 2 = 2x, 4 = 4x (syncs engine & amp stage)
     BassAmpSettings amp {};
+    BassString::StringType stringType = BassString::StringType::roundwound;
 
     bool operator==(const BasstraControls& o) const noexcept
     {
@@ -56,7 +57,7 @@ struct BasstraControls
             && life == o.life && outputDecibels == o.outputDecibels
             && lookahead == o.lookahead && stringAge == o.stringAge
             && timingSync == o.timingSync && articulationTiming == o.articulationTiming
-            && oversampling == o.oversampling && amp == o.amp;
+            && oversampling == o.oversampling && amp == o.amp && stringType == o.stringType;
     }
 };
 

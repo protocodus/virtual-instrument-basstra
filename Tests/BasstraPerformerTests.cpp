@@ -4784,6 +4784,90 @@ void testArticulationTiming()
           "Extreme articulation timing bounds remain physical");
 }
 
+void testFlatwoundControl()
+{
+    {
+        basstra::BasstraControls def;
+        check(def.stringType == BassString::StringType::roundwound,
+              "the strings default to roundwound");
+        const auto play = [](bool explicitRound) {
+            auto p = makePerformer();
+            if (explicitRound)
+            {
+                basstra::BasstraControls c;
+                c.stringType = BassString::StringType::roundwound;
+                p->setControls(c);
+            }
+            p->noteOn(0, 28, 90);
+            return render(*p, 0.4);
+        };
+        check(play(true) == play(false), "explicit roundwound matches default bit-identically");
+    }
+
+    double worstSpread = 0.0;
+    double flatTop = 0.0, roundTop = 0.0;
+    for (int t = 0; t < 2; ++t)
+    {
+        double lo = 1e9, hi = -1e9;
+        for (const double r : {44100.0, 48000.0, 96000.0, 192000.0})
+        {
+            auto p = std::make_unique<BasstraPerformer>();
+            p->prepare(r);
+            basstra::BasstraControls c;
+            c.stringType = t == 1 ? BassString::StringType::flatwound : BassString::StringType::roundwound;
+            p->setControls(c);
+            p->noteOn(0, 33, 80, 1);
+            std::vector<float> y(static_cast<size_t>(1.0 * r));
+            for (size_t done = 0; done < y.size(); done += 256)
+                p->render(y.data() + done, static_cast<int>(std::min<size_t>(256, y.size() - done)));
+            const double top = bandAt(y, r, 300.0, 2500.0, 0.20, 0.40) - rmsAt(y, r, 0.0, 1.0);
+            lo = std::min(lo, top);
+            hi = std::max(hi, top);
+            if (r == 48000.0)
+                (t == 1 ? flatTop : roundTop) = top;
+        }
+        worstSpread = std::max(worstSpread, hi - lo);
+    }
+    std::printf("flatwound: A1 300-2500 Hz 200-600 ms %.1f vs roundwound %.1f dB; 44.1-192 kHz spread %.2f dB\n",
+                flatTop, roundTop, worstSpread);
+    check(flatTop < roundTop - 1.5, "flatwound darkens 300-2500 Hz relative to roundwound");
+    check(worstSpread <= 1.0, "flatwound sounds consistent across 44.1-192 kHz host rates");
+
+    // Mid-note switching stays click-free, finite, and bounded.
+    double worstStep = -300.0;
+    for (const auto& [from, to] : {
+             std::pair<BassString::StringType, BassString::StringType> {
+                 BassString::StringType::roundwound, BassString::StringType::flatwound},
+             std::pair<BassString::StringType, BassString::StringType> {
+                 BassString::StringType::flatwound, BassString::StringType::roundwound}})
+    {
+        auto p = makePerformer();
+        basstra::BasstraControls c;
+        c.stringType = from;
+        p->setControls(c);
+        p->noteOn(0, 38, 100, 2);
+        auto y = render(*p, 0.3);
+        c.stringType = to;
+        p->setControls(c);
+        const auto z = render(*p, 0.2);
+        check(p->engine().stringType() == to, "stringType reaches the engine");
+        y.insert(y.end(), z.begin(), z.end());
+        const auto at = static_cast<size_t>(0.3 * rate);
+        const auto largestStep = [&](size_t a, size_t b) {
+            double m = 0.0;
+            for (size_t i = a + 1; i < b; ++i)
+                m = std::max(m, static_cast<double>(std::abs(y[i] - y[i - 1])));
+            return m;
+        };
+        worstStep = std::max(worstStep, 20.0 * std::log10(largestStep(at, at + 480) / largestStep(at - 2400, at)));
+        bool cleanOut = true;
+        for (float v : y)
+            cleanOut = cleanOut && std::isfinite(v) && (v == 0.0f || std::abs(v) >= 1.17549435e-38f);
+        check(cleanOut, "mid-note stringType toggle stays finite and subnormal-free");
+    }
+    check(worstStep < 1.0, "stringType changed mid-note does not click");
+}
+
 } // namespace
 
 int main()
@@ -4860,6 +4944,7 @@ int main()
     testStringAgeControl();
     testVelocityReach();
     testArticulationTiming();
+    testFlatwoundControl();
     if (failures == 0)
         std::printf("BasstraPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

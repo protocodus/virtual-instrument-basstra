@@ -259,7 +259,7 @@ constexpr double forceScatter = 0.10;
 // gaps). A finger or thumb holding the whole force has no grip or push to
 // vary (fingerHeldShare), so its release carries more of it: 0.15 where
 // the pick's grip and push carry 0.13 and 0.12 beside a release of 0.10.
-constexpr double releaseGrain = 0.10, gripGrain = 0.13, pushGrain = 0.12, wrapGrain = 0.22;
+constexpr double releaseGrain = 0.16, gripGrain = 0.18, pushGrain = 0.12, wrapGrain = 0.28;
 constexpr double heldReleaseGrain = 0.15;
 
 // Life (BasstraControls::life) scales every scatter above and below from
@@ -315,6 +315,10 @@ constexpr double heldReleaseGrain = 0.15;
 // on the owner's ask, chosen by ear (Docs/decisions.md).
 constexpr double skinDragShare = 0.0024;
 constexpr double skinFollowSeconds = 0.030;
+// Short stochastic plectrum-on-winding contact scrape burst (zero-mean
+// 1.1-4.5 kHz bandpass, clears within ~20 ms so sustain stays clean).
+constexpr double pickContactShare = 0.135;
+constexpr double pickContactFollowSeconds = 0.0065;
 // The thumb's broader, softer side drags less hard on the string.
 constexpr double thumbSkinShare = 0.7;
 // And the plucking fingers alternate (nextPluckFinger), index and middle,
@@ -1054,6 +1058,8 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
         ? clamp(controls.outputDecibels, -24.0, 12.0) : 0.0;
     current.stringAge = math::IsFinite(controls.stringAge)
         ? clamp(controls.stringAge, 0.0, 1.0) : 0.0;
+    current.stringType = controls.stringType == BassString::StringType::flatwound
+        ? BassString::StringType::flatwound : BassString::StringType::roundwound;
     current.timingSync = controls.timingSync;
     current.articulationTiming = math::IsFinite(controls.articulationTiming)
         ? clamp(controls.articulationTiming, 0.0, 1.0) : 0.5;
@@ -1062,6 +1068,7 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
     guitar->setOversampling(current.oversampling);
     guitar->setControls(current.circuit);
     guitar->setStringAge(current.stringAge);
+    guitar->setStringType(current.stringType);
     amp->setSettings(current.amp);
     current.amp = amp->settings();
     outputGain = math::Pow(10.0, current.outputDecibels / 20.0);
@@ -2877,7 +2884,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     const bool isSlap = e.style == PluckingStyle::slap && !isPop;
     // This stroke's own touch, after the first since a reset (strokeGrain),
     // and which finger plucks (fingerSplit).
-    double zRelease = 0.0, zGrip = 0.0, zPush = 0.0, zGrain = 0.0;
+    double zRelease = 0.0, zGrip = 0.0, zPush = 0.0, zGrain = 0.0, zTilt = 0.0;
     if (!e.steady)
     {
         const double spread = lifeShare() + feel();
@@ -2885,6 +2892,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         zGrip = spread * normalDraw(grain);
         zPush = spread * normalDraw(grain);
         zGrain = spread * normalDraw(grain);
+        zTilt = spread * normalDraw(grain);
     }
     const bool fingerStroke = !e.steady && e.style == PluckingStyle::fingers && !deadOrDamp && !isPop;
     const double fingerSide = fingerStroke ? (e.finger == 1 ? 1.0 : -1.0) : 0.0;
@@ -2959,7 +2967,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     // touch, not a harder stroke.
     const double keyForce = e.nominalForce > 0.0 ? e.nominalForce : math::Abs(e.force);
     const double dig = deadOrDamp || naturalHarmonic ? 0.0 : digIn(isThumb ? thumbForceShare * keyForce : keyForce);
-    double relSeconds = boundaryYield * (upstroke && isPick ? 0.92 : 1.0)
+    double relSeconds = boundaryYield * (upstroke && isPick ? 0.88 : 1.0)
         * releaseSeconds(s, force, deadOrDamp && !isPick && !isSlap && !isPop, e.style, isPop, dig);
     if (isThumb && !naturalHarmonic)
         // The thumb's broader, softer pad leaves 2.2 times as slowly as the
@@ -3027,13 +3035,16 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     const double wrapScrapeScale = isPick
         ? (bassScrapeShare + (1.0 - bassScrapeShare) * wheel * wheel)
             * (0.18 + 1.05 * current.pick) * (1.0 - 0.65 * wheel * wheel)
+            * math::Pow(clamp(force / ordinaryForce, 0.35, 2.2), 0.35)
+            * (upstroke ? 1.15 : 1.0)
+            * math::Exp(wrapGrain * zGrain)
         : 0.0;
     double contactWidth = 0.0;
     double fleshShape = 0.0;
     if (isPick)
     {
         contactWidth = 0.002;
-        fleshShape = 0.25;
+        fleshShape = 0.12;
     }
     else if (plainFinger && !deadOrDamp)
     {
@@ -3109,19 +3120,31 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             slapPop.attackPitchSnapDecaySeconds = 0.022;
         }
     }
+    if (!e.steady && !isSlap && !isPop && !deadOrDamp && current.life > 0.0)
+        slapPop.topPlaneScale = clamp(1.0 + 0.35 * zTilt, 0.45, 1.55);
     // The fingertip's and the thumb's skin dragging on the string
     // (skinDragShare), each stroke its own; none from a pick, a slap or a pop.
     skin ^= skin << 13;
     skin ^= skin >> 17;
     skin ^= skin << 5;
-    const double skinNewtons = (plainFinger || isThumb) && !isSlap && !isPop
-        ? current.life / BasstraControls::lifeDefault * skinDragShare * (isThumb ? thumbSkinShare : 1.0) * force
-        : 0.0;
+    double skinNewtons = 0.0;
+    double followSeconds = skinFollowSeconds;
+    if ((plainFinger || isThumb) && !isSlap && !isPop)
+    {
+        skinNewtons = current.life / BasstraControls::lifeDefault * skinDragShare
+            * (isThumb ? thumbSkinShare : 1.0) * force;
+    }
+    else if (isPick && !naturalHarmonic && current.life > 0.0)
+    {
+        const double lifeScale = 0.5 + current.life; // 1.0 at lifeDefault (0.5), 1.5 at 1.0
+        skinNewtons = lifeScale * pickContactShare * wrapScrapeScale * force;
+        followSeconds = pickContactFollowSeconds;
+    }
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
                   push * force / (2.0 * impedance(s)), nextTiltOpposed(),
                   effectiveHeld,
                   contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain, slapPop,
-                  skinNewtons, skinFollowSeconds, skin);
+                  skinNewtons, followSeconds, skin);
     if (isSlap && !deadOrDamp && !naturalHarmonic)
     {
         // As the 6.5 ms thumb pulse subsides, the pad rests on

@@ -119,6 +119,18 @@ constexpr BassString::Construction strings[BassString::stringCount] = {
     {97.9988590, 6.5982e-3, 3.08e-5, 36.0, 6.3, 2240.0, 2.2, 0.15, true, 0.17e-3, 40.0},   // G2 .045
 };
 
+// Flatwound ribbon-wrap string voicing estimates (README, Known gaps):
+// face-to-face ribbon contact adds inter-wrap damping from ~300 Hz upward,
+// interlocking ribbon wraps raise bending stiffness (~1.5x round wire),
+// and ground flat outer surfaces cut wrap-ridge excitation by ~16.5 dB
+// (Pakarinen, Penttinen and Bank, JASA 122(6), 2007).
+constexpr double flatwoundStiffnessScale = 1.5;
+constexpr double flatwoundFundamentalT60Scale = 0.92;
+constexpr double flatwoundEighthT60Scale = 0.36;
+constexpr double flatwoundHighT60Scale = 0.34;
+constexpr double flatwoundRidgeScale = 0.15;
+constexpr double flatwoundWrapLoss[BassString::stringCount] = {75.0, 52.0, 32.0, 20.0};
+
 // A finger rubbing along a string (BassString::rub). The force over each
 // wrap grows in proportion to the slide's speed: the squeak of a finger slid
 // along a wound string has an RMS amplitude linear in the sliding speed, as
@@ -176,9 +188,9 @@ constexpr double landingShare = 0.55;
 // Calibrated for electric bass wound strings so plectrum edge click and wrap
 // scrape keep crisp definition without excess >1.2 kHz / >3.5 kHz hash.
 constexpr double pickBevelMetres = 0.00055;
-constexpr double pickWrapDepth = 0.10;
+constexpr double pickWrapDepth = 0.15;
 constexpr double pickPlainScrapeDepth = 0.12;
-constexpr double pickEdgeClickDepth = 0.17;
+constexpr double pickEdgeClickDepth = 0.25;
 constexpr double pickEdgeClickSpan = 0.65;
 constexpr double pickScrapeRefSeconds = 0.00075;
 // A plucking fingertip on a round wound string. The pad leaves the string
@@ -205,6 +217,10 @@ constexpr double skinCornerHz = 1000.0;
 // Stick and slip push the string no way on average, so the noise's own slow
 // drift under skinFloorHz is taken off.
 constexpr double skinFloorHz = 100.0;
+// Plectrum-on-string contact scrape noise band (calibrated against
+// IDMT-SMT-Bass PS/PK between-partial attack energy in 1.5-4 kHz).
+constexpr double pickNoiseCornerHz = 1950.0;
+constexpr double pickNoiseFloorHz = 1200.0;
 constexpr double fleshSlipMetres = 0.0013;
 constexpr double fleshGrainDepth = 0.006;
 // The fingertip that lets a fretted string up (setFingerEnd, leave) is not
@@ -265,23 +281,15 @@ double sanitizeSampleRate(double rate) noexcept
 // decay time of solid body electric guitar tones", JASA 135(5), 2014): the
 // string's two planes of swing reflect at slightly different frequencies, the
 // pickup hears mostly the one toward its poles, and an ordinary stroke drives
-// both. On a Strat recorded direct (IDMT-SMT-Guitar, neck pickup, all 78
-// notes, every string at frets 0 to 12), two decaying components fitted to
-// each of the first six partials' envelopes over 2 s (310 fits where a pair
-// beats one decay by 0.3 dB) sit 1e-3 to 1.7e-3 of their frequency apart,
-// the split rising with the fret as a shortfall of fixed length does: 0.59,
-// 0.62, 0.63, 0.62 and 0.53 mm at frets 0-2, 3-5, 6-8, 9-11 and 12. On
-// the first two partials, where the model's own pickup comb and flux law add
-// no ripple to blur the fit, 78 fits give 0.66 mm (0.43 to 0.97). The '62's
-// long notes put the same partials' pairs 9e-4 of their frequency apart.
-// The heard plane is the longer one, the saddle and the fret giving more
-// toward the poles than along the top (Smith, "Physical Audio Signal
-// Processing", on yielding terminations), and the '62's notes slide sharp
-// as the other takes over. Their losses are left alike: on the first two
-// partials the fitted pairs' weaker partner decays at 0.6 of the stronger's
-// rate on the direct Strat (median) and 1.2 on the '62, which no one ratio
-// follows.
-const double BassString::inPlaneShortening = 0.00066;
+// both. On IDMT-SMT-Bass (PS/FS, three basses, EQ 1, frets 0, 3, 5, 7, 10 and
+// 12), fitting two decaying sinusoids to partials 1 to 4 over 2 s (114 fits
+// improving single-exponential decay by more than 0.3 dB) yields a median beat
+// frequency of 0.54 Hz (1.87 s period), delta-f/f = 1.74e-3, and an implied
+// shortfall of 1.02 mm (0.50 to 1.66 mm IQR), replacing the Stratocaster's
+// 0.66 mm. The heard plane is the longer one, the saddle and the fret giving
+// more toward the poles than along the top (Smith, "Physical Audio Signal
+// Processing", on yielding terminations).
+const double BassString::inPlaneShortening = 0.00102;
 
 // Not all of a string's loss goes at its ends. A round trip loses the
 // terminations' share whatever its length, but the wire's own friction and
@@ -647,9 +655,16 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     // corner moved with that rate, 3 dB from a 48 kHz host to a 192 kHz one.
     // Through the lowpass, white noise of unit variance keeps c / (2 - c) of
     // it; skinUnit restores it to one, and the uniform draw's 1/3.
-    skinPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * skinCornerHz / roughClockRate));
-    skinFloorPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * skinFloorHz / roughClockRate));
-    skinUnit = static_cast<float>(math::Sqrt(3.0 * (2.0 - skinPole) / skinPole));
+    fingerSkinPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * skinCornerHz / roughClockRate));
+    fingerSkinFloorPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * skinFloorHz / roughClockRate));
+    fingerSkinUnit = static_cast<float>(math::Sqrt(3.0 * (2.0 - fingerSkinPole) / fingerSkinPole));
+    pickSkinPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * pickNoiseCornerHz / roughClockRate));
+    pickSkinFloorPole = static_cast<float>(1.0 - math::Exp(-2.0 * pi * pickNoiseFloorHz / roughClockRate));
+    pickSkinUnit = static_cast<float>(math::Sqrt(3.0 * (2.0 - pickSkinPole) / pickSkinPole));
+    skinPole = fingerSkinPole;
+    skinSecondPole = 1.0f;
+    skinFloorPole = fingerSkinFloorPole;
+    skinUnit = fingerSkinUnit;
     skinStep = roughClockRate / sampleRate;
 
     tuned = false;
@@ -700,7 +715,7 @@ void BassString::settle() noexcept
     returningPop = false;
     clack.remaining = previousClack.remaining = 0;
     pitchSnapOffset = pitchSnapDecay = 0.0;
-    skinEnvelope = skinLow = skinFloor = skinDraw = skinDrawNext = 0.0f;
+    skinEnvelope = skinLow = skinLow2 = skinFloor = skinDraw = skinDrawNext = 0.0f;
     skinHold = 0;
     skinClock = 0.0;
 }
@@ -1011,6 +1026,11 @@ void BassString::setStringAge(double newAge) noexcept
     age = math::IsFinite(newAge) ? clamp(newAge, 0.0, 1.0) : 0.0;
 }
 
+void BassString::setStringType(StringType type) noexcept
+{
+    activeStringType = type == StringType::flatwound ? StringType::flatwound : StringType::roundwound;
+}
+
 double BassString::lossDecibelsPerTrip(double hz) const noexcept
 {
     const double w = 2.0 * pi * hz / sampleRate;
@@ -1029,13 +1049,34 @@ void BassString::designLoss(double share) noexcept
 {
     designedLossShare = share;
     designedStringAge = age;
+    designedStringType = activeStringType;
+    const double effectiveAge = age > 1e-12 ? age : 0.0;
+    const bool isFlatwound = activeStringType == StringType::flatwound;
+    const int idx = spec ? clamp(neckSlot, 0, stringCount - 1) : 0;
+    const double t60Fund = isFlatwound
+        ? spec->t60Fundamental * flatwoundFundamentalT60Scale
+        : spec->t60Fundamental;
+    const double t60Eighth = isFlatwound
+        ? (spec->t60EighthHarmonic * flatwoundEighthT60Scale) / (1.0 + wornEighthDampingGain * effectiveAge)
+        : (effectiveAge > 0.0
+               ? spec->t60EighthHarmonic / (1.0 + wornEighthDampingGain * effectiveAge)
+               : spec->t60EighthHarmonic);
+    const double t60High = isFlatwound
+        ? (spec->t60High * flatwoundHighT60Scale) / (1.0 + wornHighDampingGain * effectiveAge)
+        : (effectiveAge > 0.0
+               ? spec->t60High / (1.0 + wornHighDampingGain * effectiveAge)
+               : spec->t60High);
+    const double wrapLoss = isFlatwound
+        ? flatwoundWrapLoss[idx] + effectiveAge * spec->wornWrapLoss
+        : (effectiveAge > 0.0 ? spec->wrapLoss + effectiveAge * spec->wornWrapLoss : spec->wrapLoss);
     // The bass decay targets above already include the losses of a wound
-    // string. Age adds the extra high-frequency loss of worn wraps.
+    // string. Age adds the extra high-frequency loss of worn wraps, and
+    // flatwound ribbon wraps add midrange/high inter-wrap damping.
     // Limit the root itself. Clipping the ratio to 0.9999 would put shelf
     // corners below about 430 Hz out of reach at a 192 kHz string rate.
     const filters::WaveguideLossTargets targets {
-        spec->openHz, spec->t60Fundamental, spec->t60EighthHarmonic, spec->highHz,
-        spec->t60High, wrapHz, spec->wrapLoss + age * spec->wornWrapLoss
+        spec->openHz, t60Fund, t60Eighth, spec->highHz,
+        t60High, wrapHz, wrapLoss
     };
     loss = filters::DesignWaveguideLoss(targets, share, sampleRate,
                                         filters::WaveguideRootLimit::Root);
@@ -1087,7 +1128,7 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     // values, restart a ramp of zero steps and place the same taps: skip it.
     if (tuned && !glide && newFret == fret && tensionRatio == tunedTension
         && split.SettledAt(tunedLeftLength) && !openJoinPending
-        && designedStringAge == age)
+        && designedStringAge == age && designedStringType == activeStringType)
         return;
     if (openJoinPending)
     {
@@ -1149,12 +1190,17 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     // A new string age redesigns the wraps' lowpass, whose phase the
     // dispersion's fit and the loop's delay below take out, so the string
     // stays in tune; a sounding string's delay ramps there as a bend's does.
-    const bool aged = designedStringAge != age;
+    const bool aged = designedStringAge != age || designedStringType != activeStringType;
     if (designedLossShare < 0.0 || math::Abs(share - designedLossShare) > 1e-3 || aged)
         designLoss(share);
 
-    // B grows as the speaking length squared shrinks and falls with tension.
-    const double stiffnessNow = (fret == 0.0 ? spec->stiffness : spec->stiffness * math::Pow(2.0, fret / 6.0))
+    // Above the nut, speaking length shrinks at fixed tension so B ~ 1/L^2 = 2^(fret / 6).
+    // Below the nut (keys 23-27 on the E slackened at 34 in scale), tension drops
+    // as 2^(fret / 6), so B = pi^3 E d^4 / (64 T L^2) grows as 2^(-fret / 6).
+    const double baseStiffness = activeStringType == StringType::flatwound
+        ? spec->stiffness * flatwoundStiffnessScale
+        : spec->stiffness;
+    const double stiffnessNow = (fret == 0.0 ? baseStiffness : baseStiffness * math::Pow(2.0, math::Abs(fret) / 6.0))
         / tensionRatio;
     constexpr double refit = 0.02;
     if (designedStiffness < 0.0
@@ -1766,12 +1812,28 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     {
         // From the stroke's start through its release at full level, then
         // fading as the pad follows through past the string.
-        skinVelocity = static_cast<float>(skinNewtons / (2.0 * characteristicImpedance));
+        if (wrapScrapeScale > 0.0)
+        {
+            skinPole = pickSkinPole;
+            skinSecondPole = pickSkinPole;
+            skinFloorPole = pickSkinFloorPole;
+            skinUnit = pickSkinUnit;
+            const double flatScale = activeStringType == StringType::flatwound ? 0.55 : 1.0;
+            skinVelocity = static_cast<float>(skinNewtons * flatScale / (2.0 * characteristicImpedance));
+        }
+        else
+        {
+            skinPole = fingerSkinPole;
+            skinSecondPole = 1.0f;
+            skinFloorPole = fingerSkinFloorPole;
+            skinUnit = fingerSkinUnit;
+            skinVelocity = static_cast<float>(skinNewtons / (2.0 * characteristicImpedance));
+        }
         skinEnvelope = 1.0f;
         skinHold = static_cast<int>(math::Max(0.0, releaseSeconds) * sampleRate) + 1;
         skinFade = static_cast<float>(math::Exp(-1.0 / (math::Max(skinFollowSeconds, 1e-4) * sampleRate)));
         skinNoise = skinSeed != 0u ? skinSeed : 1u;
-        skinLow = skinFloor = 0.0f;
+        skinLow = skinLow2 = skinFloor = 0.0f;
         skinClock = 0.0;
         skinDraw = 0.0f;
         skinDrawNext = shapedSkinDraw();
@@ -1788,10 +1850,11 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     activeContactStiffness = contactStiffnessNewtonsPerMetre > 0.0
         ? contactStiffnessNewtonsPerMetre
         : contactStiffness;
+    const double surfaceScale = activeStringType == StringType::flatwound ? flatwoundRidgeScale : 1.0;
     activeWrapScrape = wrapScrapeScale > 0.0 ? wrapScrapeScale : 0.0;
     pickWidthMetres = contactWidthMetres > 0.0 ? contactWidthMetres : 0.0;
     activeFleshShape = clamp(fleshShape, 0.0, 1.0);
-    activeFleshGrain = fleshGrainScale > 0.0 ? fleshGrainScale : 0.0;
+    activeFleshGrain = fleshGrainScale > 0.0 ? fleshGrainScale * surfaceScale : 0.0;
     // A release or a contact still running completes first; re-centre the
     // reference on forceEnd so heldShare offsets do not accumulate across
     // strokes while keeping (force - forceHeld) continuous.
@@ -1804,7 +1867,7 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     }
     else
     {
-        const float topMag = static_cast<float>(clamp(slapPop.topPlaneScale, 0.0, 1.0));
+        const float topMag = static_cast<float>(clamp(slapPop.topPlaneScale, 0.0, 1.6));
         topDrive = opposedPlanes ? -topMag : topMag;
     }
     if (obstacleGap > 0.0 && slapPop.technique != PluckTechnique::standard
@@ -1997,7 +2060,8 @@ float BassString::rubbing() noexcept
     // fixed 96 kHz clock via ProtocodusDSP's StringRub.
     const float speed = rubSpeed;
     const double textureGain = static_cast<double>(roughness) * speed / (speed + ridgeSpeed);
-    return rubNewtons * rubOsc.Process(speed, spec->wrapMetres, ridgeGain * speed, textureGain);
+    const double surfaceScale = activeStringType == StringType::flatwound ? flatwoundRidgeScale : 1.0;
+    return rubNewtons * rubOsc.Process(speed, spec->wrapMetres, ridgeGain * surfaceScale * speed, textureGain);
 }
 
 double BassString::neckPhaseDelay(double omega) const noexcept
@@ -2469,19 +2533,21 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
                 : 1.0;
             const double clickEnd = pickEdgeClickSpan / palmStretch;
             const double stretchGain = math::Sqrt(palmStretch);
+            const double clickScale = activeStringType == StringType::flatwound ? 0.82 : 1.0;
+            const double ridgeScale = activeStringType == StringType::flatwound ? flatwoundRidgeScale : 1.0;
             if (u < clickEnd)
             {
                 const double uc = u / clickEnd;
                 // sin(2 pi uc) sin(pi uc) integrates to nothing over the
                 // click's span, uc 0 to 1: it pushes nothing on average, as
                 // the wraps' ripple less its mean below.
-                shape += activeWrapScrape * pickEdgeClickDepth * stretchGain
+                shape += activeWrapScrape * clickScale * pickEdgeClickDepth * stretchGain
                     * math::Sin(2.0 * pi * uc) * math::Sin(pi * uc);
             }
             if (spec->wrapMetres > 0.0)
             {
                 // releaseWraps and its mean, from startRelease.
-                shape += activeWrapScrape * pickWrapDepth * stretchGain * math::Sin(pi * u)
+                shape += activeWrapScrape * ridgeScale * pickWrapDepth * stretchGain * math::Sin(pi * u)
                     * (math::Sin(2.0 * pi * releaseWraps * u * u) - releaseWrapMean);
             }
             else

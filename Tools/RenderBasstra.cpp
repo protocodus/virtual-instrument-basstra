@@ -4,7 +4,7 @@
 //
 //   RenderBasstra [--rate HZ] [--volume 0-1] [--tone 0-1] [--pick METRES]
 //                 [--lookahead] [--tab] [--palm 0-1] [--tail SECONDS]
-//                 [--string-age 0-1] [--life 0-1] [--bass p|j]
+//                 [--string-age 0-1] [--flatwound] [--life 0-1] [--bass p|j]
 //                 [--bridge-volume 0-1] <in.mid> <out.wav>
 //
 // --volume and --tone turn the bass's knobs (1 is full up); on the J
@@ -59,7 +59,7 @@ int main(int argc, char** argv)
     double volume = 1.0, tone = 1.0, bridgeVolume = 1.0;
     bool jazz = false;
     double pick = -1.0, tail = 2.0, palm = -1.0, stringAge = 0.0, life = -1.0;
-    bool lookahead = false, tab = false;
+    bool lookahead = false, tab = false, flatwound = false;
     std::vector<const char*> paths;
     for (int i = 1; i < argc; ++i)
     {
@@ -82,6 +82,8 @@ int main(int argc, char** argv)
             tail = std::atof(argv[++i]);
         else if (a == "--string-age" && i + 1 < argc)
             stringAge = std::atof(argv[++i]);
+        else if (a == "--flatwound")
+            flatwound = true;
         else if (a == "--life" && i + 1 < argc)
             life = std::atof(argv[++i]);
         else if (a == "--lookahead")
@@ -96,7 +98,7 @@ int main(int argc, char** argv)
     {
         std::fprintf(stderr, "usage: RenderBasstra [--rate HZ] [--volume 0-1] [--tone 0-1] [--pick METRES] "
                              "[--lookahead] [--tab] [--palm 0-1] [--tail SECONDS] [--string-age 0-1] "
-                             "[--life 0-1] <in.mid> <out.wav>\n");
+                             "[--flatwound] [--life 0-1] <in.mid> <out.wav>\n");
         return 2;
     }
     const auto midi = protocodus::demos::ReadMidi(paths[0]);
@@ -112,6 +114,8 @@ int main(int argc, char** argv)
         controls.pickMetres = pick;
     controls.lookahead = lookahead;
     controls.stringAge = stringAge;
+    controls.stringType = flatwound ? basstra::BassString::StringType::flatwound
+                                    : basstra::BassString::StringType::roundwound;
     if (life >= 0.0)
         controls.life = life;
     performer.setControls(controls);
