@@ -4,6 +4,10 @@
 #include "BasstraEngine.h"
 #include "OutputStage.h"
 
+#include "ProtocodusDSP/Control/Smoother.h"
+#include "ProtocodusDSP/Math/Random.h"
+#include "ProtocodusDSP/Math/RandomBits.h"
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -431,13 +435,13 @@ private:
     // The plucking fingertip's skin on the string (BasstraPerformer.cpp,
     // skinDragShare): each stroke's own noise.
     static constexpr std::uint32_t skinSeed = 0x6C8E9CF5u;
-    std::uint32_t skin = skinSeed;
+    protocodus::dsp::math::XorShift32Noise skin {skinSeed};
     // Incidental brush and shift gestures have a separate stream so that
     // no other stroke or hand scatter changes when friction is disabled.
     static constexpr std::uint32_t glideSeed = 0x9E3779B1u;
-    std::uint32_t glideHand = glideSeed;
+    protocodus::dsp::math::XorShift32Noise glideHand {glideSeed};
     static constexpr std::uint32_t muteSeed = 0xA5C3F127u;
-    std::uint32_t muteHand = muteSeed;
+    protocodus::dsp::math::XorShift32Noise muteHand {muteSeed};
     double strokeForce(int velocity) noexcept;
     static constexpr std::uint32_t scatterSeed = 0x85EBCA6Bu;
     static constexpr std::uint32_t wobbleSeed = 0xC2B2AE35u;
@@ -451,11 +455,12 @@ private:
     double rubForce(int stringIndex, double newtons) noexcept;
     double lightTouch(double strokeShare) noexcept;
     void pressForAttack(int stringIndex, double force) noexcept;
-    std::uint32_t playerHand = 0xA511E9B3u;
+    static constexpr std::uint32_t playerHandSeed = 0xA511E9B3u;
+    protocodus::dsp::math::XorShift32Noise playerHand {playerHandSeed};
     // Each stroke's own touch after the first (BasstraPerformer.cpp,
     // strokeGrain): its release, grip, push and fingertip grain.
     static constexpr std::uint32_t grainSeed = 0x27D4EB2Fu;
-    std::uint32_t grain = grainSeed;
+    protocodus::dsp::math::XorShift32Noise grain {grainSeed};
     // The palm as the Palm mute key, the mod wheel and this stroke's
     // pressure off the Palm control (palmOffset) put it.
     void applyPalm() noexcept;
@@ -477,9 +482,7 @@ private:
     BasstraControls current;
     double sampleRate = 48000.0;
     double tempoBpm = 120.0;
-    double outputGain = 1.0;
-    double outputGainCurrent = 1.0;
-    double outputGainAlpha = 1.0;
+    protocodus::dsp::control::OnePoleSmoother outputGain {1.0, 1.0, 0.0};
     protocodus::OutputStage<2> limiter;
     Articulation latched = Articulation::sustain;
     Stroke strokes = Stroke::alternate;
@@ -512,15 +515,15 @@ private:
     double vibratoCycleHz = 0.0;   // this cycle's rate and depth
     double vibratoCycleDepth = 1.0;
     std::int64_t vibratoHold = 0;  // samples before the hand starts to rock
-    std::uint32_t wobble = wobbleSeed; // the rocking hand's scatter
+    protocodus::dsp::math::Random wobble {wobbleSeed}; // the rocking hand's scatter
     void startVibrato() noexcept;
     bool pedal = false;
     double hand = 2.0;
     bool nextStrokeUp = false;
-    std::uint32_t tilt = tiltSeed; // the picking hand's tilt from stroke to stroke
-    std::uint32_t scatter = scatterSeed; // and its place and push
-    std::uint32_t press = pressSeed;     // and the palm's from stroke to stroke
-    std::uint32_t fretHand = fretHandSeed; // and the fretting hand's
+    protocodus::dsp::math::XorShift32Noise tilt {tiltSeed}; // the picking hand's tilt from stroke to stroke
+    protocodus::dsp::math::XorShift32Noise scatter {scatterSeed}; // and its place and push
+    protocodus::dsp::math::Random press {pressSeed};     // and the palm's from stroke to stroke
+    protocodus::dsp::math::XorShift32Noise fretHand {fretHandSeed}; // and the fretting hand's
     double strokePick = 0.0;    // this stroke's pick offset from the control
     bool steadyStroke = true;   // the first stroke after a reset
     std::int64_t lastStroke = -1000000;

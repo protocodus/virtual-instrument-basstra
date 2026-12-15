@@ -887,19 +887,12 @@ double clamp(double value, double low, double high) noexcept
     return value > high ? high : value;
 }
 
-// A uniform draw in (0, 1) from xorshift32 `state`.
-double uniformDraw(std::uint32_t& state) noexcept
+// Calibrated Box-Muller standard normal draw from XorShift32Noise `rng`,
+// within 2.5 deviations (preserves the calibrated scatter/grain/fretHand
+// sequences validated by BasstraPerformerTests).
+double normalDraw(math::XorShift32Noise& rng) noexcept
 {
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
-    return (static_cast<double>(state) + 0.5) / 4294967296.0;
-}
-
-// A standard normal draw from xorshift32 `state`, within 2.5 deviations.
-double normalDraw(std::uint32_t& state) noexcept
-{
-    const double a = uniformDraw(state), b = uniformDraw(state);
+    const double a = rng.Unit(), b = rng.Unit();
     return clamp(math::Sqrt(-2.0 * math::Log(a)) * math::Cos(2.0 * pi * b), -2.5, 2.5);
 }
 
@@ -960,7 +953,7 @@ void BasstraPerformer::prepare(double rate)
     const double controlSeconds = static_cast<double>(BasstraEngine::controlPeriod) / sampleRate;
     pullRise = -math::Expm1(-controlSeconds / 0.014);
     pullRelease = -math::Expm1(-controlSeconds / 0.010);
-    outputGainAlpha = -math::Expm1(-1.0 / (0.005 * sampleRate));
+    outputGain.Prepare(sampleRate, 5.0, outputGain.target);
     guitar->prepare(rate);
     amp->prepare(rate);
     protocodus::LimiterSettings limiterSettings = protocodus::kTruePeakLimiter;
@@ -968,7 +961,7 @@ void BasstraPerformer::prepare(double rate)
     limiter.Prepare(rate, {}, limiterSettings);
     reset();
     setControls(current);
-    outputGainCurrent = outputGain;
+    outputGain.Snap(outputGain.target);
 }
 
 void BasstraPerformer::reset() noexcept
@@ -995,7 +988,7 @@ void BasstraPerformer::reset() noexcept
     vibratoCycleHz = vibratoRateHz();
     vibratoCycleDepth = 1.0;
     vibratoHold = 0;
-    wobble = wobbleSeed;
+    wobble = math::Random(wobbleSeed);
     pedal = false;
     damping = false;
     popping = false;
@@ -1006,15 +999,15 @@ void BasstraPerformer::reset() noexcept
     lastPluckFinger = 0;
     lastPluckString = -1;
     lastStrokeRaked = false;
-    tilt = tiltSeed;
-    scatter = scatterSeed;
-    press = pressSeed;
-    fretHand = fretHandSeed;
-    playerHand = 0xA511E9B3u;
-    grain = grainSeed;
-    skin = skinSeed;
-    glideHand = glideSeed;
-    muteHand = muteSeed;
+    tilt.Seed(tiltSeed);
+    scatter.Seed(scatterSeed);
+    press = math::Random(pressSeed);
+    fretHand.Seed(fretHandSeed);
+    playerHand.Seed(playerHandSeed);
+    grain.Seed(grainSeed);
+    skin.Seed(skinSeed);
+    glideHand.Seed(glideSeed);
+    muteHand.Seed(muteSeed);
     strokePick = 0.0;
     steadyStroke = true;
     lastStroke = -1000000;
@@ -1024,7 +1017,7 @@ void BasstraPerformer::reset() noexcept
     pendingCount = eventCount = 0;
     delayedHead = delayedCount = 0;
     now = 0;
-    outputGainCurrent = outputGain;
+    outputGain.Snap(outputGain.target);
     applyPalm();
 }
 
@@ -1075,7 +1068,7 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
     guitar->setStringType(current.stringType);
     amp->setSettings(current.amp);
     current.amp = amp->settings();
-    outputGain = math::Pow(10.0, current.outputDecibels / 20.0);
+    outputGain.SetTarget(math::Pow(10.0, current.outputDecibels / 20.0));
     applyPalm();
 }
 
@@ -1506,8 +1499,8 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
     const double at = fingerMetres(*guitar, s, stopped, place);
     // With lookahead a shift follows an actual fret change. Only in
     // live play do we have to guess whether a finger will glide on.
-    const double glideDraw = uniformDraw(glideHand), glideFrets = 0.25 + 0.5 * uniformDraw(glideHand);
-    const double direction = uniformDraw(glideHand);
+    const double glideDraw = glideHand.Unit(), glideFrets = 0.25 + 0.5 * glideHand.Unit();
+    const double direction = glideHand.Unit();
     const bool glideDown = direction < 0.5;
     const bool gliding = !current.lookahead && handMoves && !steadyStroke && rest >= 1.0 && !damping
         && st.prepared < 0 && current.releaseNoise > 0.0 && glideDraw < glideShare * (lifeShare() + feel());
@@ -1520,13 +1513,13 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
     guitar->setDamper(s, 1, at, relRes, fingerWidth);
     const double lift = steadyStroke
         ? liftSeconds
-        : lifeDraw(liftSeconds, logBetween(shortestLiftSeconds, longestLiftSeconds, uniformDraw(fretHand)));
+        : lifeDraw(liftSeconds, logBetween(shortestLiftSeconds, longestLiftSeconds, fretHand.Unit()));
     if (stopped != 0.0)
     {
         const double zScale = releaseLiftScale(s);
         const double flesh = (steadyStroke
             ? steadyLift
-            : lifeDraw(steadyLift, logBetween(softestLift, firmestLift, uniformDraw(fretHand)))) * zScale;
+            : lifeDraw(steadyLift, logBetween(softestLift, firmestLift, fretHand.Unit()))) * zScale;
         // Higher clearance reduces crown contact. Bound the lift even
         // for settings extremely close to zero (11.5 mm is well clear).
         const double contact = current.releaseNoise * current.releaseNoise * st.strokeShare;
@@ -1606,16 +1599,14 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
         pluckHandResting[static_cast<size_t>(s)] = true;
         placePluckingHand(s);
     }
-    muteHand ^= muteHand << 13;
-    muteHand ^= muteHand >> 17;
-    muteHand ^= muteHand << 5;
+    const std::uint32_t muteSeedWord = muteHand.Next();
     if (!damping && touch > 0.0)
     {
         // Soft low-mid pad settling onto the string to stop it (stronger on
         // open strings where the plucking hand does all the muting).
         const double openBoost = stopped == 0.0 ? 1.35 : 0.85;
         guitar->muteTouch(s, muteTouchShare * ordinaryForce * touch * openBoost,
-                          muteTouchSeconds, muteHand);
+                          muteTouchSeconds, muteSeedWord);
     }
     if (gliding && glideLength > 0)
     {
@@ -1757,10 +1748,7 @@ bool BasstraPerformer::nextTiltOpposed() noexcept
         return false;
     // xorshift32; its top bit is even enough from stroke to stroke, and from
     // this seed the first stroke after a reset sets the planes off together.
-    tilt ^= tilt << 13;
-    tilt ^= tilt >> 17;
-    tilt ^= tilt << 5;
-    return (tilt >> 31) != 0;
+    return (tilt.Next() >> 31) != 0;
 }
 
 // A standard normal draw for the hand's scatter, within 2.5 deviations; the
@@ -2374,7 +2362,7 @@ void BasstraPerformer::startStroke() noexcept
     strokePick = clamp(pickScatterMetres * nextScatter(), -0.009, 0.012);
     const bool isPick = pluckStyle == PluckingStyle::pickDown || pluckStyle == PluckingStyle::pickAlternate;
     const bool palmDown = math::Max(wheel, wheelTarget) > 0.0;
-    palmOffset = palmDown && !steadyStroke ? lifeShare() * palmScatter * normalDraw(press) : 0.0;
+    palmOffset = palmDown && !steadyStroke ? lifeShare() * palmScatter * press.BoundedGaussian(2.5) : 0.0;
     if (palmDown)
         applyPalm();
     // The stroke keys are the pick's: the fingers pluck a chord from its
@@ -2819,8 +2807,8 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             const double touch = lightTouch(math::Min(1.0, e.force / ordinaryForce));
             const double distance = math::Abs(e.to - e.from);
             const double chance = math::Min(0.20, distance * 1.5) * (lifeShare() + feel());
-            const double draw = uniformDraw(glideHand);
-            const double speed = skimSpeed * (0.55 + 0.45 * uniformDraw(glideHand));
+            const double draw = glideHand.Unit();
+            const double speed = skimSpeed * (0.55 + 0.45 * glideHand.Unit());
             // Only friction depends on contact. The separate press
             // event still reaches the requested fret at the same time.
             if (touch > 0.0 && draw < chance)
@@ -3022,7 +3010,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
     {
         // The edge can catch or slip sooner as the pick rotates in the grip.
         // This varies the existing physical contact, including on an open string.
-        relSeconds *= 1.0 + 0.22 * feel() * (2.0 * uniformDraw(playerHand) - 1.0);
+        relSeconds *= 1.0 + 0.22 * feel() * (2.0 * playerHand.Unit() - 1.0);
     }
     if (current.life > 0.0 && (feel() > 0.0 || !e.steady) && st.fretted && e.touchResistance == 0.0 && !damping)
         pressForAttack(s, force);
@@ -3150,9 +3138,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             : clamp(0.88 + 0.15 * zTilt, 0.65, 1.08);
     // The fingertip's and the thumb's skin dragging on the string
     // (skinDragShare), each stroke its own; none from a pick, a slap or a pop.
-    skin ^= skin << 13;
-    skin ^= skin >> 17;
-    skin ^= skin << 5;
+    const std::uint32_t skinSeedWord = skin.Next();
     double skinNewtons = 0.0;
     double followSeconds = skinFollowSeconds;
     if ((plainFinger || isThumb) && !isSlap && !isPop)
@@ -3172,7 +3158,7 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
                   push * force / (2.0 * impedance(s)), opposed,
                   effectiveHeld,
                   contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain, slapPop,
-                  skinNewtons, followSeconds, skin);
+                  skinNewtons, followSeconds, skinSeedWord);
     if (isSlap && !deadOrDamp && !naturalHarmonic)
     {
         // As the 6.5 ms thumb pulse subsides, the pad rests on
@@ -3227,7 +3213,7 @@ void BasstraPerformer::pressForAttack(int s, double force) noexcept
     // A more emphatic landing pulls extra length down behind the fret.
     // Its axial stiffness sets the pitch rise separately on each string.
     auto& st = strings[static_cast<size_t>(s)];
-    const double grip = 0.6 + 0.4 * uniformDraw(playerHand);
+    const double grip = 0.6 + 0.4 * playerHand.Unit();
     st.extraPressMetres = 12e-6 * (lifeShare() * attackPressBaseline + feel()) * grip
         * clamp(force / ordinaryForce, 0.0, 1.4);
     guitar->setExtraFretPress(s, st.extraPressMetres);
@@ -3284,8 +3270,8 @@ void BasstraPerformer::startVibrato() noexcept
             }
     vibratoPhase = 0.0;
     vibratoHold = static_cast<std::int64_t>(vibratoDelayScaledSeconds() * sampleRate);
-    vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * normalDraw(wobble));
-    vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * normalDraw(wobble));
+    vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * wobble.BoundedGaussian(2.5));
+    vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * wobble.BoundedGaussian(2.5));
 }
 
 void BasstraPerformer::controlUpdate() noexcept
@@ -3307,8 +3293,8 @@ void BasstraPerformer::controlUpdate() noexcept
         if (vibratoPhase > 2.0 * pi)
         {
             vibratoPhase -= 2.0 * pi;
-            vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * normalDraw(wobble));
-            vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * normalDraw(wobble));
+            vibratoCycleHz = vibratoRateHz() * math::Exp(-lifeShare() * vibratoPeriodScatter * wobble.BoundedGaussian(2.5));
+            vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * wobble.BoundedGaussian(2.5));
         }
     }
     double rock = 0.0;
@@ -3485,16 +3471,14 @@ void BasstraPerformer::render(float* left, float* right, int samples, Taps taps)
     if (pendingCount > 0)
         startStroke();
     constexpr int kMaxChunk = 256;
-    const double targetGain = outputGain;
-    const double gainAlpha = outputGainAlpha;
     auto stepGain = [&]() noexcept -> float {
-        if (outputGainCurrent != targetGain)
+        if (outputGain.current != outputGain.target)
         {
-            outputGainCurrent += gainAlpha * (targetGain - outputGainCurrent);
-            if (math::Abs(targetGain - outputGainCurrent) < 1.0e-6)
-                outputGainCurrent = targetGain;
+            outputGain.Next();
+            if (outputGain.Settled(1.0e-6))
+                outputGain.Snap(outputGain.target);
         }
-        return static_cast<float>(outputGainCurrent);
+        return static_cast<float>(outputGain.current);
     };
     int outerDone = 0;
     while (outerDone < samples)

@@ -2,10 +2,8 @@
 
 #include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Filters/WaveguideDesign.h"
-#include "ProtocodusDSP/Filters/TptStateVariable.h"
 #include "ProtocodusDSP/Math/Builtins.h"
 #include "ProtocodusDSP/Math/FastMath.h"
-#include "ProtocodusDSP/Math/LinearAlgebra.h"
 #include "ProtocodusDSP/Math/Simd.h"
 
 #include <climits>
@@ -649,8 +647,8 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
     liftRampSamples = math::Max(1, static_cast<int>(math::Lround(0.0018 * sampleRate)));
     fretLeaveRampSamples = math::Max(1, static_cast<int>(math::Lround(fretLeaveSeconds * sampleRate)));
     damperRampSamples = math::Max(1, static_cast<int>(math::Lround(0.0018 * sampleRate)));
-    obstacleLeak = 1.0 - 2.0 * pi * 5.0 / sampleRate;
-    obstacleInvRate = 1.0 / sampleRate;
+    chatterLeak = 1.0 - 2.0 * pi * 5.0 / sampleRate;
+    chatterInvRate = 1.0 / sampleRate;
     // The skin's noise is drawn and shaped on the roughness's clock
     // (roughClockRate), and the shaped noise read between its draws at the
     // string's rate, so that one stroke drags the same noise at every host
@@ -709,8 +707,8 @@ void BassString::settle() noexcept
     ownNeck.reset();
     arrivingAtNeck = 0.0f;
     injected.fill(0.0f);
-    obstacleDisp = 0.0;
-    obstacleEcho = 0.0;
+    fretObstacle.Reset();
+    obstaclePluckDisp = 0.0;
     slapImpactEnv = 0.0;
     slapImpactDecay = 0.0;
     slapFretStiffnessBoost = 0.0;
@@ -1015,12 +1013,44 @@ void BassString::placeObstacle() noexcept
         // At the crown the swing is the lever times that on the
         // readable rail. Express the contact in rail coordinates.
         obstacleGap = obstacleClearance / obstacleLever;
+        const bool silent = !(isDriven() || historySquares > 1e-15);
+        const bool needPrepare = !fretObstacle.Enabled()
+            || obstaclePreparedRate != sampleRate
+            || obstaclePreparedStiffness != obstacleStiffness
+            || obstaclePreparedHuntCrossley != obstacleHuntCrossley
+            || (silent && (obstaclePreparedGap != obstacleGap
+                           || obstaclePreparedLever != obstacleLever
+                           || obstaclePreparedImpedance != characteristicImpedance));
+        if (needPrepare)
+        {
+            const double l = obstacleLever;
+            protocodus::dsp::physics::UnilateralFretObstacle::Setup setup {};
+            setup.sampleRate = sampleRate;
+            setup.characteristicImpedance = characteristicImpedance;
+            setup.clearanceMeters = obstacleGap;
+            setup.stiffness = obstacleStiffness * l * l * l;
+            setup.huntCrossley = obstacleHuntCrossley * l;
+            setup.grazeMeters = crownGrazeMetres / l;
+            setup.leakHz = 5.0;
+            fretObstacle.Prepare(setup);
+            obstaclePreparedGap = obstacleGap;
+            obstaclePreparedStiffness = obstacleStiffness;
+            obstaclePreparedHuntCrossley = obstacleHuntCrossley;
+            obstaclePreparedLever = obstacleLever;
+            obstaclePreparedImpedance = characteristicImpedance;
+            obstaclePreparedRate = sampleRate;
+        }
     }
     else
     {
         // Never retain an old collision or a slap boost across a
         // passage above the last fret, even when sliding back down.
-        obstacleGap = obstacleDisp = obstacleEcho = pressLine = 0.0;
+        if (fretObstacle.Enabled())
+            fretObstacle.Prepare({});
+        else
+            fretObstacle.Reset();
+        obstacleGap = obstaclePluckDisp = pressLine = 0.0;
+        obstaclePreparedGap = 0.0;
         slapImpactEnv = 0.0;
         impactWindow = 0;
         returningPop = false;
@@ -1927,10 +1957,10 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     pickMetres = metresFromBridge;
     contactAge = 0;
     updatePickTaps(strokeMetresPerSecond > 0.0 && forceNewtons != 0.0);
-    if (obstacleGap > 0.0)
+    if (fretObstacle.Enabled())
     {
         const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
-        obstacleDisp += restingDeflection(held, obstacleRead);
+        obstaclePluckDisp += restingDeflection(held, obstacleRead);
     }
     if (strokeMetresPerSecond > 0.0 && forceNewtons != 0.0)
     {
@@ -2104,34 +2134,18 @@ double BassString::neckPhaseDelay(double omega) const noexcept
 
 void BassNeck::prepare(double sampleRate) noexcept
 {
-    // At 384 kHz the two poles of the 39 Hz bending mode lie so near
-    // +1 that a float biquad's rounded denominator shifts the resonance.
-    // Use the equivalent prewarped state-variable form. Keep the coupled
-    // solve in double too: a roundoff in its history term feeds back at
-    // every sample for the full decay of the mode.
     sampleRate = sanitizeSampleRate(sampleRate);
     // Past the joint there is no twist. The unlocated broad floor
     // and the upper resonance have no measured body shape.
     for (size_t k = 0; k < bodyShapes.size(); ++k)
         bodyShapes[k] = shape(static_cast<int>(k), 0, bodyFret);
-    for (size_t k = 0; k < modes.size(); ++k)
-    {
-        const Resonance& mode = resonances[k];
-        const double g = math::Tan(pi * mode.hz / sampleRate);
-        const auto svf = filters::TptSvfCoefficients<double>::FromPrewarped(g, 1.0 / mode.q);
-        modes[k].direct = svf.damping * svf.a2;
-        modes[k].feedback = svf.a1;
-        modes[k].lowStep = 2.0 * g * mode.q;
-    }
-    dirty = true;
-    reset();
+    admittance.Prepare(sampleRate, resonances);
+    placed.fill(false);
 }
 
 void BassNeck::reset() noexcept
 {
-    for (Mode& mode : modes)
-        mode.band = mode.low = 0.0;
-    peakVelocity = 0.0f;
+    admittance.Reset();
 }
 
 void BassNeck::place(int slot, double fret, double z) noexcept
@@ -2140,90 +2154,23 @@ void BassNeck::place(int slot, double fret, double z) noexcept
         return;
     const size_t s = static_cast<size_t>(slot);
     const float load = static_cast<float>(z > 0.0 ? z : 0.0);
-    if (fretAt[s] == fret && impedance[s] == load && !dirty)
+    if (placed[s] && fretAt[s] == fret && lastImpedance[s] == load)
         return;
     fretAt[s] = fret;
-    impedance[s] = load;
+    lastImpedance[s] = load;
+    placed[s] = true;
+    protocodus::dsp::modal::FretboardAdmittance<modeCount, stringSlots>::PortVector shapes {};
     for (int k = 0; k < modeCount; ++k)
-        coupling[static_cast<size_t>(k)][s] = static_cast<float>(shape(k, slot, fret));
-    dirty = true;
-}
-
-void BassNeck::solve() noexcept
-{
-    // M = C Z C^T, the strings' load on the modes, and A = I + B M, B the
-    // modes' direct terms: A u = B C p + r gives the modal velocities.
-    double m[modeCount][modeCount] {};
-    for (int k = 0; k < modeCount; ++k)
-        for (int j = 0; j < modeCount; ++j)
-        {
-            double sum = 0.0;
-            for (int s = 0; s < stringSlots; ++s)
-                sum += static_cast<double>(coupling[static_cast<size_t>(k)][static_cast<size_t>(s)])
-                    * impedance[static_cast<size_t>(s)]
-                    * coupling[static_cast<size_t>(j)][static_cast<size_t>(s)];
-            m[k][j] = sum;
-        }
-    std::array<std::array<double, modeCount>, modeCount> a {};
-    for (int k = 0; k < modeCount; ++k)
-        for (int j = 0; j < modeCount; ++j)
-            a[static_cast<size_t>(k)][static_cast<size_t>(j)]
-                = (k == j ? 1.0 : 0.0) + modes[static_cast<size_t>(k)].direct * m[k][j];
-    history = math::Inverse(a);
-    for (int k = 0; k < modeCount; ++k)
-    {
-        for (int s = 0; s < stringSlots; ++s)
-        {
-            double sum = 0.0;
-            for (int j = 0; j < modeCount; ++j)
-                sum += history[static_cast<size_t>(k)][static_cast<size_t>(j)]
-                    * modes[static_cast<size_t>(j)].direct
-                    * coupling[static_cast<size_t>(j)][static_cast<size_t>(s)];
-            gain[static_cast<size_t>(k)][static_cast<size_t>(s)] = sum;
-        }
-    }
-    dirty = false;
+        shapes[static_cast<size_t>(k)] = static_cast<float>(shape(k, slot, fret));
+    admittance.SetStringPort(s, shapes, load);
 }
 
 float BassNeck::move(const float (&push)[stringSlots], float (&velocity)[stringSlots]) noexcept
 {
-    // The band output at unit peak is u = a1 * band + B * (F - low),
-    // where B = a2 / Q. The force F = C p - M u depends on this very
-    // sample's velocity, so solve all five together before advancing the
-    // integrators. Once u is known, the low integrator takes g * Q * u
-    // per half-step. No second solve for the loaded force is needed.
-    if (dirty)
-        solve();
-    static_assert(stringSlots == 4, "BassNeck::move Float4 path assumes 4 string slots");
-    double rest[modeCount];
-    for (int k = 0; k < modeCount; ++k)
-    {
-        const Mode& mode = modes[static_cast<size_t>(k)];
-        rest[k] = mode.feedback * mode.band - mode.direct * mode.low;
-    }
+    admittance.Move(push, velocity);
     double body = 0.0;
-    math::Float4 vel = math::Float4::Splat(0.0f);
-    for (size_t k = 0; k < modes.size(); ++k)
-    {
-        double u = 0.0;
-        for (int s = 0; s < stringSlots; ++s)
-            u += gain[k][static_cast<size_t>(s)] * push[s];
-        for (int j = 0; j < modeCount; ++j)
-            u += history[k][static_cast<size_t>(j)] * rest[j];
-        Mode& mode = modes[k];
-        if (k < bodyShapes.size())
-            body += bodyShapes[k] * u;
-        mode.band = 2.0 * u - mode.band;
-        mode.low += mode.lowStep * u;
-        vel = math::MulAdd(vel, math::Float4::Load(coupling[k].data()),
-                           math::Float4::Splat(static_cast<float>(u)));
-    }
-    vel.Store(velocity);
-    const math::Float4 absVel = math::Abs(vel);
-    float peak = 0.0f;
-    for (int s = 0; s < stringSlots; ++s)
-        peak = absVel[s] > peak ? absVel[s] : peak;
-    peakVelocity = peak;
+    for (size_t k = 0; k < bodyShapes.size(); ++k)
+        body += bodyShapes[k] * admittance.ModeVelocity(static_cast<std::ptrdiff_t>(k));
     return static_cast<float>(body);
 }
 
@@ -2392,7 +2339,7 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         // (38.1 to 43.3 across 3 to 12; its quietest do not chatter: they are
         // brush's and the flesh's alone) and the E's 3rd fret 44.8 to 44.9,
         // with the end let go over fretLeaveSeconds.
-        const double half = 0.5 * obstacleInvRate;
+        const double half = 0.5 * chatterInvRate;
         const double mobility = (1.0 + static_cast<double>(fingerReflection))
             / (2.0 * characteristicImpedance);
         const double free = (1.0 + static_cast<double>(fingerReflection)) * static_cast<double>(arrivingAtNeck);
@@ -2401,7 +2348,7 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         const double crown = chatterCrownStiffness * mobility;
         const double lift = chatterLift;
         // x now = base + half v now (the trapezoidal rule).
-        const double base = (chatterDisp > lift ? chatterDisp : chatterDisp * obstacleLeak)
+        const double base = (chatterDisp > lift ? chatterDisp : chatterDisp * chatterLeak)
             + half * chatterVelocity;
         double v = (free - pulp * base) / (1.0 + pulp * half);
         double x = base + half * v;
@@ -2678,43 +2625,11 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         }
     }
 
-    if (obstacleGap > 0.0)
+    if (fretObstacle.Enabled())
     {
         // The waves arriving at the crown give the string's free velocity
-        // there, v, and its displacement toward the board integrates it.
-        // Past the clearance the frets push back by Hunt and Crossley's
-        // law, F = k p + c p' with k = K p and c = lambda k p
-        // (crownRowStiffness), and never pull: stiffness and damping grow
-        // with the penetration p, so the force rises from nothing as the
-        // string reaches the row. A point force on a string meets 2Z, so in
-        // contact p' = v - F / 2Z and p relaxes toward 2Z v / k at the rate
-        // k / (2Z + c). That is solved exactly over the sample with v, k and
-        // c held, k and c read at the sample's mean penetration, from the
-        // moment within it the string reaches the row to the moment it
-        // leaves, and the string is sent the velocity the row took, -F / 2Z
-        // both ways, as what the sample lost against its free path. 0.8.0's
-        // single crown relaxed in 2Z / k, 20 to 35 us, two to seven of the
-        // strings' samples: 0.7.0 stepped it with
-        // backward Euler from the sample boundaries, and with a fixed
-        // dashpot that pushed c v the moment it touched, so a grazing touch
-        // read differently at every rate, by up to 7.7 dB at 2.5 to 6 kHz,
-        // and stepped in by 14 dB between strokes 8 velocities apart (the
-        // P-bass benchmark's sample-rate sweep, 2026-12-03).
-        //
-        // The crown stands at its fret, between two of the rails' points:
-        // the string's velocity there is read between them, and its force
-        // goes into both in the same shares, as a force at that place does.
-        // What it sent into one point reaches the other a sample later, 2 w0
-        // w1 of it, a wave a force at a point never meets again; it is taken
-        // out of what is read. 0.7.0 shared it so and left that echo in. On
-        // the nearer point alone the crown stands up to half a sample (0.9
-        // mm on the G at an 88.2 kHz string rate) from its fret, and at the
-        // 12th fret under the 20th fret's crown the swing changes 0.4 % a
-        // millimetre, and how long it stays past the clearance with it: the
-        // rate moved the onset of the buzz by half a MIDI velocity and its
-        // 2.5 to 6 kHz by up to 1 dB once in. Here the rates agree within
-        // 0.2 dB at every velocity (the P-bass benchmark's sample-rate sweep,
-        // 2026-12-03).
+        // there, v, and UnilateralFretObstacle integrates displacement and
+        // solves the passive Hunt-Crossley contact in rail coordinates.
         const size_t r = static_cast<size_t>((write - obstaclePosition) & railMask);
         const size_t l = static_cast<size_t>((write + leftOffset + obstaclePosition) & railMask);
         const size_t r1 = static_cast<size_t>((write - obstaclePosition - 1) & railMask);
@@ -2722,29 +2637,35 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         const double w1 = obstacleFraction, w0 = 1.0 - w1;
         const double v = w0 * static_cast<double>(poles.right[r] + poles.left[l])
             + w1 * static_cast<double>(poles.right[r1] + poles.left[l1])
-            - 2.0 * w0 * w1 * obstacleEcho;
-        const double dt = obstacleInvRate;
+            - 2.0 * w0 * w1 * fretObstacle.Echo();
+        const double dt = fretObstacle.SamplePeriod();
+        const double leak = fretObstacle.LeakCoefficient();
         // A pressing finger takes the string's end down onto its fret
         // (press): the string then rests on the line from that crown to the
         // saddle, which the clearance is measured from, so what its travel
         // moves the crown's point is not a swing toward the frets.
-        pressLine = pressLine * obstacleLeak + static_cast<double>(fretMotion) * dt * obstacleLineShare;
+        pressLine = pressLine * leak + static_cast<double>(fretMotion) * dt * obstacleLineShare;
         if (impactWindow > 0)
         {
             // The hook pulls away from the board. Start the collision
             // decay when the string crosses its rest line on the way
             // back, or the effective gap opens before a low E returns.
             --impactWindow;
-            if (obstacleDisp >= pressLine || impactWindow == 0)
+            if (fretObstacle.Displacement() + obstaclePluckDisp >= pressLine || impactWindow == 0)
                 returningPop = false;
         }
-        double effClearance = obstacleGap;
-        double effStiffness = obstacleStiffness;
+        obstaclePluckDisp *= leak;
+        const double clearanceScale = obstaclePreparedGap > 0.0
+            ? obstacleGap / obstaclePreparedGap
+            : 1.0;
+        double effClearanceScale = clearanceScale;
+        double stiffnessBoost = 0.0;
         if (slapImpactEnv > 0.0)
         {
-            effClearance = math::Max(0.05 * obstacleGap,
-                                     obstacleGap * (1.0 + (slapFretClearanceScale - 1.0) * slapImpactEnv));
-            effStiffness = obstacleStiffness + slapFretStiffnessBoost * slapImpactEnv;
+            effClearanceScale = clearanceScale * (1.0 + (slapFretClearanceScale - 1.0) * slapImpactEnv);
+            effClearanceScale = math::Max(0.05 * clearanceScale, effClearanceScale);
+            const double l3 = obstacleLever * obstacleLever * obstacleLever;
+            stiffnessBoost = slapFretStiffnessBoost * slapImpactEnv * l3;
             if (!returningPop)
                 slapImpactEnv *= slapImpactDecay;
             if (slapImpactEnv < 1e-6)
@@ -2754,60 +2675,13 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
                 slapFretClearanceScale = 1.0;
             }
         }
-        const double start = obstacleDisp * obstacleLeak - effClearance - pressLine;
-        const double free = start + v * dt;
-        float dv = 0.0f;
-        double end = free;
-        if (free > 0.0)
-        {
-            // Into the crown this sample: from the start, or from the moment
-            // the free path reaches it (v > 0 there, as start <= 0 < free).
-            const double touch = start > 0.0 ? 0.0 : -start / v;
-            const double from = start > 0.0 ? start : 0.0;
-            const double span = dt - touch;
-            const double twoZ = 2.0 * characteristicImpedance;
-            // The row's stiffness at a penetration p is K p (setFretObstacle),
-            // read from 9 um so that a first graze still relaxes.
-            // The same lever maps velocity to the crown and force
-            // back to the rail. Penetration at the crown also scales
-            // the progressive stiffness and the damping.
-            const double lambda = obstacleHuntCrossley * obstacleLever;
-            effStiffness *= obstacleLever * obstacleLever;
-            const auto stiff = [&](double p) {
-                return effStiffness * math::Max(obstacleLever * p, crownGrazeMetres);
-            };
-            const auto relax = [&](double k, double c) {
-                const double rest = twoZ * v / k;
-                return rest + (from - rest) * math::Exp(-k * span / (twoZ + c));
-            };
-            // The stiffness and the damping at the sample's mean
-            // penetration, read once more.
-            double k = stiff(from);
-            end = relax(k, lambda * k * from);
-            const double mean = 0.5 * (from + math::Max(end, 0.0));
-            k = stiff(mean);
-            const double c = lambda * k * mean;
-            end = relax(k, c);
-            if (end < 0.0)
-            {
-                // It left the crown within the sample (only as v < 0, rest
-                // < 0 < from): back to the free path from the moment it did,
-                // which the relaxation just solved, at its damping, reaches.
-                const double rest = twoZ * v / k;
-                const double away = (twoZ + c) / k * math::Log((from - rest) / -rest);
-                end = v * math::Max(span - away, 0.0);
-            }
-            if (end < free)
-                dv = static_cast<float>((end - free) / dt);
-            else
-                end = free;
-        }
-        obstacleDisp = end + effClearance + pressLine;
-        obstacleEcho = dv;
+        const bool wasInContact = fretObstacle.InContact();
+        const float dv = static_cast<float>(
+            fretObstacle.Step(v, effClearanceScale, stiffnessBoost, pressLine - obstaclePluckDisp));
         if (dv != 0.0f)
         {
             if (impactWindow > 0 && (armedMid > 0.0 || armedHigh > 0.0))
-                startClack(start > 0.0 ? 0.0 : -start / v);
+                startClack(wasInContact ? 0.0 : fretObstacle.LastTouchSeconds());
             if (clack.remaining > 0 && clack.time < 1.0 / clackMidHz)
             {
                 // Impulse divided by 2Z is the displacement the fret

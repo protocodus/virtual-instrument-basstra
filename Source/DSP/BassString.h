@@ -10,6 +10,7 @@
 #include "ProtocodusDSP/Math/RandomBits.h"
 #include "ProtocodusDSP/Modal/FretboardAdmittance.h"
 #include "ProtocodusDSP/Oscillators/StringRub.h"
+#include "ProtocodusDSP/Physics/HertzContact.h"
 
 #include <array>
 #include <cstdint>
@@ -79,34 +80,14 @@ public:
     // three measured bending shapes, to read motion relative to the coils.
     float move(const float (&push)[stringSlots], float (&velocity)[stringSlots]) noexcept;
     // The largest of those velocities, last sample.
-    float peak() const noexcept { return peakVelocity; }
+    float peak() const noexcept { return admittance.PeakVelocity(); }
 
 private:
-    // Solves the strings' load on the modes again (place).
-    void solve() noexcept;
-
-    // Two trapezoidal integrators per mode. The band state is scaled by
-    // 1/Q so the band output is the velocity u at unit peak conductance.
-    struct Mode
-    {
-        double direct = 0.0;
-        double feedback = 0.0;
-        double lowStep = 0.0;
-        double band = 0.0;
-        double low = 0.0;
-    };
-    std::array<Mode, modeCount> modes {};
+    protocodus::dsp::modal::FretboardAdmittance<modeCount, stringSlots> admittance {};
     std::array<double, 3> bodyShapes {};
-    // coupling[k][s] = mode k's shape at string s's fret; impedance[s] its load.
-    std::array<std::array<float, stringSlots>, modeCount> coupling {};
-    std::array<float, stringSlots> impedance {};
     std::array<double, stringSlots> fretAt {};
-    // With M = C Z C^T, the modal velocities u solve (I + B M) u = B C p + r:
-    // gain = (I + B M)^-1 B C, history = (I + B M)^-1.
-    std::array<std::array<double, stringSlots>, modeCount> gain {};
-    std::array<std::array<double, modeCount>, modeCount> history {};
-    bool dirty = true;
-    float peakVelocity = 0.0f;
+    std::array<float, stringSlots> lastImpedance {};
+    std::array<bool, stringSlots> placed {};
 };
 
 // One bass string as a two-rail digital waveguide of velocity waves,
@@ -291,17 +272,17 @@ public:
     // 430 ms at 100. The exponent and K are voiced to the owner's direction
     // (2026-12-03: a clean stroke to velocity 65, the frets kissed from 75
     // and a growl from 105), not measured: an estimate (README, Known gaps).
-    static constexpr double crownRowStiffness = 1.6e6;
+    static constexpr double crownRowStiffness = protocodus::dsp::physics::UnilateralFretObstacle::kDefaultCrownRowStiffness;
     // Where the row's stiffness is read from at a first graze, so that a
     // touch of no depth still relaxes (K times 9 um, 14 N/m on the E).
-    static constexpr double crownGrazeMetres = 9e-6;
+    static constexpr double crownGrazeMetres = protocodus::dsp::physics::UnilateralFretObstacle::kDefaultCrownGrazeMeters;
     // Hunt and Crossley's lambda for a steel string on a nickel-silver crown,
     // s/m: lambda = 3 (1 - e) / (2 v) for a restitution e at an impact speed
     // v (Hunt and Crossley, "Coefficient of restitution interpreted as
     // damping in vibroimpact", J. Appl. Mech. 42(2), 1975). Steel on steel
     // rebounds with e near 0.8 at the 0.1 to 0.5 m/s a string meets a crown;
     // at 0.3 m/s that is 1.0 s/m. An estimate (README, Known gaps).
-    static constexpr double crownHuntCrossley = 1.0;
+    static constexpr double crownHuntCrossley = protocodus::dsp::physics::UnilateralFretObstacle::kDefaultHuntCrossley;
 
     // The fretting finger's own force on the string where it touches it,
     // toward the poles: rubbing, the fingertip sliding along the string at
@@ -579,6 +560,7 @@ private:
     void beginOpenJoin(double tensionRatio) noexcept;
     void stepOpenJoin() noexcept;
     // Unilateral fret-crown obstacle (disabled when obstacleClearance <= 0).
+    protocodus::dsp::physics::UnilateralFretObstacle fretObstacle {};
     double obstacleMetres = 0.272;
     double obstacleClearance = 0.0;
     // At the last frets, the end filters use part of the speaking
@@ -587,25 +569,28 @@ private:
     double obstacleGap = 0.0;
     double obstacleLever = 1.0;
     // The crown between the rails' points obstaclePosition and the next,
-    // obstacleFraction of the way (placeObstacle), and the velocity it sent
-    // there last sample, which comes back through the other point.
+    // obstacleFraction of the way (placeObstacle).
     double obstacleFraction = 0.0;
-    double obstacleEcho = 0.0;
     void placeObstacle() noexcept;
     double obstacleStiffness = crownRowStiffness;
     double obstacleHuntCrossley = crownHuntCrossley;
     int obstaclePosition = 1;
-    // In double: it sums micrometres a sample at up to 192 kHz against a
-    // clearance of millimetres, and a float's rounding there reaches the
-    // tens of micrometres a grazing touch goes into the crown.
-    double obstacleDisp = 0.0;
-    double obstacleLeak = 1.0;
-    // The pressing finger's travel (press), as the straight line it moves
-    // the string's rest to: its share at the crown, and how far that line
-    // stands there now, leaking as obstacleDisp does.
+    // Leaky resting-deflection offset in rail coordinates (from pluck) and
+    // pressing-finger line offset, kept outside UnilateralFretObstacle's state
+    // so mid-note retuning does not reset contact displacement.
+    double obstaclePluckDisp = 0.0;
     double obstacleLineShare = 0.0;
     double pressLine = 0.0;
-    double obstacleInvRate = 1.0 / 48000.0;
+    // Cached Setup parameters so mid-note bend/vibrato does not re-Prepare().
+    double obstaclePreparedGap = 0.0;
+    double obstaclePreparedStiffness = 0.0;
+    double obstaclePreparedHuntCrossley = 0.0;
+    double obstaclePreparedLever = 1.0;
+    double obstaclePreparedImpedance = 0.0;
+    double obstaclePreparedRate = 0.0;
+    // Chatter displacement leak and sample period (1 / sampleRate).
+    double chatterLeak = 1.0;
+    double chatterInvRate = 1.0 / 48000.0;
     // The yielding fret's phase delay at the fundamental, samples: the loop
     // takes it out so a fretted note stays in tune, and the plane along the
     // top, whose fret does not yield, puts it back.
