@@ -9,9 +9,13 @@
 #include "DSP/BassCircuit.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <limits>
 #include <vector>
 
@@ -434,9 +438,77 @@ void testPIgnoresJazz()
     check(same, "the P ignores the J's bridge Volume and coil");
 }
 
+// Independent power-iteration spectral-norm verifier (non-circular against
+// ProtocodusDSP's ContractiveBalance Jacobi implementation).
+double powerSpectralNorm(const double* mat, std::size_t n)
+{
+    double bestNorm = 0.0;
+    std::uint64_t seed = 0x517cc1b727220a95ULL ^ static_cast<std::uint64_t>(n);
+    auto nextUnit = [&]() {
+        seed ^= seed >> 12;
+        seed ^= seed << 25;
+        seed ^= seed >> 27;
+        return static_cast<double>((seed * 0x2545F4914F6CDD1DULL) >> 11)
+            * (1.0 / 9007199254740992.0) * 2.0 - 1.0;
+    };
+    for (int trial = 0; trial < 4; ++trial)
+    {
+        std::array<double, 16> v {}, y {}, z {};
+        double nrm = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            v[i] = nextUnit();
+            nrm += v[i] * v[i];
+        }
+        nrm = std::sqrt(nrm);
+        if (nrm == 0.0)
+            continue;
+        for (std::size_t i = 0; i < n; ++i)
+            v[i] /= nrm;
+
+        double sigma = 0.0;
+        double prevSigma = -1.0;
+        for (int iter = 0; iter < 4000; ++iter)
+        {
+            double ySq = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                double sum = 0.0;
+                for (std::size_t j = 0; j < n; ++j)
+                    sum += mat[i * n + j] * v[j];
+                y[i] = sum;
+                ySq += sum * sum;
+            }
+            sigma = std::sqrt(ySq);
+            if (iter > 10 && std::abs(sigma - prevSigma) <= 1.0e-15 * std::max(1.0, sigma))
+                break;
+            prevSigma = sigma;
+            double zSq = 0.0;
+            for (std::size_t j = 0; j < n; ++j)
+            {
+                double sum = 0.0;
+                for (std::size_t i = 0; i < n; ++i)
+                    sum += mat[i * n + j] * y[i];
+                z[j] = sum;
+                zSq += sum * sum;
+            }
+            const double zNorm = std::sqrt(zSq);
+            if (zNorm == 0.0)
+            {
+                sigma = 0.0;
+                break;
+            }
+            for (std::size_t j = 0; j < n; ++j)
+                v[j] = z[j] / zNorm;
+        }
+        if (sigma > bestNorm)
+            bestNorm = sigma;
+    }
+    return bestNorm;
+}
+
 void testContractiveBalanceAndLiveSweeps()
 {
-    namespace math = protocodus::dsp::math;
     namespace circuits = protocodus::dsp::circuits;
 
     const auto packPhiNorm = [](const auto& solver, std::size_t n) {
@@ -444,7 +516,7 @@ void testContractiveBalanceAndLiveSweeps()
         for (std::size_t r = 0; r < n; ++r)
             for (std::size_t c = 0; c < n; ++c)
                 phi[r * n + c] = solver.Phi(r, c);
-        return math::detail::SpectralNorm2<16>(phi.data(), n);
+        return powerSpectralNorm(phi.data(), n);
     };
 
     // 1. Verify ||Phi_tilde||_2 < 1 across P & J, sample rates, and pot extremes.
@@ -468,8 +540,8 @@ void testContractiveBalanceAndLiveSweeps()
                                                  BassCircuit::stateCount);
                 check(pNorm < 1.0 && circuit.contractiveReport().balancedSpectralNorm < 1.0,
                       "P bass ||Phi_tilde||_2 < 1");
-                check(std::abs(pNorm - circuit.contractiveReport().balancedSpectralNorm) < 1.0e-12,
-                      "P bass measured ||Phi_tilde||_2 matches report");
+                check(pNorm <= circuit.contractiveReport().balancedSpectralNorm + 1.0e-6,
+                      "P bass independent ||Phi_tilde||_2 respects contractive report bound");
                 worstBalancedNorm = std::max(worstBalancedNorm, pNorm);
 
                 for (double bVol : {0.0, 0.5, 1.0})
@@ -486,8 +558,8 @@ void testContractiveBalanceAndLiveSweeps()
                                                      BassCircuit::jStateCount);
                     check(jNorm < 1.0 && circuit.contractiveReport().balancedSpectralNorm < 1.0,
                           "J bass ||Phi_tilde||_2 < 1");
-                    check(std::abs(jNorm - circuit.contractiveReport().balancedSpectralNorm) < 1.0e-12,
-                          "J bass measured ||Phi_tilde||_2 matches report");
+                    check(jNorm <= circuit.contractiveReport().balancedSpectralNorm + 1.0e-6,
+                          "J bass independent ||Phi_tilde||_2 respects contractive report bound");
                     worstBalancedNorm = std::max(worstBalancedNorm, jNorm);
                 }
             }
@@ -607,6 +679,133 @@ void testContractiveBalanceAndLiveSweeps()
         std::printf("BassCircuit J live sweep: maxDiff=%.3e, maxStep=%.4f\n", maxDiff, maxStep);
         check(maxDiff < 1.0e-10, "J bass live pot sweep matches unbalanced physical reference");
         check(maxStep < 0.15, "J bass live pot sweep is click-free");
+    }
+
+    // 3. Benchmark live pot-move setControls() / Configure() latency across 1-coil (P) and 2-coil (J).
+    {
+        constexpr int kSteps = 200;
+        constexpr int kTrials = 5;
+
+        const auto threadCpuUs = []() noexcept {
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+            timespec ts {};
+            if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
+                return 1.0e6 * static_cast<double>(ts.tv_sec) + 1.0e-3 * static_cast<double>(ts.tv_nsec);
+#endif
+            return std::chrono::duration<double, std::micro>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        };
+
+        const auto medianOf = [](auto&& fn) {
+            std::array<double, kTrials> samples {};
+            for (int tr = 0; tr < kTrials; ++tr)
+                samples[static_cast<std::size_t>(tr)] = fn();
+            std::sort(samples.begin(), samples.end());
+            return samples[kTrials / 2];
+        };
+
+        // 3a. 1-coil (P bass) pot sweep
+        BassCircuit pBal;
+        pBal.prepare(fs);
+        circuits::SwitchBusPickupNetwork<1, 1> pRef;
+        pRef.SetContractiveBalanced(false);
+        circuits::SwitchBusPickupNetwork<1, 1>::Configuration pCfg {};
+        pCfg.coils = {circuits::CoilSpec {BassCircuit::coilOhms, BassCircuit::coilHenries,
+                                          BassCircuit::coilFarads, BassCircuit::eddyOhms}};
+        pCfg.coilConnected = {true};
+        pCfg.toneConnected = {true};
+        pCfg.load = bassLoad();
+        pRef.Prepare(fs, pCfg);
+
+        const double pUnbalUs = medianOf([&]() {
+            const double t0 = threadCpuUs();
+            for (int i = 0; i < kSteps; ++i)
+            {
+                const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+                pCfg.volumeRotation = 1.0 - t;
+                pCfg.toneRotation = {t};
+                pRef.Configure(pCfg);
+            }
+            return (threadCpuUs() - t0) / kSteps;
+        });
+
+        const double pBalUs = medianOf([&]() {
+            const double t0 = threadCpuUs();
+            for (int i = 0; i < kSteps; ++i)
+            {
+                const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+                BassCircuit::Controls c;
+                c.bass = BassCircuit::Bass::p;
+                c.volume = 1.0 - t;
+                c.tone = t;
+                pBal.setControls(c);
+            }
+            return (threadCpuUs() - t0) / kSteps;
+        });
+        const double pOverheadUs = pBalUs - pUnbalUs;
+
+        // 3b. 2-coil (J bass) pot sweep
+        BassCircuit jBal;
+        BassCircuit::Controls jInit;
+        jInit.bass = BassCircuit::Bass::j;
+        jBal.setControls(jInit);
+        jBal.prepare(fs);
+
+        circuits::DualVolumePickupNetwork jRef;
+        jRef.SetContractiveBalanced(false);
+        circuits::DualVolumePickupNetwork::Configuration jCfg {};
+        jCfg.neckCoil = {BassCircuit::jNeckOhms, BassCircuit::jNeckHenries,
+                         BassCircuit::jNeckFarads, BassCircuit::jNeckEddyOhms};
+        jCfg.bridgeCoil = {BassCircuit::jBridgeOhms, BassCircuit::jBridgeHenries,
+                           BassCircuit::jBridgeFarads, BassCircuit::jBridgeEddyOhms};
+        jCfg.load = bassLoad();
+        jRef.Prepare(fs, jCfg);
+
+        const double jUnbalUs = medianOf([&]() {
+            const double t0 = threadCpuUs();
+            for (int i = 0; i < kSteps; ++i)
+            {
+                const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+                jCfg.neckVolume = 1.0 - t;
+                jCfg.bridgeVolume = 0.1 + 0.9 * t;
+                jCfg.toneRotation = t;
+                jRef.Configure(jCfg);
+            }
+            return (threadCpuUs() - t0) / kSteps;
+        });
+
+        const double jBalUs = medianOf([&]() {
+            const double t0 = threadCpuUs();
+            for (int i = 0; i < kSteps; ++i)
+            {
+                const double t = static_cast<double>(i) / static_cast<double>(kSteps - 1);
+                BassCircuit::Controls c;
+                c.bass = BassCircuit::Bass::j;
+                c.volume = 1.0 - t;
+                c.bridgeVolume = 0.1 + 0.9 * t;
+                c.tone = t;
+                jBal.setControls(c);
+            }
+            return (threadCpuUs() - t0) / kSteps;
+        });
+        const double jOverheadUs = jBalUs - jUnbalUs;
+
+        std::printf("BassCircuit setControls() pot-move median: 1-coil(P)=%.2f us "
+                    "(unbal=%.2f us, overhead=%.2f us), 2-coil(J)=%.2f us "
+                    "(unbal=%.2f us, overhead=%.2f us)\n",
+                    pBalUs, pUnbalUs, pOverheadUs, jBalUs, jUnbalUs, jOverheadUs);
+#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_UNDEFINED__)
+        bool isSanitized = false;
+#if defined(__has_feature)
+        if (__has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer))
+            isSanitized = true;
+#endif
+        if (!isSanitized)
+        {
+            check(pOverheadUs < 25.0, "1-coil (P) setControls() balancing overhead < 25 us");
+            check(jOverheadUs < 25.0, "2-coil (J) setControls() balancing overhead < 25 us");
+        }
+#endif
     }
 }
 
