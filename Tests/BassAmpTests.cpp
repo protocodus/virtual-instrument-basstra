@@ -4,6 +4,8 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
+#include <memory>
 #include <vector>
 
 namespace
@@ -61,19 +63,20 @@ double bandDb(const std::vector<float>& x, double lo, double hi, int start, int 
 
 void testBitExactBypass()
 {
-    BasstraPerformer p, ref;
-    p.prepare(kRate);
-    ref.prepare(kRate);
-    auto c = p.controls();
+    auto p = std::make_unique<BasstraPerformer>();
+    auto ref = std::make_unique<BasstraPerformer>();
+    p->prepare(kRate);
+    ref->prepare(kRate);
+    auto c = p->controls();
     c.amp.on = false;
     c.amp.cabinetOn = false;
-    p.setControls(c);
+    p->setControls(c);
 
-    p.noteOn(0, 33, 100);
-    ref.noteOn(0, 33, 100);
+    p->noteOn(0, 33, 100);
+    ref->noteOn(0, 33, 100);
     std::vector<float> L(24000), R(24000), M(24000);
-    p.render(L.data(), R.data(), 24000);
-    ref.render(M.data(), 24000);
+    p->render(L.data(), R.data(), 24000);
+    ref->render(M.data(), 24000);
 
     bool exact = true;
     for (int i = 0; i < 24000; ++i)
@@ -85,19 +88,19 @@ void testBitExactBypass()
 
 void testAmpModelsChannelsCabinetsAndMics()
 {
-    BasstraPerformer di;
-    di.prepare(kRate);
-    di.noteOn(0, 28, 105);
+    auto di = std::make_unique<BasstraPerformer>();
+    di->prepare(kRate);
+    di->noteOn(0, 28, 105);
     std::vector<float> diL(24000), diR(24000);
-    di.render(diL.data(), diR.data(), 24000);
+    di->render(diL.data(), diR.data(), 24000);
     const double diDb = rmsDb(diL, 2000, 20000);
 
     std::vector<double> ampDb(3);
     for (int m = 0; m < 3; ++m)
     {
-        BasstraPerformer p;
-        p.prepare(kRate);
-        auto c = p.controls();
+        auto p = std::make_unique<BasstraPerformer>();
+        p->prepare(kRate);
+        auto c = p->controls();
         c.amp.on = true;
         c.amp.cabinetOn = true;
         c.amp.model = static_cast<BassAmpModel>(m);
@@ -105,10 +108,10 @@ void testAmpModelsChannelsCabinetsAndMics()
         c.amp.cabinet = static_cast<BassCabinetModel>(m);
         c.amp.mics[0] = {true, 5, 0.0, 0.03, 0.0, 1.0, -1.0, false};
         c.amp.mics[1] = {true, 7, 0.05, 0.14, 0.15, 1.0, 1.0, false};
-        p.setControls(c);
-        p.noteOn(0, 28, 105);
+        p->setControls(c);
+        p->noteOn(0, 28, 105);
         std::vector<float> L(24000), R(24000);
-        p.render(L.data(), R.data(), 24000);
+        p->render(L.data(), R.data(), 24000);
         ampDb[static_cast<size_t>(m)] = rmsDb(L, 2000, 20000);
 
         double diffLR = 0.0;
@@ -127,17 +130,17 @@ void testAmpModelsChannelsCabinetsAndMics()
     check(std::abs(ampDb[0] - diDb) < 5.0, "Clean TubeStudio 1x15 level tracks nominal DI level");
 
     // Distortion preserves sub weight below 95 Hz cleanly
-    BasstraPerformer dist;
-    dist.prepare(kRate);
-    auto cd = dist.controls();
+    auto dist = std::make_unique<BasstraPerformer>();
+    dist->prepare(kRate);
+    auto cd = dist->controls();
     cd.amp.on = true;
     cd.amp.cabinetOn = true;
     cd.amp.channel = BassAmpChannel::Distortion;
     cd.amp.gain = 0.85;
-    dist.setControls(cd);
-    dist.noteOn(0, 28, 105);
+    dist->setControls(cd);
+    dist->noteOn(0, 28, 105);
     std::vector<float> distL(24000), distR(24000);
-    dist.render(distL.data(), distR.data(), 24000);
+    dist->render(distL.data(), distR.data(), 24000);
     const double subDb = bandDb(distL, 35.0, 95.0, 2000, 20000);
     const double gritDb = bandDb(distL, 800.0, 3500.0, 2000, 20000);
     std::printf("Distortion sub(35-95Hz)=%.1f dB, grit(800-3500Hz)=%.1f dB\n", subDb, gritDb);
@@ -147,15 +150,15 @@ void testAmpModelsChannelsCabinetsAndMics()
 void testGlitchFreeSwitchingAndRoomWake()
 {
     // Glitch-free automation/switching
-    BasstraPerformer p;
-    p.prepare(kRate);
-    auto ctl = p.controls();
+    auto p = std::make_unique<BasstraPerformer>();
+    p->prepare(kRate);
+    auto ctl = p->controls();
     ctl.amp.on = true;
     ctl.amp.cabinetOn = true;
-    p.setControls(ctl);
-    p.noteOn(0, 33, 95);
+    p->setControls(ctl);
+    p->noteOn(0, 33, 95);
     std::vector<float> swL(4800), swR(4800);
-    p.render(swL.data(), swR.data(), 4800);
+    p->render(swL.data(), swR.data(), 4800);
 
     float maxJump = 0.0f;
     for (int step = 0; step < 6; ++step)
@@ -168,9 +171,9 @@ void testGlitchFreeSwitchingAndRoomWake()
             ctl.amp.on = false;
             ctl.amp.cabinetOn = false;
         }
-        p.setControls(ctl);
+        p->setControls(ctl);
         float prev = swL.back();
-        p.render(swL.data(), swR.data(), 4800);
+        p->render(swL.data(), swR.data(), 4800);
         for (int i = 0; i < 4800; ++i)
         {
             maxJump = std::max(maxJump, std::abs(swL[static_cast<size_t>(i)] - prev));
@@ -182,8 +185,8 @@ void testGlitchFreeSwitchingAndRoomWake()
     check(maxJump < 0.8f, "amp/cab/bypass switching introduces no hard step glitches");
 
     // EQ / contour / mic-while-switching / room-wake automation smoothness
-    BassAmp amp;
-    amp.prepare(kRate);
+    auto amp = std::make_unique<BassAmp>();
+    amp->prepare(kRate);
     BassAmpSettings ampS;
     ampS.on = true;
     ampS.cabinetOn = true;
@@ -193,25 +196,25 @@ void testGlitchFreeSwitchingAndRoomWake()
     ampS.room = 0.7;
     ampS.mics[0] = {true, 5, 0.0, 0.04, 0.0};
     ampS.mics[1] = {true, 7, 0.08, 0.25, 0.2};
-    amp.setSettings(ampS);
+    amp->setSettings(ampS);
 
     std::vector<float> bufL(4800), bufR(4800);
     // Warm up room FDN and reflection delay lines with loud signal
     for (int i = 0; i < 4800; ++i)
         bufL[static_cast<size_t>(i)] = static_cast<float>(0.4 * std::sin(2.0 * kPi * 110.0 * i / kRate));
-    amp.process(bufL.data(), bufL.data(), bufR.data(), 4800);
+    amp->process(bufL.data(), bufL.data(), bufR.data(), 4800);
 
     // Silence input and drop room to 0 for 0.2 s so any stale FDN state would stay frozen if not cleared
     std::vector<float> zeros(4800, 0.0f);
     ampS.room = 0.0;
-    amp.setSettings(ampS);
-    amp.process(zeros.data(), bufL.data(), bufR.data(), 4800);
-    amp.process(zeros.data(), bufL.data(), bufR.data(), 4800);
+    amp->setSettings(ampS);
+    amp->process(zeros.data(), bufL.data(), bufR.data(), 4800);
+    amp->process(zeros.data(), bufL.data(), bufR.data(), 4800);
 
     // Wake room back up under silent input: must stay silent (< -80 dBV), zero stale reverb burst
     ampS.room = 0.85;
-    amp.setSettings(ampS);
-    amp.process(zeros.data(), bufL.data(), bufR.data(), 4800);
+    amp->setSettings(ampS);
+    amp->process(zeros.data(), bufL.data(), bufR.data(), 4800);
     double wakePeak = 0.0;
     for (float v : bufL)
         wakePeak = std::max(wakePeak, static_cast<double>(std::abs(v)));
@@ -223,24 +226,24 @@ void testGlitchFreeSwitchingAndRoomWake()
     ampS.middle = 1.0;
     ampS.treble = 0.0;
     ampS.contour = 0.0;
-    amp.setSettings(ampS);
+    amp->setSettings(ampS);
     for (int i = 0; i < 4800; ++i)
         bufL[static_cast<size_t>(i)] = static_cast<float>(0.3 * std::sin(2.0 * kPi * 98.0 * i / kRate));
-    amp.process(bufL.data(), bufL.data(), bufR.data(), 4800);
+    amp->process(bufL.data(), bufL.data(), bufR.data(), 4800);
     float eqPrev2 = bufL[4798];
     float eqPrev = bufL[4799];
     ampS.bass = 1.0;
     ampS.middle = 0.0;
     ampS.treble = 1.0;
     ampS.contour = 1.0;
-    amp.setSettings(ampS);
+    amp->setSettings(ampS);
     float eqMaxJump = 0.0f;
     float eqMaxSecondDiff = 0.0f;
     for (int i = 0; i < 4800; ++i)
     {
         const float in = static_cast<float>(0.3 * std::sin(2.0 * kPi * 98.0 * (4800 + i) / kRate));
         float outL = 0.0f, outR = 0.0f;
-        amp.process(&in, &outL, &outR, 1);
+        amp->process(&in, &outL, &outR, 1);
         eqMaxJump = std::max(eqMaxJump, std::abs(outL - eqPrev));
         eqMaxSecondDiff = std::max(eqMaxSecondDiff, std::abs(outL - 2.0f * eqPrev + eqPrev2));
         eqPrev2 = eqPrev;
@@ -249,8 +252,8 @@ void testGlitchFreeSwitchingAndRoomWake()
     // Also queue a model switch + concurrent mic type/position change while keeping same cabinet
     ampS.model = BassAmpModel::RockStack;
     ampS.mics[0] = {true, 6, 0.12, 0.30, 0.5};
-    amp.setSettings(ampS);
-    amp.process(zeros.data(), bufL.data(), bufR.data(), 4800);
+    amp->setSettings(ampS);
+    amp->process(zeros.data(), bufL.data(), bufR.data(), 4800);
     std::printf("EQ step max sample delta = %.4f V, 2nd diff = %.4f V\n", eqMaxJump, eqMaxSecondDiff);
     check(eqMaxJump < 0.12f && eqMaxSecondDiff < 0.025f, "EQ and contour automation stays click-free");
     for (int i = 0; i < 4800; ++i)
@@ -260,9 +263,9 @@ void testGlitchFreeSwitchingAndRoomWake()
 
 double vuReading300ms(const BasstraControls& controls, double& outPeakDbfs)
 {
-    BasstraPerformer p;
-    p.prepare(kRate);
-    p.setControls(controls);
+    auto p = std::make_unique<BasstraPerformer>();
+    p->prepare(kRate);
+    p->setControls(controls);
     const std::vector<int> notes {28, 33, 38, 43};
     const int slot = static_cast<int>(1.5 * kRate);
     const int hold = static_cast<int>(0.8 * kRate);
@@ -273,10 +276,10 @@ double vuReading300ms(const BasstraControls& controls, double& outPeakDbfs)
     std::vector<float> L(static_cast<size_t>(slot)), R(static_cast<size_t>(slot));
     for (int note : notes)
     {
-        p.noteOn(0, note, 95);
-        p.render(L.data(), R.data(), hold);
-        p.noteOff(0, note);
-        p.render(L.data() + hold, R.data() + hold, slot - hold);
+        p->noteOn(0, note, 95);
+        p->render(L.data(), R.data(), hold);
+        p->noteOff(0, note);
+        p->render(L.data() + hold, R.data() + hold, slot - hold);
         double sqSum = 0.0;
         double evVu = -300.0;
         for (int i = 0; i < slot; ++i)
@@ -317,13 +320,13 @@ void testGainStagingAndOutputPlacement()
     highOut.outputDecibels = -6.0;
 
     auto renderOne = [](const BasstraControls& ctl) {
-        BasstraPerformer p;
-        p.prepare(kRate);
-        p.setControls(ctl);
-        p.reset();
-        p.noteOn(0, 33, 100);
+        auto p = std::make_unique<BasstraPerformer>();
+        p->prepare(kRate);
+        p->setControls(ctl);
+        p->reset();
+        p->noteOn(0, 33, 100);
         std::vector<float> L(24000), R(24000);
-        p.render(L.data(), R.data(), 24000);
+        p->render(L.data(), R.data(), 24000);
         return L;
     };
     const auto aLow = renderOne(lowOut);
@@ -337,15 +340,15 @@ void testGainStagingAndOutputPlacement()
     check(maxRelErr < 5.0e-5, "outputDecibels scales strictly post-amp");
 
     {
-        BasstraPerformer p;
-        p.prepare(kRate);
-        p.setControls(lowOut);
-        p.reset();
-        p.noteOn(0, 33, 100);
+        auto p = std::make_unique<BasstraPerformer>();
+        p->prepare(kRate);
+        p->setControls(lowOut);
+        p->reset();
+        p->noteOn(0, 33, 100);
         std::vector<float> L(4800), R(4800);
-        p.render(L.data(), R.data(), 2400);
-        p.setControls(highOut);
-        p.render(L.data() + 2400, R.data() + 2400, 2400);
+        p->render(L.data(), R.data(), 2400);
+        p->setControls(highOut);
+        p->render(L.data() + 2400, R.data() + 2400, 2400);
         const double stepJump = std::abs(L[2400] - L[2399]);
         check(stepJump < 0.08, "mid-note outputDecibels change smooths without a step click");
     }
@@ -387,20 +390,20 @@ void testMicVolumePanAndPhase()
 {
     const auto renderStereo = [&](const std::array<BassMicPlacement, 2>& mics,
                                   std::vector<float>& L, std::vector<float>& R) {
-        BasstraPerformer p;
-        p.prepare(kRate);
-        auto c = p.controls();
+        auto p = std::make_unique<BasstraPerformer>();
+        p->prepare(kRate);
+        auto c = p->controls();
         c.amp.on = true;
         c.amp.cabinetOn = true;
         c.amp.room = 0.0;
         c.amp.mics = mics;
-        p.setControls(c);
+        p->setControls(c);
         L.resize(24000);
         R.resize(24000);
         // Settle past the 10 ms amp-on dry-to-wet bypass crossfade before playing.
-        p.render(L.data(), R.data(), 960);
-        p.noteOn(0, 33, 100);
-        p.render(L.data(), R.data(), 24000);
+        p->render(L.data(), R.data(), 960);
+        p->noteOn(0, 33, 100);
+        p->render(L.data(), R.data(), 24000);
     };
 
     std::vector<float> cL, cR, sL, sR, lL, lR, hL, hR, nL, nR;
@@ -467,99 +470,213 @@ void testIndependentAmpAndCabinetModes()
 
 void testTenMicsDelaySamplesAndBypassBoundaries()
 {
-    BassAmp amp;
-    amp.prepare(kRate);
+    auto amp = std::make_unique<BassAmp>();
+    amp->prepare(kRate);
     BassAmpSettings s;
     s.on = false;
     s.cabinetOn = false;
-    amp.setSettings(s);
-    check(amp.delaySamples() == 0, "delaySamples is 0 in bypass");
+    amp->setSettings(s);
+    check(amp->delaySamples() == 0, "delaySamples is 0 in bypass");
 
     s.cabinetOn = true;
-    amp.setSettings(s);
-    check(amp.delaySamples() == 0, "delaySamples is 0 in cab-only bypass");
+    amp->setSettings(s);
+    check(amp->delaySamples() == 0, "delaySamples is 0 in cab-only bypass");
 
     s.on = true;
     s.oversampling = 1;
-    amp.setSettings(s);
-    check(amp.delaySamples() == 0, "delaySamples is 0 at 1x oversampling when amp is on");
+    amp->setSettings(s);
+    check(amp->delaySamples() == 0, "delaySamples is 0 at 1x oversampling when amp is on");
 
     s.oversampling = 2;
-    amp.setSettings(s);
-    check(amp.delaySamples() == 11, "delaySamples is 11 for 2x halfband filter when amp is on at 48 kHz");
+    amp->setSettings(s);
+    check(amp->delaySamples() == 11, "delaySamples is 11 for 2x halfband filter when amp is on at 48 kHz");
 
     s.oversampling = 4;
-    amp.setSettings(s);
-    check(amp.delaySamples() == 15, "delaySamples is 15 for 4x halfband filters when amp is on at 48 kHz");
+    amp->setSettings(s);
+    check(amp->delaySamples() == 15, "delaySamples is 15 for 4x halfband filters when amp is on at 48 kHz");
+
+    // SolidPunch PolyADAA adds 2 internal samples (1x: 2, 2x: 11 + 1 = 12, 4x: 15 + 1 = 16).
+    s.model = BassAmpModel::SolidPunch;
+    s.on = false;
+    s.cabinetOn = false;
+    s.oversampling = 1;
+    amp->setSettings(s);
+    check(amp->delaySamples() == 0, "SolidPunch delaySamples is 0 in bypass");
+    s.cabinetOn = true;
+    amp->setSettings(s);
+    check(amp->delaySamples() == 0, "SolidPunch delaySamples is 0 in cab-only bypass");
+    s.on = true;
+    s.oversampling = 1;
+    amp->setSettings(s);
+    check(amp->delaySamples() == 2, "SolidPunch delaySamples is 2 at 1x oversampling");
+    s.oversampling = 2;
+    amp->setSettings(s);
+    check(amp->delaySamples() == 12, "SolidPunch delaySamples is 12 at 2x oversampling");
+    s.oversampling = 4;
+    amp->setSettings(s);
+    check(amp->delaySamples() == 16, "SolidPunch delaySamples is 16 at 4x oversampling");
 
     {
-        BasstraPerformer perf;
-        perf.prepare(kRate);
-        auto pc = perf.controls();
+        auto perf = std::make_unique<BasstraPerformer>();
+        perf->prepare(kRate);
+        auto pc = perf->controls();
         pc.lookahead = false;
         pc.oversampling = 1;
         pc.amp.on = true;
-        perf.setControls(pc);
-        check(perf.latencySamples() == 96, "Performer latencySamples is 96 (limiter only) at 1x");
+        perf->setControls(pc);
+        check(perf->latencySamples() == 96, "Performer latencySamples is 96 (limiter only) at 1x");
         pc.oversampling = 2;
-        perf.setControls(pc);
-        check(perf.latencySamples() == 96 + 16 + 11, "Performer latencySamples is 123 (limiter + engine 16 + amp 11) at 2x");
+        perf->setControls(pc);
+        check(perf->latencySamples() == 96 + 16 + 11, "Performer latencySamples is 123 (limiter + engine 16 + amp 11) at 2x");
         pc.oversampling = 4;
-        perf.setControls(pc);
-        check(perf.latencySamples() == 96 + 19 + 15, "Performer latencySamples is 130 (limiter + engine 19 + amp 15) at 4x");
+        perf->setControls(pc);
+        check(perf->latencySamples() == 96 + 19 + 15, "Performer latencySamples is 130 (limiter + engine 19 + amp 15) at 4x");
         pc.amp.on = false;
-        perf.setControls(pc);
-        check(perf.latencySamples() == 96 + 19, "Performer latencySamples drops amp delay when amp bypassed at 4x");
+        perf->setControls(pc);
+        check(perf->latencySamples() == 96 + 19, "Performer latencySamples drops amp delay when amp bypassed at 4x");
+
+        pc.amp.model = BassAmpModel::SolidPunch;
+        pc.amp.on = true;
+        pc.oversampling = 1;
+        perf->setControls(pc);
+        check(perf->latencySamples() == 96 + 2, "Performer SolidPunch latencySamples is 98 at 1x");
+        pc.oversampling = 2;
+        perf->setControls(pc);
+        check(perf->latencySamples() == 96 + 16 + 12, "Performer SolidPunch latencySamples is 124 at 2x");
+        pc.oversampling = 4;
+        perf->setControls(pc);
+        check(perf->latencySamples() == 96 + 19 + 16, "Performer SolidPunch latencySamples is 131 at 4x");
+        pc.amp.on = false;
+        perf->setControls(pc);
+        check(perf->latencySamples() == 96 + 19, "Performer SolidPunch latencySamples drops amp delay when bypassed at 4x");
     }
 
     for (int micType : {8, 9})
     {
-        BasstraPerformer p;
-        p.prepare(kRate);
-        auto c = p.controls();
+        auto p = std::make_unique<BasstraPerformer>();
+        p->prepare(kRate);
+        auto c = p->controls();
         c.amp.on = true;
         c.amp.cabinetOn = true;
         c.amp.model = BassAmpModel::SolidPunch;
         c.amp.cabinet = BassCabinetModel::Cab410;
         c.amp.mics[0] = {true, micType, 0.0, 0.04, 0.0, 1.0, 0.0, false};
         c.amp.mics[1].on = false;
-        p.setControls(c);
-        p.noteOn(0, 28, 100, 0);
+        p->setControls(c);
+        p->noteOn(0, 28, 100, 0);
         std::vector<float> L(12000), R(12000);
-        p.render(L.data(), R.data(), 12000);
+        p->render(L.data(), R.data(), 12000);
         const double db = rmsDb(L, 1000, 10000);
         check(std::isfinite(db) && db > -40.0, "new mic type produces finite nominal output");
     }
 
-    // OFF -> ON -> OFF bypass boundary crossfade check (no step click).
-    BassAmp fadeAmp;
-    fadeAmp.prepare(kRate);
-    BassAmpSettings fs;
-    fs.on = false;
-    fs.cabinetOn = false;
-    fadeAmp.setSettings(fs);
-    std::vector<float> in(9600), L(9600), R(9600);
-    for (int i = 0; i < 9600; ++i)
-        in[static_cast<size_t>(i)] = static_cast<float>(0.3 * std::sin(2.0 * kPi * 98.0 * i / kRate));
-    fadeAmp.process(in.data(), L.data(), R.data(), 2400);
-    float prev = L[2399];
-    fs.on = true;
-    fs.cabinetOn = true;
-    fadeAmp.setSettings(fs);
-    fadeAmp.process(in.data() + 2400, L.data() + 2400, R.data() + 2400, 2400);
-    fs.on = false;
-    fs.cabinetOn = false;
-    fadeAmp.setSettings(fs);
-    fadeAmp.process(in.data() + 4800, L.data() + 4800, R.data() + 4800, 4800);
-    float maxJump = 0.0f;
-    for (int i = 2400; i < 9600; ++i)
+    // OFF -> ON -> OFF bypass boundary crossfade check (no step click) for TubeStudio and SolidPunch.
+    for (BassAmpModel model : {BassAmpModel::TubeStudio, BassAmpModel::SolidPunch})
     {
-        maxJump = std::max(maxJump, std::abs(L[static_cast<size_t>(i)] - prev));
-        prev = L[static_cast<size_t>(i)];
-        check(std::isfinite(L[static_cast<size_t>(i)]) && std::isfinite(R[static_cast<size_t>(i)]),
-              "bypass toggle stays finite");
+        auto fadeAmp = std::make_unique<BassAmp>();
+        fadeAmp->prepare(kRate);
+        BassAmpSettings fs;
+        fs.model = model;
+        fs.on = false;
+        fs.cabinetOn = false;
+        fadeAmp->setSettings(fs);
+        std::vector<float> in(9600), L(9600), R(9600);
+        for (int i = 0; i < 9600; ++i)
+            in[static_cast<size_t>(i)] = static_cast<float>(0.3 * std::sin(2.0 * kPi * 98.0 * i / kRate));
+        fadeAmp->process(in.data(), L.data(), R.data(), 2400);
+        float prev = L[2399];
+        fs.on = true;
+        fs.cabinetOn = true;
+        fadeAmp->setSettings(fs);
+        fadeAmp->process(in.data() + 2400, L.data() + 2400, R.data() + 2400, 2400);
+        fs.on = false;
+        fs.cabinetOn = false;
+        fadeAmp->setSettings(fs);
+        fadeAmp->process(in.data() + 4800, L.data() + 4800, R.data() + 4800, 4800);
+        float maxJump = 0.0f;
+        for (int i = 2400; i < 9600; ++i)
+        {
+            maxJump = std::max(maxJump, std::abs(L[static_cast<size_t>(i)] - prev));
+            prev = L[static_cast<size_t>(i)];
+            check(std::isfinite(L[static_cast<size_t>(i)]) && std::isfinite(R[static_cast<size_t>(i)]),
+                  "bypass toggle stays finite");
+        }
+        check(maxJump < 0.08f, "OFF -> ON -> OFF bypass crossfades cleanly without step clicks");
     }
-    check(maxJump < 0.08f, "OFF -> ON -> OFF bypass crossfades cleanly without step clicks");
+}
+
+void testSolidPunchPolyAdaaAliasingAlignmentAndReset()
+{
+    // 1. O(1) reset vs fresh instance bit-parity on SolidPunch Overdrive (1x).
+    auto warmed = std::make_unique<BassAmp>();
+    auto fresh = std::make_unique<BassAmp>();
+    warmed->prepare(kRate);
+    fresh->prepare(kRate);
+    BassAmpSettings s;
+    s.on = true;
+    s.cabinetOn = false;
+    s.model = BassAmpModel::SolidPunch;
+    s.channel = BassAmpChannel::Overdrive;
+    s.gain = 0.85;
+    s.oversampling = 1;
+    s.room = 0.0;
+    warmed->setSettings(s);
+    fresh->setSettings(s);
+
+    std::vector<float> in(2048), outL(2048), outR(2048), refL(2048), refR(2048);
+    for (int i = 0; i < 2048; ++i)
+        in[static_cast<size_t>(i)] = static_cast<float>(0.4 * std::sin(2.0 * kPi * 5000.0 * i / kRate));
+    warmed->process(in.data(), outL.data(), outR.data(), 2048);
+    warmed->reset();
+    warmed->process(in.data(), outL.data(), outR.data(), 2048);
+    fresh->process(in.data(), refL.data(), refR.data(), 2048);
+
+    float maxResetDiff = 0.0f;
+    for (int i = 0; i < 2048; ++i)
+        maxResetDiff = std::max(maxResetDiff, std::abs(outL[static_cast<size_t>(i)] - refL[static_cast<size_t>(i)]));
+    check(maxResetDiff == 0.0f, "SolidPunch reset() is bit-equivalent to fresh prepare()");
+
+    // 2. Parallel DI dry-delay alignment matches SolidPunch 1x DelaySamples() == 2.
+    auto alignAmp = std::make_unique<BassAmp>();
+    alignAmp->prepare(kRate);
+    BassAmpSettings alignS = s;
+    alignS.channel = BassAmpChannel::Clean;
+    alignS.mixer.enabled = true;
+    alignS.mixer.followChain = false;
+    alignS.mixer.di = 1.0;
+    alignS.mixer.amp = 0.0;
+    alignS.mixer.cab = 0.0;
+    alignAmp->setSettings(alignS);
+    alignAmp->reset();
+    std::vector<float> pulse(128, 0.0f), diL(128), diR(128);
+    pulse[32] = 1.0f;
+    alignAmp->process(pulse.data(), diL.data(), diR.data(), 128);
+    int peakIdx = 0;
+    for (int i = 1; i < 128; ++i)
+        if (std::abs(diL[static_cast<size_t>(i)]) > std::abs(diL[static_cast<size_t>(peakIdx)]))
+            peakIdx = i;
+    check(peakIdx == 34 && std::abs(diL[34] - 1.0f) < 1e-6f,
+          "SolidPunch 1x mixer DI path delays dry by exactly 2 samples to align with PolyADAA");
+
+    // 3. SolidPunch 1x Distortion aliasing suppression on a 5 kHz sine at 48 kHz.
+    auto aliasAmp = std::make_unique<BassAmp>();
+    aliasAmp->prepare(kRate);
+    BassAmpSettings distS = s;
+    distS.channel = BassAmpChannel::Distortion;
+    distS.gain = 0.9;
+    aliasAmp->setSettings(distS);
+    std::vector<float> tone(7200), distL(7200), distR(7200);
+    for (int i = 0; i < 7200; ++i)
+        tone[static_cast<size_t>(i)] = static_cast<float>(0.45 * std::sin(2.0 * kPi * 5000.0 * i / kRate));
+    aliasAmp->process(tone.data(), distL.data(), distR.data(), 7200);
+    const double fundDb = bandDb(distL, 4900.0, 5100.0, 2400, 4800);
+    const double alias3kDb = bandDb(distL, 2900.0, 3100.0, 2400, 4800);
+    const double alias13kDb = bandDb(distL, 12900.0, 13100.0, 2400, 4800);
+    const double worstAliasDb = std::max(alias3kDb, alias13kDb);
+    const double sfdrDb = fundDb - worstAliasDb;
+    std::printf("SolidPunch 1x Distortion 5kHz: fund=%.1f dB, alias3k=%.1f dB, alias13k=%.1f dB, SFDR=%.1f dB\n",
+                fundDb, alias3kDb, alias13kDb, sfdrDb);
+    check(sfdrDb > 30.0, "SolidPunch 1x PolyADAA suppresses high-frequency foldback aliasing (> 30 dB SFDR)");
 }
 
 void testPrePrepareAndNonFinite()
@@ -569,7 +686,7 @@ void testPrePrepareAndNonFinite()
     const float nanF = std::numeric_limits<float>::quiet_NaN();
     const float infF = std::numeric_limits<float>::infinity();
 
-    BassAmp amp;
+    auto amp = std::make_unique<BassAmp>();
     BassAmpSettings s;
     s.on = true;
     s.cabinetOn = true;
@@ -580,25 +697,25 @@ void testPrePrepareAndNonFinite()
     s.room = -inf;
     s.mixer.enabled = true;
     s.mixer.di = nan;
-    amp.setSettings(s);
-    amp.reset();
+    amp->setSettings(s);
+    amp->reset();
 
     std::vector<float> in(64, 0.25f);
     in[0] = nanF;
     in[1] = infF;
     std::vector<float> left(64, 99.0f), right(64, 99.0f);
-    amp.process(in.data(), left.data(), right.data(), 64);
+    amp->process(in.data(), left.data(), right.data(), 64);
     bool prePass = left[0] == 0.0f && right[0] == 0.0f && left[1] == 0.0f && right[1] == 0.0f;
     for (int i = 2; i < 64; ++i)
         prePass = prePass && left[static_cast<size_t>(i)] == 0.25f && right[static_cast<size_t>(i)] == 0.25f;
     check(prePass, "unprepared BassAmp process() safely passes sanitized dry through without crashing");
 
-    amp.prepare(48000.0);
+    amp->prepare(48000.0);
     in[0] = nanF;
     in[1] = infF;
     in[2] = -infF;
     in[3] = 1.0e20f;
-    amp.process(in.data(), left.data(), right.data(), 64);
+    amp->process(in.data(), left.data(), right.data(), 64);
     bool allFinite = true;
     for (int i = 0; i < 64; ++i)
         allFinite = allFinite && std::isfinite(left[static_cast<size_t>(i)])
@@ -610,7 +727,7 @@ void testPrePrepareAndNonFinite()
     {
         for (int i = 0; i < 64; ++i)
             in[static_cast<size_t>(i)] = 0.2f * std::sin(2.0f * 3.14159265f * 82.4f * (b * 64 + i) / 48000.0f);
-        amp.process(in.data(), left.data(), right.data(), 64);
+        amp->process(in.data(), left.data(), right.data(), 64);
         if (b >= 30)
             for (float v : left)
                 rms += static_cast<double>(v) * v;
@@ -629,6 +746,7 @@ int main()
     testMicVolumePanAndPhase();
     testIndependentAmpAndCabinetModes();
     testTenMicsDelaySamplesAndBypassBoundaries();
+    testSolidPunchPolyAdaaAliasingAlignmentAndReset();
     testPrePrepareAndNonFinite();
     if (failures == 0)
         std::printf("Basstra.BassAmp: all checks passed\n");
