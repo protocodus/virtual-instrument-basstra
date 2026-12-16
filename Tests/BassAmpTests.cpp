@@ -495,7 +495,7 @@ void testTenMicsDelaySamplesAndBypassBoundaries()
     amp->setSettings(s);
     check(amp->delaySamples() == 15, "delaySamples is 15 for 4x halfband filters when amp is on at 48 kHz");
 
-    // SolidPunch dual-stage PolyADAA adds 4 internal samples (1x: 4, 2x: 11 + 2 = 13, 4x: 15 + 1 = 16).
+    // SolidPunch dual-stage LinearPhaseFir5 PolyADAA adds 8 internal samples (1x: 8, 2x: 11 + 4 = 15, 4x: 15 + 2 = 17).
     s.model = BassAmpModel::SolidPunch;
     s.on = false;
     s.cabinetOn = false;
@@ -508,13 +508,13 @@ void testTenMicsDelaySamplesAndBypassBoundaries()
     s.on = true;
     s.oversampling = 1;
     amp->setSettings(s);
-    check(amp->delaySamples() == 4, "SolidPunch delaySamples is 4 at 1x oversampling");
+    check(amp->delaySamples() == 8, "SolidPunch delaySamples is 8 at 1x oversampling");
     s.oversampling = 2;
     amp->setSettings(s);
-    check(amp->delaySamples() == 13, "SolidPunch delaySamples is 13 at 2x oversampling");
+    check(amp->delaySamples() == 15, "SolidPunch delaySamples is 15 at 2x oversampling");
     s.oversampling = 4;
     amp->setSettings(s);
-    check(amp->delaySamples() == 16, "SolidPunch delaySamples is 16 at 4x oversampling");
+    check(amp->delaySamples() == 17, "SolidPunch delaySamples is 17 at 4x oversampling");
 
     {
         auto perf = std::make_unique<BasstraPerformer>();
@@ -539,13 +539,13 @@ void testTenMicsDelaySamplesAndBypassBoundaries()
         pc.amp.on = true;
         pc.oversampling = 1;
         perf->setControls(pc);
-        check(perf->latencySamples() == 96 + 4, "Performer SolidPunch latencySamples is 100 at 1x");
+        check(perf->latencySamples() == 96 + 8, "Performer SolidPunch latencySamples is 104 at 1x");
         pc.oversampling = 2;
         perf->setControls(pc);
-        check(perf->latencySamples() == 96 + 16 + 13, "Performer SolidPunch latencySamples is 125 at 2x");
+        check(perf->latencySamples() == 96 + 16 + 15, "Performer SolidPunch latencySamples is 127 at 2x");
         pc.oversampling = 4;
         perf->setControls(pc);
-        check(perf->latencySamples() == 96 + 19 + 16, "Performer SolidPunch latencySamples is 131 at 4x");
+        check(perf->latencySamples() == 96 + 19 + 17, "Performer SolidPunch latencySamples is 132 at 4x");
         pc.amp.on = false;
         perf->setControls(pc);
         check(perf->latencySamples() == 96 + 19, "Performer SolidPunch latencySamples drops amp delay when bypassed at 4x");
@@ -636,7 +636,7 @@ void testSolidPunchPolyAdaaAliasingAlignmentAndReset()
         maxResetDiff = std::max(maxResetDiff, std::abs(outL[static_cast<size_t>(i)] - refL[static_cast<size_t>(i)]));
     check(maxResetDiff == 0.0f, "SolidPunch reset() is bit-equivalent to fresh prepare()");
 
-    // 2. Parallel DI dry-delay AND true wet-path impulse/phase delay match SolidPunch DelaySamples() (4 @ 1x, 13 @ 2x, 16 @ 4x).
+    // 2. Parallel DI dry-delay AND true wet-path impulse/phase delay match SolidPunch DelaySamples() (8 @ 1x, 15 @ 2x, 17 @ 4x).
     auto alignAmp = std::make_unique<BassAmp>();
     alignAmp->prepare(kRate);
     BassAmpSettings alignS = s;
@@ -655,10 +655,10 @@ void testSolidPunchPolyAdaaAliasingAlignmentAndReset()
     for (int i = 1; i < 128; ++i)
         if (std::abs(diL[static_cast<size_t>(i)]) > std::abs(diL[static_cast<size_t>(peakIdx)]))
             peakIdx = i;
-    check(peakIdx == 32 + alignAmp->delaySamples() && alignAmp->delaySamples() == 4 && std::abs(diL[36] - 1.0f) < 1e-6f,
-          "SolidPunch 1x mixer DI path delays dry by exactly 4 samples to align with dual PolyADAA");
+    check(peakIdx == 32 + alignAmp->delaySamples() && alignAmp->delaySamples() == 8 && std::abs(diL[40] - 1.0f) < 1e-6f,
+          "SolidPunch 1x mixer DI path delays dry by exactly 8 samples to align with dual LinearPhaseFir5 PolyADAA");
 
-    // 2b. True wet-path impulse peak verification at 1x (4), 2x (13), and 4x (16).
+    // 2b. True wet-path impulse peak verification at 1x (8), 2x (15), and 4x (17).
     for (const int os : {1, 2, 4})
     {
         auto wetAmp = std::make_unique<BassAmp>();
@@ -687,12 +687,16 @@ void testSolidPunchPolyAdaaAliasingAlignmentAndReset()
         for (int i = 1; i < 128; ++i)
             if (std::abs(wetL[static_cast<size_t>(i)]) > std::abs(wetL[static_cast<size_t>(wetPeakIdx)]))
                 wetPeakIdx = i;
+        const float peakAbs = std::abs(wetL[static_cast<size_t>(wetPeakIdx)]);
+        float preMax = 0.0f;
+        for (int i = 0; i < wetPeakIdx; ++i)
+            preMax = std::max(preMax, std::abs(wetL[static_cast<size_t>(i)]));
         const int expectedDelay = wetAmp->delaySamples();
         const int measuredDelay = wetPeakIdx - 32;
-        std::printf("SolidPunch %dx wet-path impulse delay: measured=%d, delaySamples()=%d\n",
-                    os, measuredDelay, expectedDelay);
-        check(measuredDelay == expectedDelay,
-              "SolidPunch wet-path impulse peak lands at exact delaySamples()");
+        std::printf("SolidPunch %dx wet-path impulse delay: measured=%d, delaySamples()=%d, preMax/peak=%.4f\n",
+                    os, measuredDelay, expectedDelay, peakAbs > 0.0f ? (preMax / peakAbs) : 0.0f);
+        check(measuredDelay == expectedDelay && preMax < 0.4f * peakAbs,
+              "SolidPunch wet-path impulse peak lands at exact delaySamples() with bounded FIR5 pre-ringing");
     }
 
     // 3. SolidPunch 1x Distortion aliasing suppression on a 5 kHz sine at 48 kHz.
@@ -714,6 +718,40 @@ void testSolidPunchPolyAdaaAliasingAlignmentAndReset()
     std::printf("SolidPunch 1x Distortion 5kHz: fund=%.1f dB, alias3k=%.1f dB, alias13k=%.1f dB, SFDR=%.1f dB\n",
                 fundDb, alias3kDb, alias13kDb, sfdrDb);
     check(sfdrDb > 30.0, "SolidPunch 1x PolyADAA suppresses high-frequency foldback aliasing (> 30 dB SFDR)");
+
+    // 4. Heavy-drive 5 kHz & 10 kHz SolidPunch peak-boundedness check (zero residual bypass overshoot).
+    for (const double freqHz : {5000.0, 10000.0})
+    {
+        auto hotAmp = std::make_unique<BassAmp>();
+        hotAmp->prepare(kRate);
+        BassAmpSettings hotS = s;
+        hotS.channel = BassAmpChannel::Distortion;
+        hotS.gain = 1.0;
+        hotS.master = 1.0;
+        hotS.contour = 0.0;
+        hotS.oversampling = 1;
+        hotS.cabinetOn = false;
+        hotS.room = 0.0;
+        hotAmp->setSettings(hotS);
+        hotAmp->reset();
+
+        std::vector<float> hotIn(4800), hotL(4800), hotR(4800);
+        for (int i = 0; i < 4800; ++i)
+            hotIn[static_cast<size_t>(i)] = static_cast<float>(15.0 * std::sin(2.0 * kPi * freqHz * i / kRate));
+        hotAmp->process(hotIn.data(), hotL.data(), hotR.data(), 4800);
+
+        float peakOut = 0.0f;
+        bool allFinite = true;
+        for (int i = 2400; i < 4800; ++i)
+        {
+            const float v = std::abs(hotL[static_cast<size_t>(i)]);
+            allFinite = allFinite && std::isfinite(hotL[static_cast<size_t>(i)]) && std::isfinite(hotR[static_cast<size_t>(i)]);
+            peakOut = std::max(peakOut, v);
+        }
+        std::printf("SolidPunch 1x heavy-drive %.0f Hz: peak=%.4f V\n", freqHz, peakOut);
+        check(allFinite && peakOut <= 4.0f,
+              "SolidPunch heavy-drive 5kHz/10kHz output remains bounded without residual HF bypass spike");
+    }
 }
 
 void testPrePrepareAndNonFinite()
