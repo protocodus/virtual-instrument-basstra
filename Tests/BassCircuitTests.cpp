@@ -434,6 +434,182 @@ void testPIgnoresJazz()
     check(same, "the P ignores the J's bridge Volume and coil");
 }
 
+void testContractiveBalanceAndLiveSweeps()
+{
+    namespace math = protocodus::dsp::math;
+    namespace circuits = protocodus::dsp::circuits;
+
+    const auto packPhiNorm = [](const auto& solver, std::size_t n) {
+        std::array<double, 16 * 16> phi {};
+        for (std::size_t r = 0; r < n; ++r)
+            for (std::size_t c = 0; c < n; ++c)
+                phi[r * n + c] = solver.Phi(r, c);
+        return math::detail::SpectralNorm2<16>(phi.data(), n);
+    };
+
+    // 1. Verify ||Phi_tilde||_2 < 1 across P & J, sample rates, and pot extremes.
+    double worstBalancedNorm = 0.0;
+    for (double sr : {44100.0, 48000.0, 96000.0})
+    {
+        BassCircuit circuit;
+        circuit.prepare(sr);
+        for (double vol : {0.0, 0.25, 0.5, 1.0})
+        {
+            for (double tone : {0.0, 0.5, 1.0})
+            {
+                BassCircuit::Controls pCtrl;
+                pCtrl.bass = BassCircuit::Bass::p;
+                pCtrl.volume = vol;
+                pCtrl.tone = tone;
+                circuit.setControls(pCtrl);
+                check(circuit.isContractiveBalanced(), "P bass stays contractive balanced");
+                check(circuit.contractiveReport().converged, "P bass Lyapunov balance converged");
+                const double pNorm = packPhiNorm(circuit.precisionNetwork().Solver(),
+                                                 BassCircuit::stateCount);
+                check(pNorm < 1.0 && circuit.contractiveReport().balancedSpectralNorm < 1.0,
+                      "P bass ||Phi_tilde||_2 < 1");
+                check(std::abs(pNorm - circuit.contractiveReport().balancedSpectralNorm) < 1.0e-12,
+                      "P bass measured ||Phi_tilde||_2 matches report");
+                worstBalancedNorm = std::max(worstBalancedNorm, pNorm);
+
+                for (double bVol : {0.0, 0.5, 1.0})
+                {
+                    BassCircuit::Controls jCtrl;
+                    jCtrl.bass = BassCircuit::Bass::j;
+                    jCtrl.volume = vol;
+                    jCtrl.bridgeVolume = bVol;
+                    jCtrl.tone = tone;
+                    circuit.setControls(jCtrl);
+                    check(circuit.isContractiveBalanced(), "J bass stays contractive balanced");
+                    check(circuit.contractiveReport().converged, "J bass Lyapunov balance converged");
+                    const double jNorm = packPhiNorm(circuit.jazzNetwork().Solver(),
+                                                     BassCircuit::jStateCount);
+                    check(jNorm < 1.0 && circuit.contractiveReport().balancedSpectralNorm < 1.0,
+                          "J bass ||Phi_tilde||_2 < 1");
+                    check(std::abs(jNorm - circuit.contractiveReport().balancedSpectralNorm) < 1.0e-12,
+                          "J bass measured ||Phi_tilde||_2 matches report");
+                    worstBalancedNorm = std::max(worstBalancedNorm, jNorm);
+                }
+            }
+        }
+    }
+    std::printf("BassCircuit contractive worst ||Phi_tilde||_2 = %.6f\n", worstBalancedNorm);
+
+    // 2. Verify click-free live pot sweeps for both P and J against unbalanced reference.
+    constexpr double fs = 48000.0;
+    constexpr int totalSamples = 72000;
+    const auto bassLoad = []() {
+        circuits::PickupNetworkLoad load;
+        load.potOhms = BassCircuit::potOhms;
+        load.toneFarads = BassCircuit::toneFarads;
+        load.cableFarads = BassCircuit::cableFarads;
+        load.ampInputOhms = BassCircuit::ampInputOhms;
+        load.contactOhms = BassCircuit::contactOhms;
+        load.potEndOhms = BassCircuit::potEndOhms;
+        return load;
+    };
+
+    // P-bass live sweep
+    {
+        BassCircuit bal;
+        bal.prepare(fs);
+        circuits::SwitchBusPickupNetwork<1, 1> ref;
+        ref.SetContractiveBalanced(false);
+        circuits::SwitchBusPickupNetwork<1, 1>::Configuration cfg {};
+        cfg.coils = {circuits::CoilSpec {BassCircuit::coilOhms, BassCircuit::coilHenries,
+                                         BassCircuit::coilFarads, BassCircuit::eddyOhms}};
+        cfg.coilConnected = {true};
+        cfg.toneConnected = {true};
+        cfg.load = bassLoad();
+        ref.Prepare(fs, cfg);
+
+        double maxDiff = 0.0;
+        double maxStep = 0.0;
+        double prevY = 0.0;
+        for (int i = 0; i < totalSamples; ++i)
+        {
+            const double t = static_cast<double>(i) / static_cast<double>(totalSamples - 1);
+            if (i % 8 == 0)
+            {
+                const double vol = 0.5 + 0.5 * std::cos(2.0 * pi * t);
+                const double tone = 0.5 + 0.5 * std::sin(2.0 * pi * 2.0 * t);
+                BassCircuit::Controls c;
+                c.bass = BassCircuit::Bass::p;
+                c.volume = vol;
+                c.tone = tone;
+                bal.setControls(c);
+                cfg.volumeRotation = vol;
+                cfg.toneRotation = {tone};
+                ref.Configure(cfg);
+            }
+            const double x = std::sin(2.0 * pi * 220.0 * i / fs);
+            const double yBal = bal.process(x);
+            const double yRef = ref.Process(&x);
+            maxDiff = std::max(maxDiff, std::abs(yBal - yRef));
+            if (i > 0)
+                maxStep = std::max(maxStep, std::abs(yBal - prevY));
+            prevY = yBal;
+        }
+        std::printf("BassCircuit P live sweep: maxDiff=%.3e, maxStep=%.4f\n", maxDiff, maxStep);
+        check(maxDiff < 1.0e-10, "P bass live pot sweep matches unbalanced physical reference");
+        check(maxStep < 0.15, "P bass live pot sweep is click-free");
+    }
+
+    // J-bass live sweep
+    {
+        BassCircuit bal;
+        BassCircuit::Controls initCtrl;
+        initCtrl.bass = BassCircuit::Bass::j;
+        bal.setControls(initCtrl);
+        bal.prepare(fs);
+
+        circuits::DualVolumePickupNetwork ref;
+        ref.SetContractiveBalanced(false);
+        circuits::DualVolumePickupNetwork::Configuration cfg {};
+        cfg.neckCoil = {BassCircuit::jNeckOhms, BassCircuit::jNeckHenries,
+                        BassCircuit::jNeckFarads, BassCircuit::jNeckEddyOhms};
+        cfg.bridgeCoil = {BassCircuit::jBridgeOhms, BassCircuit::jBridgeHenries,
+                          BassCircuit::jBridgeFarads, BassCircuit::jBridgeEddyOhms};
+        cfg.load = bassLoad();
+        ref.Prepare(fs, cfg);
+
+        double maxDiff = 0.0;
+        double maxStep = 0.0;
+        double prevY = 0.0;
+        for (int i = 0; i < totalSamples; ++i)
+        {
+            const double t = static_cast<double>(i) / static_cast<double>(totalSamples - 1);
+            if (i % 8 == 0)
+            {
+                const double nVol = 0.5 + 0.5 * std::cos(2.0 * pi * t);
+                const double bVol = 0.5 - 0.5 * std::cos(2.0 * pi * 1.5 * t);
+                const double tone = 0.5 + 0.5 * std::sin(2.0 * pi * 2.0 * t);
+                BassCircuit::Controls c;
+                c.bass = BassCircuit::Bass::j;
+                c.volume = nVol;
+                c.bridgeVolume = bVol;
+                c.tone = tone;
+                bal.setControls(c);
+                cfg.neckVolume = nVol;
+                cfg.bridgeVolume = bVol;
+                cfg.toneRotation = tone;
+                ref.Configure(cfg);
+            }
+            const double e0 = std::sin(2.0 * pi * 220.0 * i / fs);
+            const double e1 = -0.6 * std::sin(2.0 * pi * 220.0 * i / fs);
+            const double yBal = bal.process(e0, e1);
+            const double yRef = ref.Process(e0, e1);
+            maxDiff = std::max(maxDiff, std::abs(yBal - yRef));
+            if (i > 0)
+                maxStep = std::max(maxStep, std::abs(yBal - prevY));
+            prevY = yBal;
+        }
+        std::printf("BassCircuit J live sweep: maxDiff=%.3e, maxStep=%.4f\n", maxDiff, maxStep);
+        check(maxDiff < 1.0e-10, "J bass live pot sweep matches unbalanced physical reference");
+        check(maxStep < 0.15, "J bass live pot sweep is click-free");
+    }
+}
+
 int main()
 {
     testTaper();
@@ -450,6 +626,7 @@ int main()
     testJazzAgainstAnalogMath(96000.0);
     testJazzVolumes();
     testPIgnoresJazz();
+    testContractiveBalanceAndLiveSweeps();
     if (failures == 0)
         std::printf("BassCircuit: all checks passed\n");
     return failures == 0 ? 0 : 1;

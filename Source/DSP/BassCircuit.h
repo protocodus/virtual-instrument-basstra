@@ -139,6 +139,25 @@ public:
     static constexpr int jStateCount = 6;
     static constexpr int jInputCount = 2;
 
+    bool isContractiveBalanced() const noexcept
+    {
+        return current.bass == Bass::j ? jazz.IsContractiveBalanced()
+                                       : precision.IsContractiveBalanced();
+    }
+    const protocodus::dsp::math::ContractiveBalanceReport& contractiveReport() const noexcept
+    {
+        return current.bass == Bass::j ? jazz.ContractiveReport()
+                                       : precision.ContractiveReport();
+    }
+    const protocodus::dsp::circuits::SwitchBusPickupNetwork<inputCount, 1>& precisionNetwork() const noexcept
+    {
+        return precision;
+    }
+    const protocodus::dsp::circuits::DualVolumePickupNetwork& jazzNetwork() const noexcept
+    {
+        return jazz;
+    }
+
 private:
     void updateCoefficients() noexcept;
     void updateJazzCoefficients() noexcept;

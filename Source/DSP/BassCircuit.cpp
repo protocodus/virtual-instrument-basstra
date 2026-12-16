@@ -77,6 +77,8 @@ double BassCircuit::audioTaper(double rotation) noexcept
 void BassCircuit::prepare(double rate) noexcept
 {
     sampleRate = sanitizeSampleRate(rate);
+    precision.SetContractiveBalanced(true);
+    jazz.SetContractiveBalanced(true);
     precision.Prepare(sampleRate, buildPrecisionConfig(current));
     jazz.Prepare(sampleRate, buildJazzConfig(current));
 }
