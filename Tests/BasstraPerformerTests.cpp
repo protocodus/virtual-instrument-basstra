@@ -5063,14 +5063,28 @@ int main()
         raw.noteOn(0, -1, 100);
         raw.noteOn(0, 128, 100);
         raw.noteOn(0, 28, 0);
-        std::array<float, 64> outL {}, outR {};
+        std::array<float, 64> outL {}, outR {}, diL {}, diR {}, ampL {}, ampR {}, cabL {}, cabR {};
         outL.fill(42.0f);
         outR.fill(42.0f);
-        raw.render(outL.data(), outR.data(), 64);
+        diL.fill(7.0f);
+        diR.fill(7.0f);
+        ampL.fill(7.0f);
+        ampR.fill(7.0f);
+        cabL.fill(7.0f);
+        cabR.fill(7.0f);
+        basstra::BasstraPerformer::Taps rawTaps {};
+        rawTaps.rig = { {diL.data(), diR.data()}, {ampL.data(), ampR.data()}, {cabL.data(), cabR.data()} };
+        raw.render(outL.data(), outR.data(), 64, rawTaps);
         bool cleanZero = true;
         for (int i = 0; i < 64; ++i)
-            cleanZero = cleanZero && outL[static_cast<size_t>(i)] == 0.0f && outR[static_cast<size_t>(i)] == 0.0f;
-        check(cleanZero, "unprepared BasstraPerformer render outputs finite zero silence");
+        {
+            const auto idx = static_cast<size_t>(i);
+            cleanZero = cleanZero && outL[idx] == 0.0f && outR[idx] == 0.0f
+                && diL[idx] == 0.0f && diR[idx] == 0.0f
+                && ampL[idx] == 0.0f && ampR[idx] == 0.0f
+                && cabL[idx] == 0.0f && cabR[idx] == 0.0f;
+        }
+        check(cleanZero, "unprepared BasstraPerformer render outputs finite zero silence across main and taps");
 
         // Post-vibrato tuning & reset-after-vibrato determinism.
         auto vib = makePerformer();
@@ -5095,7 +5109,7 @@ int main()
         check(render(*vib, 0.3) == render(*fresh, 0.3),
               "reset() after vibrato restores tuning and determinism bit-exactly");
 
-        // Mid-note oversampling switch preserves fretted pitch & bend state.
+        // Mid-note oversampling switch preserves fretted pitch immediately (before any new strike).
         auto os = makePerformer();
         basstra::BasstraControls osCtrl;
         osCtrl.life = 0.0;
@@ -5103,15 +5117,14 @@ int main()
         os->setControls(osCtrl);
         os->noteOn(0, 33, 95, 0); // A1 on E string (fret 5)
         render(*os, 0.08);
+        const double beforeOsHz = os->engine().fundamentalHz(0);
         osCtrl.oversampling = 2;
         os->setControls(osCtrl);
-        os->noteOn(0, 33, 95, 0); // restrike held shape at 2x
-        const auto switched = render(*os, 0.45);
-        const double centsSwitch = centsFrom(switched, rate, hzOf(33));
-        check(std::abs(centsSwitch) < 5.0,
-              "oversampling switch preserves held fret tuning");
+        const double immediateCents = 1200.0 * std::log2(os->engine().fundamentalHz(0) / beforeOsHz);
+        check(beforeOsHz > 50.0 && std::abs(immediateCents) < 1e-6,
+              "oversampling switch preserves held fret fundamentalHz immediately before any new strike");
 
-        // Releasing a bent/vibrato fretted note resets open-string bend once the finger leaves.
+        // Releasing a bent/vibrato fretted note resets open-string bend once the finger leaves (before any new strike).
         auto bendRel = makePerformer();
         bendRel->setControls(steady);
         bendRel->noteOn(0, basstra::BasstraPerformer::firstArticulationKey + 7, 100); // vibrato
@@ -5121,13 +5134,14 @@ int main()
         bendRel->channelPressure(0.0);
         bendRel->noteOn(0, basstra::BasstraPerformer::firstArticulationKey, 100); // sustain
         bendRel->noteOff(0, 35);
-        render(*bendRel, 0.05); // past leaveString
+        render(*bendRel, 0.12); // past 50 ms lookahead + 15 ms lift leaveString
+        const double afterLiftCents = 1200.0 * std::log2(bendRel->engine().fundamentalHz(0) / tunedHz(0));
+        check(std::abs(bendRel->engine().bridge().bendRatio(0) - 1.0) < 1e-9 && std::abs(afterLiftCents) < 1e-6,
+              "open string fundamentalHz and bendRatio reset to tuned open E after vibrato leaveString");
         bendRel->allNotesOff();
-        bendRel->noteOn(0, 28, 85, 0); // open E1
-        const auto openAfterVib = render(*bendRel, 0.6);
-        const double centsOpen = centsFrom(openAfterVib, rate, hzOf(28));
-        check(std::abs(centsOpen) < 3.0,
-              "open string after vibrato release + allNotesOff stays in tune");
+        const double afterPanicCents = 1200.0 * std::log2(bendRel->engine().fundamentalHz(0) / tunedHz(0));
+        check(std::abs(bendRel->engine().bridge().bendRatio(0) - 1.0) < 1e-9 && std::abs(afterPanicCents) < 1e-6,
+              "open string fundamentalHz stays in tune after allNotesOff without restrike");
     }
     if (failures == 0)
         std::printf("BasstraPerformer: all checks passed\n");

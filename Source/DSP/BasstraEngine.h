@@ -194,6 +194,7 @@ private:
     // The coils the bass reads (coilsOf).
     int activeCoils = 1;
     int phase = 0;
+    bool isPrepared = false;
 };
 
 } // namespace basstra

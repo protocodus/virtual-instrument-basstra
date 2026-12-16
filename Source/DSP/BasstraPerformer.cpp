@@ -963,7 +963,7 @@ void BasstraPerformer::prepare(double rate)
     reset();
     setControls(current);
     outputGain.Snap(outputGain.target);
-    prepared = true;
+    isPrepared = true;
 }
 
 void BasstraPerformer::reset() noexcept
@@ -1069,7 +1069,7 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
     guitar->setControls(current.circuit);
     guitar->setStringAge(current.stringAge);
     guitar->setStringType(current.stringType);
-    if (prepared && guitar->oversamplingFactor() != prevOversampling)
+    if (isPrepared && guitar->oversamplingFactor() != prevOversampling)
     {
         for (int s = 0; s < BasstraEngine::stringCount; ++s)
         {
@@ -1078,17 +1078,10 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
             {
                 guitar->setFret(s, stoppedFret(st.fret, st.place));
                 guitar->setBend(s, st.bend);
-                if (st.extraPressMetres > 0.0)
-                    guitar->setExtraFretPress(s, st.extraPressMetres);
             }
             else if (st.fret < 0.0)
             {
                 guitar->setFret(s, st.fret);
-            }
-            if (st.handResting)
-            {
-                const double atFret = st.note >= 0 || st.fretted ? stoppedFret(st.fret, st.place) : hand;
-                guitar->setDamper(s, 1, fingerMetres(*guitar, s, atFret, st.place), fingerResistance, fingerWidth);
             }
         }
     }
@@ -1587,7 +1580,8 @@ void BasstraPerformer::release(int s, bool handMoves) noexcept
     // The finger lets the string go still bent, as a player mutes a bend or
     // a vibrato where it is: dropping it here retuned the ringing string by
     // up to a whole tone in one step, a click and a downward swoop at every
-    // release of a bent note. The next note on the string sets its own bend.
+    // release of a bent note. leaveString() and allNotesOff() reset bend to
+    // 1.0 once the finger leaves or the string clears.
     const double bent = st.bend;
     const std::uint64_t order = st.order;
     const int prepared = st.prepared;
@@ -3506,12 +3500,16 @@ void BasstraPerformer::render(float* left, float* right, int samples, Taps taps)
 {
     if (!left || !right || samples <= 0)
         return;
-    if (!prepared)
+    if (!isPrepared)
     {
         for (int i = 0; i < samples; ++i)
         {
             left[i] = 0.0f;
             right[i] = 0.0f;
+            taps.rig.Bypass(i, 0.0, 0.0);
+            taps.stringMic.Write(i, 0.0, 0.0);
+            for (auto& p : taps.pickups)
+                p.Write(i, 0.0, 0.0);
         }
         return;
     }

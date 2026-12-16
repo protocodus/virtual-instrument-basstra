@@ -544,7 +544,7 @@ private:
     std::array<Midi, maxMidi> delayed {};
     int delayedHead = 0, delayedCount = 0;
     int latency = 0;
-    bool prepared = false;
+    bool isPrepared = false;
 
     std::int64_t now = 0;
 };

@@ -11,6 +11,11 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.12.1 — 2026-12-16 — Release hardening and ProtocodusDSP 0.99.2
+
+- Reset open-string bend and wheel state cleanly when releasing a bent or vibrato fretted note (`leaveString` / `allNotesOff`), and clear stale bridge/glide state on `BasstraEngine::reset()`.
+- Hardened `BasstraPerformer`, `BasstraEngine`, and `BassString` pre-`prepare()`, non-finite input, and setter bounds checks, and updated `External/ProtocodusDSP` to `0.99.2`.
+
 ### 3.12.0 — 2026-12-14 — Flatwound voicing, bass two-plane beating & low-B stiffness
 
 - **Flatwound string voicing (`BassString::StringType::flatwound`).** Exposes `BasstraControls::stringType` (`roundwound` default, unchanged to the bit, or `flatwound`) modelling ribbon-wrap inter-wrap midrange/treble damping, ~1.5× bending stiffness, and smooth ground-surface wrap-ridge excitation (~16.5 dB quieter scrape/rub; Pakarinen, Penttinen and Bank, JASA 2007).
@@ -225,6 +230,9 @@ Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#h
 
 ## Known gaps
 
+- **Switching oversampling mid-note mutes ringing strings.** Changing
+  oversampling re-runs `BasstraEngine::prepare()` and `reset()`, clearing the
+  string rails while restoring held fret and bend tuning for the next stroke.
 - **The J bass includes a player’s touch.** Choosing J also selects a
   softer finger release for new ordinary finger strokes. The fraction of
   the contact that rolls away and the extra time it takes are estimates

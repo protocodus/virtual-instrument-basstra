@@ -164,6 +164,7 @@ public:
     // updates every updateSamples of its own.
     void prepare(double sampleRate, int stringIndex, int updateSamples = controlPeriod) noexcept;
     void reset() noexcept;
+    static bool acceptsSeconds(double seconds, double rate) noexcept;
     // Clears the motion a string that has fallen quiet still holds
     // (BasstraEngine), so its next stroke starts from rest as a fresh
     // string's does, to the bit. Its tuning, taps and dampers stay.

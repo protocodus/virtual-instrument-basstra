@@ -777,12 +777,18 @@ void BassString::reset() noexcept
     }
 }
 
+bool BassString::acceptsSeconds(double seconds, double rate) noexcept
+{
+    return math::IsFinite(seconds) && rate > 0.0 && math::IsFinite(rate)
+        && math::Ceil(math::Abs(seconds) * rate) < static_cast<double>(INT_MAX);
+}
+
 void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
                               double chatterSeconds) noexcept
 {
     if (spec == nullptr || !(samplesPerMetre > 0.0) || !(characteristicImpedance > 0.0)
         || !math::IsFinite(kilogramsPerSecond) || !math::IsFinite(chatterMetres)
-        || !math::IsFinite(chatterSeconds) || math::Ceil(math::Max(0.0, chatterSeconds) * sampleRate) >= INT_MAX)
+        || !acceptsSeconds(chatterSeconds, sampleRate))
         return;
     const double z = characteristicImpedance;
     const bool wasChattering = chattering;
@@ -2000,8 +2006,9 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
 
 void BassString::muteTouch(double touchNewtons, double decaySeconds, std::uint32_t seed) noexcept
 {
-    if (!math::IsFinite(touchNewtons) || !math::IsFinite(decaySeconds)
-        || touchNewtons <= 0.0 || decaySeconds <= 0.0 || sampleRate <= 0.0)
+    if (spec == nullptr || !tuned || !(characteristicImpedance > 0.0) || !(sampleRate > 0.0)
+        || !math::IsFinite(touchNewtons) || !math::IsFinite(decaySeconds)
+        || touchNewtons <= 0.0 || decaySeconds <= 0.0)
         return;
     skinPole = muteSkinPole;
     skinSecondPole = muteSkinPole;
@@ -2100,8 +2107,8 @@ void BassString::rub(double metresFromBridge, double speed, double newtons) noex
 void BassString::press(double depthMetres, double seconds, double landingScale) noexcept
 {
     if (spec == nullptr || !tuned
-        || !math::IsFinite(depthMetres) || !math::IsFinite(seconds) || !math::IsFinite(landingScale)
-        || math::Ceil(math::Abs(seconds) * sampleRate) >= INT_MAX)
+        || !math::IsFinite(depthMetres) || !math::IsFinite(landingScale)
+        || !acceptsSeconds(seconds, sampleRate))
         return;
     pressDepth = depthMetres;
     // Up to twice the rigid stroke's speed the path still runs one way,
@@ -2212,8 +2219,6 @@ void BassString::process(std::array<float, tapCount>& towardPoles,
 
 float BassString::arrive() noexcept
 {
-    if (spec == nullptr || !tuned)
-        return 0.0f;
     // The window of arrivals at the bridge moves on a sample: one a sample
     // old is final, as nothing behind the bridge is written.
     const size_t newest = static_cast<size_t>((write + leftOffset - 1) & railMask);
@@ -2293,12 +2298,6 @@ float BassString::arrive() noexcept
 void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPoles,
                         std::array<float, tapCount>& alongTop) noexcept
 {
-    if (spec == nullptr || !tuned)
-    {
-        towardPoles.fill(0.0f);
-        alongTop.fill(0.0f);
-        return;
-    }
     const double forceBefore = force;
     float fretMotion = 0.0f;
     if (pressPosition < pressLength)

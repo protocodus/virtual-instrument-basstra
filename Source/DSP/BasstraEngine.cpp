@@ -465,6 +465,7 @@ void BasstraEngine::prepare(double sampleRate) noexcept
     designKaiserDecimator<secondStagePairs>(decimator2, halfbandBeta);
     recorder.Prepare(decimator, decimator2);
     reset();
+    isPrepared = true;
 }
 
 void BasstraEngine::reset() noexcept
@@ -614,11 +615,10 @@ void BasstraEngine::rub(int stringIndex, double metresFromBridge, double speed,
 void BasstraEngine::press(int stringIndex, double fret, double depthMetres, double seconds,
                         double landingScale) noexcept
 {
-    if (stringIndex < 0 || stringIndex >= stringCount)
+    if (!isPrepared || stringIndex < 0 || stringIndex >= stringCount)
         return;
-    if (!math::IsFinite(fret) || !math::IsFinite(depthMetres) || !math::IsFinite(seconds)
-        || !math::IsFinite(landingScale)
-        || math::Abs(seconds * stringRate) >= INT_MAX)
+    if (!math::IsFinite(fret) || !math::IsFinite(depthMetres) || !math::IsFinite(landingScale)
+        || !BassString::acceptsSeconds(seconds, stringRate))
         return;
     setFret(stringIndex, fret);
     strings[static_cast<size_t>(stringIndex)].press(depthMetres, seconds, landingScale);
@@ -628,10 +628,10 @@ void BasstraEngine::press(int stringIndex, double fret, double depthMetres, doub
 void BasstraEngine::liftFromFret(int stringIndex, double kilogramsPerSecond, double chatterMetres,
                                  double chatterSeconds) noexcept
 {
-    if (stringIndex < 0 || stringIndex >= stringCount)
+    if (!isPrepared || stringIndex < 0 || stringIndex >= stringCount)
         return;
     if (!math::IsFinite(kilogramsPerSecond) || !math::IsFinite(chatterMetres)
-        || !math::IsFinite(chatterSeconds) || chatterSeconds * stringRate >= INT_MAX)
+        || !BassString::acceptsSeconds(chatterSeconds, stringRate))
         return;
     strings[static_cast<size_t>(stringIndex)].setFingerEnd(kilogramsPerSecond, chatterMetres, chatterSeconds);
     if (kilogramsPerSecond > 0.0 && fixedBridge.pressMetres(stringIndex) > 0.0)
@@ -928,6 +928,24 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         if (!running[k])
             continue;
         strings[k].leave(neckVelocity[k], taps, alongTop);
+        bool finiteTaps = true;
+        for (int c = 0; c < activeCoils; ++c)
+        {
+            if (!math::IsFinite(taps[static_cast<size_t>(c)])
+                || !math::IsFinite(alongTop[static_cast<size_t>(c)]))
+            {
+                finiteTaps = false;
+                break;
+            }
+        }
+        if (!finiteTaps)
+        {
+            strings[k].settle();
+            swing[k].fill(0.0f);
+            swingTop[k].fill(0.0f);
+            quietSamples[k] = quietLimit[k];
+            continue;
+        }
         bool quiet = true;
         for (int c = 0; c < activeCoils; ++c)
         {
@@ -960,6 +978,16 @@ void BasstraEngine::process(float* jackVolts, int samples, CoilBuffers coils) no
 {
     if (!jackVolts || samples <= 0)
         return;
+    if (!isPrepared)
+    {
+        for (int i = 0; i < samples; ++i)
+            jackVolts[i] = 0.0f;
+        for (float* buf : coils)
+            if (buf)
+                for (int i = 0; i < samples; ++i)
+                    buf[i] = 0.0f;
+        return;
+    }
     static_assert((controlPeriod & (controlPeriod - 1)) == 0, "controlPeriod must be power of 2");
     const bool record = recorder.Begin(coils);
     if (oversampling == 1)
