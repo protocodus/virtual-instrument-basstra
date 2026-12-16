@@ -333,6 +333,24 @@ void testNonFiniteInputs()
     const double finiteOut = circuit.process(1.0);
     check(std::isfinite(finiteOut) && std::abs(finiteOut) > 1e-6,
           "circuit recovers cleanly to normal response after non-finite inputs");
+
+    BassCircuit prePrepare;
+    BassCircuit::Controls jControls;
+    jControls.bass = BassCircuit::Bass::j;
+    jControls.volume = nan;
+    jControls.tone = inf;
+    jControls.bridgeVolume = -inf;
+    prePrepare.setControls(jControls);
+    prePrepare.prepare(48000.0);
+    bool jFinite = true;
+    for (int i = 0; i < 64; ++i)
+    {
+        const double y = prePrepare.process(i == 0 ? nan : 0.25, i == 1 ? inf : -0.25);
+        jFinite = jFinite && std::isfinite(y);
+    }
+    check(jFinite && prePrepare.controls().bass == BassCircuit::Bass::j
+              && prePrepare.controls().volume == 1.0 && prePrepare.controls().bridgeVolume == 1.0,
+          "J circuit sanitizes non-finite controls before prepare() and dual inputs");
 }
 
 } // namespace

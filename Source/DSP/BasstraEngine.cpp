@@ -471,9 +471,11 @@ void BasstraEngine::reset() noexcept
 {
     for (int s = 0; s < stringCount; ++s)
     {
+        Pending& p = pending[static_cast<size_t>(s)];
+        p.changed = false;
+        p.glide = false;
         strings[static_cast<size_t>(s)].reset();
-        strings[static_cast<size_t>(s)].setTuning(pending[static_cast<size_t>(s)].fret,
-                                                  fixedBridge.tensionRatio(s));
+        strings[static_cast<size_t>(s)].setTuning(p.fret, fixedBridge.tensionRatio(s));
         quietSamples[static_cast<size_t>(s)] = quietLimit[static_cast<size_t>(s)];
         resting[static_cast<size_t>(s)] = true;
         swing[static_cast<size_t>(s)] = {};
@@ -484,6 +486,7 @@ void BasstraEngine::reset() noexcept
         updateCoilGeometry(s);
         placeOnNeck(s);
     }
+    bridgeMoved = false;
     neck.reset();
     circuit.reset();
     pickupFade.Reset();
@@ -585,7 +588,8 @@ void BasstraEngine::setExtraFretPress(int stringIndex, double metres) noexcept
     Pending& p = pending[static_cast<size_t>(stringIndex)];
     if (p.fret <= 0.0)
         return;
-    const double stretch = fretPressMetres + actionStretchMetres(p.fret) + metres;
+    const double extra = math::IsFinite(metres) ? math::Clamp(metres, 0.0, 0.01) : 0.0;
+    const double stretch = fretPressMetres + actionStretchMetres(p.fret) + extra;
     if (stretch != fixedBridge.pressMetres(stringIndex))
     {
         fixedBridge.setPress(stringIndex, stretch);
@@ -643,7 +647,8 @@ void BasstraEngine::muteTouch(int stringIndex, double touchNewtons, double decay
 {
     if (stringIndex < 0 || stringIndex >= stringCount)
         return;
-    if (touchNewtons > 0.0 && decaySeconds > 0.0)
+    if (math::IsFinite(touchNewtons) && math::IsFinite(decaySeconds)
+        && touchNewtons > 0.0 && decaySeconds > 0.0)
     {
         strings[static_cast<size_t>(stringIndex)].muteTouch(touchNewtons, decaySeconds, seed);
         quietSamples[static_cast<size_t>(stringIndex)] = 0;
@@ -939,6 +944,9 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         quiet = quiet && !strings[k].isDriven();
         quietSamples[k] = quiet ? math::Min(quietSamples[k] + 1, quietLimit[k]) : 0;
     }
+    for (int c = 0; c < activeCoils; ++c)
+        if (!math::IsFinite(emf[c]))
+            emf[c] = 0.0f;
 }
 
 double BasstraEngine::stepCircuit(const float (&emf)[coilCount]) noexcept

@@ -984,6 +984,67 @@ void testHighFretContact()
             }
 }
 
+void testAdversarialEdgeCases()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    // Calling setters and process() before prepare() must stay safe and finite.
+    {
+        auto raw = std::make_unique<BasstraEngine>();
+        raw->setFret(0, 5.0);
+        raw->setExtraFretPress(0, 1e-5);
+        raw->setBend(0, 1.05);
+        raw->rub(0, 0.2, 0.5, 1.0);
+        raw->muteTouch(0, 1.0, 0.01);
+        raw->pluck(0, 1.0, 0.13, 0.001);
+        std::array<float, 64> out {};
+        out.fill(99.0f);
+        raw->process(out.data(), static_cast<int>(out.size()));
+        bool ok = true;
+        for (float v : out)
+            ok = ok && std::isfinite(v) && v == 0.0f;
+        check(ok, "unprepared BasstraEngine process outputs finite silence without crashing");
+    }
+
+    // Non-finite extra fret press must not wipe out calibrated fretting stretch.
+    {
+        auto clean = makeEngine(48000.0);
+        auto dirty = makeEngine(48000.0);
+        clean->setFret(0, 5.0);
+        dirty->setFret(0, 5.0);
+        dirty->setExtraFretPress(0, nan);
+        dirty->setExtraFretPress(0, inf);
+        dirty->setExtraFretPress(0, -inf);
+        clean->pluck(0, 3.0, fingersMetres, 0.001);
+        dirty->pluck(0, 3.0, fingersMetres, 0.001);
+        const auto a = render(*clean, 0.2);
+        const auto b = render(*dirty, 0.2);
+        check(a == b, "non-finite setExtraFretPress preserves calibrated fretted pitch bit-exactly");
+    }
+
+    // +Inf muteTouch must not wake a quiet string.
+    {
+        auto engine = makeEngine(48000.0);
+        engine->muteTouch(0, inf, 0.01);
+        engine->muteTouch(0, 1.0, inf);
+        check(!engine->isSounding(0), "+Inf muteTouch does not wake an idle string");
+    }
+
+    // Glide + reset() must clear pending glide so post-reset blocks match fresh fixed fret.
+    {
+        auto resetEng = makeEngine(48000.0);
+        auto freshEng = makeEngine(48000.0);
+        resetEng->setFret(0, 5.0, true);
+        resetEng->reset();
+        freshEng->setFret(0, 5.0, false);
+        resetEng->pluck(0, 2.5, fingersMetres, 0.001);
+        freshEng->pluck(0, 2.5, fingersMetres, 0.001);
+        check(render(*resetEng, 0.1) == render(*freshEng, 0.1),
+              "reset() clears pending glide state so post-reset matches fresh fixed fret");
+    }
+}
+
 int main()
 {
     testHighFretContact();
@@ -1006,6 +1067,7 @@ int main()
     testOpenStringRejoinsNeck();
     testNonFiniteGuards();
     testJazzCoils();
+    testAdversarialEdgeCases();
     if (failures == 0)
         std::printf("BasstraEngine: all checks passed\n");
     return failures == 0 ? 0 : 1;

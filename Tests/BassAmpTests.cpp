@@ -562,6 +562,62 @@ void testTenMicsDelaySamplesAndBypassBoundaries()
     check(maxJump < 0.08f, "OFF -> ON -> OFF bypass crossfades cleanly without step clicks");
 }
 
+void testPrePrepareAndNonFinite()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const float nanF = std::numeric_limits<float>::quiet_NaN();
+    const float infF = std::numeric_limits<float>::infinity();
+
+    BassAmp amp;
+    BassAmpSettings s;
+    s.on = true;
+    s.cabinetOn = true;
+    s.model = BassAmpModel::RockStack;
+    s.cabinet = BassCabinetModel::Cab810;
+    s.gain = nan;
+    s.bass = inf;
+    s.room = -inf;
+    s.mixer.enabled = true;
+    s.mixer.di = nan;
+    amp.setSettings(s);
+    amp.reset();
+
+    std::vector<float> in(64, 0.25f);
+    in[0] = nanF;
+    in[1] = infF;
+    std::vector<float> left(64, 99.0f), right(64, 99.0f);
+    amp.process(in.data(), left.data(), right.data(), 64);
+    bool prePass = left[0] == 0.0f && right[0] == 0.0f && left[1] == 0.0f && right[1] == 0.0f;
+    for (int i = 2; i < 64; ++i)
+        prePass = prePass && left[static_cast<size_t>(i)] == 0.25f && right[static_cast<size_t>(i)] == 0.25f;
+    check(prePass, "unprepared BassAmp process() safely passes sanitized dry through without crashing");
+
+    amp.prepare(48000.0);
+    in[0] = nanF;
+    in[1] = infF;
+    in[2] = -infF;
+    in[3] = 1.0e20f;
+    amp.process(in.data(), left.data(), right.data(), 64);
+    bool allFinite = true;
+    for (int i = 0; i < 64; ++i)
+        allFinite = allFinite && std::isfinite(left[static_cast<size_t>(i)])
+                 && std::isfinite(right[static_cast<size_t>(i)]);
+    check(allFinite, "BassAmp stays finite under NaN/Inf/1e20f input spikes");
+
+    double rms = 0.0;
+    for (int b = 0; b < 40; ++b)
+    {
+        for (int i = 0; i < 64; ++i)
+            in[static_cast<size_t>(i)] = 0.2f * std::sin(2.0f * 3.14159265f * 82.4f * (b * 64 + i) / 48000.0f);
+        amp.process(in.data(), left.data(), right.data(), 64);
+        if (b >= 30)
+            for (float v : left)
+                rms += static_cast<double>(v) * v;
+    }
+    check(std::isfinite(rms) && rms > 1e-4, "BassAmp recovers cleanly to normal audio after NaN/Inf spikes");
+}
+
 } // namespace
 
 int main()
@@ -573,6 +629,7 @@ int main()
     testMicVolumePanAndPhase();
     testIndependentAmpAndCabinetModes();
     testTenMicsDelaySamplesAndBypassBoundaries();
+    testPrePrepareAndNonFinite();
     if (failures == 0)
         std::printf("Basstra.BassAmp: all checks passed\n");
     return failures == 0 ? 0 : 1;

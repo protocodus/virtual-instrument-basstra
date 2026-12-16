@@ -780,8 +780,9 @@ void BassString::reset() noexcept
 void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
                               double chatterSeconds) noexcept
 {
-    if (!math::IsFinite(kilogramsPerSecond) || !math::IsFinite(chatterMetres)
-        || !math::IsFinite(chatterSeconds) || chatterSeconds * sampleRate >= INT_MAX)
+    if (spec == nullptr || !(samplesPerMetre > 0.0) || !(characteristicImpedance > 0.0)
+        || !math::IsFinite(kilogramsPerSecond) || !math::IsFinite(chatterMetres)
+        || !math::IsFinite(chatterSeconds) || math::Ceil(math::Max(0.0, chatterSeconds) * sampleRate) >= INT_MAX)
         return;
     const double z = characteristicImpedance;
     const bool wasChattering = chattering;
@@ -968,17 +969,19 @@ void BassString::setFretObstacle(double metresFromBridge, double clearanceMetres
                                  double stiffnessNewtonsPerSquareMetre,
                                  double huntCrossleySecondsPerMetre) noexcept
 {
-    obstacleMetres = metresFromBridge;
-    obstacleClearance = clearanceMetres > 0.0 ? clearanceMetres : 0.0;
+    obstacleMetres = sanitizeClamped(metresFromBridge, 0.0, 2.0, 0.0);
+    obstacleClearance = math::IsFinite(clearanceMetres) && clearanceMetres > 0.0 ? clearanceMetres : 0.0;
     // The row's push is each string's own: a lighter string, of smaller
     // wave impedance, meets it in proportion more softly, so that every
     // string's touch relaxes in the same time (crownRowStiffness).
     const double impedanceShare = spec
         ? (spec->kilogramsPerMetre * spec->openHz) / (strings[0].kilogramsPerMetre * strings[0].openHz)
         : 1.0;
-    obstacleStiffness = (stiffnessNewtonsPerSquareMetre > 0.0 ? stiffnessNewtonsPerSquareMetre
-                                                              : crownRowStiffness) * impedanceShare;
-    obstacleHuntCrossley = huntCrossleySecondsPerMetre >= 0.0 ? huntCrossleySecondsPerMetre : crownHuntCrossley;
+    const double rawStiffness = math::IsFinite(stiffnessNewtonsPerSquareMetre) && stiffnessNewtonsPerSquareMetre > 0.0
+        ? stiffnessNewtonsPerSquareMetre : crownRowStiffness;
+    obstacleStiffness = rawStiffness * impedanceShare;
+    obstacleHuntCrossley = math::IsFinite(huntCrossleySecondsPerMetre) && huntCrossleySecondsPerMetre >= 0.0
+        ? huntCrossleySecondsPerMetre : crownHuntCrossley;
     if (tuned)
         placeObstacle();
 }
@@ -1637,6 +1640,8 @@ void BassString::measureStretch() noexcept
     // standing still, it arrives as a constant, the history's mean, and is no
     // part of the swing. Counted, it would start a hard pick sharper by half
     // again and more.
+    if (spec == nullptr || !(fundamental > 0.0) || !(characteristicImpedance > 0.0) || !(sampleRate > 0.0))
+        return;
     const int requested = static_cast<int>(math::Lround(sampleRate / fundamental - stretch));
     const int available = railSize - split.Left() - 2 * leftOffset;
     // A partial cycle reads part of the fundamental as DC and makes
@@ -1682,8 +1687,10 @@ void BassString::measureStretch() noexcept
             historySquares -= v * v;
         }
     }
-    const double energy = characteristicImpedance / sampleRate
-        * math::Max(0.0, historySquares - poles.historySum * poles.historySum / historyLength);
+    const double variance = historyLength > 0
+        ? math::Max(0.0, historySquares - poles.historySum * poles.historySum / historyLength)
+        : 0.0;
+    const double energy = characteristicImpedance / sampleRate * variance;
     // A semitone at most, far past any pick: the loop must stay inside its rails.
     const double target = math::Min(stretchSamplesPerJoule * energy, maxStretchShare * sampleRate / fundamental);
     if (math::Abs(target - stretch) < 1e-12)
@@ -1716,6 +1723,8 @@ bool BassString::acceptsPluck(double forceNewtons, double metresFromBridge, doub
                               double wrapScrapeScale, double contactWidthMetres, double fleshShape, double fleshGrainScale,
                               const SlapPopParams& slapPop, double skinNewtons, double skinFollowSeconds) const noexcept
 {
+    if (spec == nullptr || !(characteristicImpedance > 0.0) || !(sampleRate > 0.0))
+        return false;
     for (double value : {forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
                          heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale, contactWidthMetres,
                          fleshShape, fleshGrainScale, skinNewtons, skinFollowSeconds, slapPop.topPlaneScale,
@@ -1725,7 +1734,8 @@ bool BassString::acceptsPluck(double forceNewtons, double metresFromBridge, doub
         if (!math::IsFinite(value))
             return false;
     // The skin hold counter includes the sample after the release.
-    return releaseSeconds * sampleRate < INT_MAX;
+    return math::Ceil(math::Max(0.0, releaseSeconds) * sampleRate) < INT_MAX
+        && math::Ceil(math::Max(0.0, skinFollowSeconds) * sampleRate) < INT_MAX;
 }
 
 namespace
@@ -2010,6 +2020,9 @@ void BassString::muteTouch(double touchNewtons, double decaySeconds, std::uint32
 
 double BassString::restingDeflection(double forceNewtons, double atMetres) const noexcept
 {
+    if (spec == nullptr || !(samplesPerMetre > 0.0) || !(characteristicImpedance > 0.0)
+        || !math::IsFinite(forceNewtons) || !math::IsFinite(atMetres))
+        return 0.0;
     // A taut string under a point force stands as two straight lines from
     // its ends, y(x) = F x (L - p) / (T L) on the bridge side of the force
     // at p and F p (L - x) / (T L) beyond it.
@@ -2059,7 +2072,8 @@ void BassString::startRelease(double from, double to, double seconds) noexcept
 
 void BassString::rub(double metresFromBridge, double speed, double newtons) noexcept
 {
-    if (!math::IsFinite(metresFromBridge) || !math::IsFinite(speed) || !math::IsFinite(newtons))
+    if (spec == nullptr || !tuned
+        || !math::IsFinite(metresFromBridge) || !math::IsFinite(speed) || !math::IsFinite(newtons))
         return;
     if (speed == 0.0 && !isRubbing())
         return;
@@ -2085,8 +2099,9 @@ void BassString::rub(double metresFromBridge, double speed, double newtons) noex
 
 void BassString::press(double depthMetres, double seconds, double landingScale) noexcept
 {
-    if (!math::IsFinite(depthMetres) || !math::IsFinite(seconds) || !math::IsFinite(landingScale)
-        || math::Abs(seconds * sampleRate) >= INT_MAX)
+    if (spec == nullptr || !tuned
+        || !math::IsFinite(depthMetres) || !math::IsFinite(seconds) || !math::IsFinite(landingScale)
+        || math::Ceil(math::Abs(seconds) * sampleRate) >= INT_MAX)
         return;
     pressDepth = depthMetres;
     // Up to twice the rigid stroke's speed the path still runs one way,
@@ -2197,6 +2212,8 @@ void BassString::process(std::array<float, tapCount>& towardPoles,
 
 float BassString::arrive() noexcept
 {
+    if (spec == nullptr || !tuned)
+        return 0.0f;
     // The window of arrivals at the bridge moves on a sample: one a sample
     // old is final, as nothing behind the bridge is written.
     const size_t newest = static_cast<size_t>((write + leftOffset - 1) & railMask);
@@ -2276,6 +2293,12 @@ float BassString::arrive() noexcept
 void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPoles,
                         std::array<float, tapCount>& alongTop) noexcept
 {
+    if (spec == nullptr || !tuned)
+    {
+        towardPoles.fill(0.0f);
+        alongTop.fill(0.0f);
+        return;
+    }
     const double forceBefore = force;
     float fretMotion = 0.0f;
     if (pressPosition < pressLength)

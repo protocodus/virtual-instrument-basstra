@@ -963,6 +963,7 @@ void BasstraPerformer::prepare(double rate)
     reset();
     setControls(current);
     outputGain.Snap(outputGain.target);
+    prepared = true;
 }
 
 void BasstraPerformer::reset() noexcept
@@ -1063,10 +1064,34 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
         ? clamp(controls.articulationTiming, 0.0, 1.0) : 0.5;
     current.oversampling = controls.oversampling >= 4 ? 4 : (controls.oversampling == 2 ? 2 : 1);
     current.amp.oversampling = current.oversampling;
+    const int prevOversampling = guitar->oversamplingFactor();
     guitar->setOversampling(current.oversampling);
     guitar->setControls(current.circuit);
     guitar->setStringAge(current.stringAge);
     guitar->setStringType(current.stringType);
+    if (prepared && guitar->oversamplingFactor() != prevOversampling)
+    {
+        for (int s = 0; s < BasstraEngine::stringCount; ++s)
+        {
+            const StringState& st = strings[static_cast<size_t>(s)];
+            if (st.fretted && st.fret > 0.0)
+            {
+                guitar->setFret(s, stoppedFret(st.fret, st.place));
+                guitar->setBend(s, st.bend);
+                if (st.extraPressMetres > 0.0)
+                    guitar->setExtraFretPress(s, st.extraPressMetres);
+            }
+            else if (st.fret < 0.0)
+            {
+                guitar->setFret(s, st.fret);
+            }
+            if (st.handResting)
+            {
+                const double atFret = st.note >= 0 || st.fretted ? stoppedFret(st.fret, st.place) : hand;
+                guitar->setDamper(s, 1, fingerMetres(*guitar, s, atFret, st.place), fingerResistance, fingerWidth);
+            }
+        }
+    }
     amp->setSettings(current.amp);
     current.amp = amp->settings();
     outputGain.SetTarget(math::Pow(10.0, current.outputDecibels / 20.0));
@@ -1866,6 +1891,12 @@ void BasstraPerformer::allNotesOff() noexcept
         else
         {
             stopRub(s);
+            if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
+            {
+                st.bend = 1.0;
+                st.wheelPull = st.wheelMotion = 0.0;
+                guitar->setBend(s, 1.0);
+            }
             guitar->setFret(s, 0.0); // a lift under way, its end dropped above
         }
     }
@@ -2765,6 +2796,12 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
             }
             else
             {
+                if (st.bend != 1.0 || st.wheelPull != 0.0 || st.wheelMotion != 0.0)
+                {
+                    st.bend = 1.0;
+                    st.wheelPull = st.wheelMotion = 0.0;
+                    guitar->setBend(s, 1.0);
+                }
                 guitar->setFret(s, 0.0);
                 Event settle;
                 settle.time = now + static_cast<std::int64_t>(0.14 * sampleRate);
@@ -3469,6 +3506,15 @@ void BasstraPerformer::render(float* left, float* right, int samples, Taps taps)
 {
     if (!left || !right || samples <= 0)
         return;
+    if (!prepared)
+    {
+        for (int i = 0; i < samples; ++i)
+        {
+            left[i] = 0.0f;
+            right[i] = 0.0f;
+        }
+        return;
+    }
     if (pendingCount > 0)
         startStroke();
     constexpr int kMaxChunk = 256;
