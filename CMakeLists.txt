@@ -72,7 +72,11 @@ if(NOT MSVC)
         CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_definitions(BasstraDSPCxx17 PRIVATE BASSTRA_EMBEDDED_TARGET=1)
     target_compile_options(BasstraDSPCxx17 PRIVATE
-        -Wall -fno-exceptions -fno-rtti -fno-builtin)
+        -Wall -Wextra -Werror -fno-exceptions -fno-rtti -fno-builtin)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(BasstraDSPCxx17 PRIVATE
+            -fnew-alignment=8 -fno-aligned-allocation -Wover-aligned)
+    endif()
 endif()
 
 if(BASSTRA_BUILD_TOOLS)
@@ -100,29 +104,45 @@ if(BUILD_TESTING)
     target_link_libraries(BasstraParameterMatrixTests PRIVATE BasstraDSP Threads::Threads)
     add_test(NAME Basstra.ParameterReach
              COMMAND BasstraParameterMatrixTests --reach --jobs 4)
+    set_tests_properties(Basstra.ParameterReach PROPERTIES TIMEOUT 1800)
     add_test(NAME Basstra.ParameterMatrix
              COMMAND BasstraParameterMatrixTests --jobs 4)
-    set_tests_properties(Basstra.ParameterMatrix PROPERTIES LABELS fuzz)
+    set_tests_properties(Basstra.ParameterMatrix PROPERTIES LABELS fuzz TIMEOUT 1800)
 
-    add_executable(BasstraCpuBudgetTests Tests/CpuBudgetTests.cpp)
-    target_link_libraries(BasstraCpuBudgetTests PRIVATE BasstraDSP)
-    add_test(NAME Basstra.CpuBudget COMMAND BasstraCpuBudgetTests)
-    set_tests_properties(Basstra.CpuBudget PROPERTIES LABELS perf)
+    if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT BASSTRA_ENABLE_SANITIZERS AND NOT BASSTRA_BUILD_FUZZER)
+        add_executable(BasstraCpuBudgetTests Tests/CpuBudgetTests.cpp)
+        target_link_libraries(BasstraCpuBudgetTests PRIVATE BasstraDSP)
+        add_test(NAME Basstra.CpuBudget COMMAND BasstraCpuBudgetTests)
+        set_tests_properties(Basstra.CpuBudget PROPERTIES LABELS perf RUN_SERIAL TRUE TIMEOUT 900)
+    endif()
+
+    add_executable(BasstraDspFuzzReplay Tests/DspFuzz.cpp)
+    target_link_libraries(BasstraDspFuzzReplay PRIVATE BasstraDSP)
+    target_compile_definitions(BasstraDspFuzzReplay PRIVATE PROTOCODUS_FUZZ_MAIN=1)
+    file(GLOB BASSTRA_FUZZ_REPRODUCERS CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Fixtures/fuzz/*")
+    add_test(NAME Basstra.DspFuzzReplay
+             COMMAND BasstraDspFuzzReplay -seed=1 -runs=300 -max_len=1024 ${BASSTRA_FUZZ_REPRODUCERS})
+    set_tests_properties(Basstra.DspFuzzReplay PROPERTIES TIMEOUT 600)
 
     if(BASSTRA_BUILD_FUZZER)
-        add_executable(BasstraDspFuzz Tests/DspFuzz.cpp)
-        target_compile_options(BasstraDspFuzz PRIVATE -fsanitize=fuzzer)
+        if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            message(FATAL_ERROR "BASSTRA_BUILD_FUZZER requires Clang")
+        endif()
+        add_executable(BasstraDspFuzz Tests/DspFuzz.cpp ${BASSTRA_DSP_SOURCES})
+        target_include_directories(BasstraDspFuzz PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+        target_link_libraries(BasstraDspFuzz PRIVATE Protocodus::DSP)
+        target_compile_options(BasstraDspFuzz PRIVATE -fsanitize=fuzzer-no-link)
         target_link_options(BasstraDspFuzz PRIVATE -fsanitize=fuzzer)
-        target_link_libraries(BasstraDspFuzz PRIVATE BasstraDSP)
-    else()
-        add_executable(BasstraDspFuzz Tests/DspFuzz.cpp)
-        target_compile_definitions(BasstraDspFuzz PRIVATE PROTOCODUS_FUZZ_MAIN=1)
-        target_link_libraries(BasstraDspFuzz PRIVATE BasstraDSP)
-        add_test(NAME Basstra.DspFuzzReplay
-                 COMMAND BasstraDspFuzz -runs=16)
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fuzz-corpus"
+                            "${CMAKE_CURRENT_BINARY_DIR}/fuzz-artifacts")
         add_test(NAME Basstra.DspFuzz
-                 COMMAND BasstraDspFuzz -runs=400)
-        set_tests_properties(Basstra.DspFuzz PROPERTIES LABELS fuzz)
+                 COMMAND BasstraDspFuzz -seed=1 -max_total_time=120 -max_len=4096
+                         -timeout=30 -rss_limit_mb=2048
+                         "-artifact_prefix=${CMAKE_CURRENT_BINARY_DIR}/fuzz-artifacts/"
+                         "${CMAKE_CURRENT_BINARY_DIR}/fuzz-corpus"
+                         ${BASSTRA_FUZZ_REPRODUCERS})
+        set_tests_properties(Basstra.DspFuzz PROPERTIES LABELS fuzz TIMEOUT 600)
     endif()
 
     # Every test carries exactly one tier label so CI selects tiers with

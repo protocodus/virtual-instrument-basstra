@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ProtocodusDSP/Control/Smoother.h"
 #include "ProtocodusDSP/Filters/DelayLine.h"
 #include "ProtocodusDSP/Filters/WaveguideDamper.h"
 #include "ProtocodusDSP/Filters/WaveguideDesign.h"
@@ -291,7 +292,7 @@ public:
     // as the pick's force is, half each way. Restate it every update period
     // (it ramps between); a speed of 0 ends it.
     void rub(double metresFromBridge, double speed, double newtons) noexcept;
-    bool isRubbing() const noexcept { return rubTarget != 0.0f || rubSpeed != 0.0f; }
+    bool isRubbing() const noexcept { return rubRamp.target != 0.0f || rubRamp.value != 0.0f; }
     // The finger taking the string down onto its fret: the string's end
     // there goes `depthMetres` toward the board over `seconds` and meets the
     // fret at landingScale times the speed the recordings' ticks give
@@ -528,10 +529,7 @@ private:
     // joining never steps in one sample.
     bool lifted = false;
     float fingerEnd = 0.0f;
-    float fingerReflection = -1.0f;
-    float fingerReflectionTarget = -1.0f;
-    float fingerReflectionStep = 0.0f;
-    int fingerRampRemaining = 0;
+    protocodus::dsp::control::LinearRampT<float> fingerReflection {-1.0f, -1.0f, 0.0f, 0};
     int liftRampSamples = 40;
     int fretLeaveRampSamples = 66;
     int damperRampSamples = 48;
@@ -682,9 +680,8 @@ private:
     bool fingerActive = false;
     double fingerMetres = 0.0;
     Tap fingerTap {};
-    float rubSpeed = 0.0f, rubTarget = 0.0f, rubStep = 0.0f;
+    protocodus::dsp::control::LinearRampT<float> rubRamp {};
     float rubNewtons = 0.0f;
-    int rubRemaining = 0;
     static constexpr std::uint32_t rubNoiseSeed = 0x2545F491u;
     protocodus::dsp::oscillators::StringRub rubOsc {};
     float rubbing() noexcept;

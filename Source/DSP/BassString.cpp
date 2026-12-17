@@ -750,14 +750,12 @@ void BassString::reset() noexcept
     openJoinFadeRemaining = 0;
     openJoinDrainRemaining = 0;
     fingerEnd = 0.0f;
-    fingerReflection = fingerReflectionTarget = -1.0f;
-    fingerReflectionStep = 0.0f;
-    fingerRampRemaining = 0;
+    fingerReflection.Snap(-1.0f);
     for (Damper& d : dampers)
         d.SetTarget(d.targetAbsorption, 0);
     fingerActive = false;
-    rubSpeed = rubTarget = rubStep = rubNewtons = 0.0f;
-    rubRemaining = 0;
+    rubRamp.Snap(0.0f);
+    rubNewtons = 0.0f;
     rubOsc.Reset(rubNoiseSeed);
     pressPosition = pressLength = 0;
     chattering = false;
@@ -800,8 +798,8 @@ void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
     // A press still bringing a free end back to its fret (fingerReflection
     // ramping to -1, the end's mobility not yet nothing) with no chatter
     // running: the last lift had run out before the key went down.
-    const bool pressRamping = !wasChattering && !immediate && fingerRampRemaining > 0
-        && fingerReflectionTarget == -1.0f;
+    const bool pressRamping = !wasChattering && !immediate && !fingerReflection.Settled()
+        && fingerReflection.target == -1.0f;
     if (lifted)
     {
         // Without a chatter height (Release noise 0) the flesh alone ends
@@ -896,15 +894,11 @@ void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
     const float nextTarget = lifted ? -fingerEnd : -1.0f;
     if (!tuned || (!isDriven() && historySquares <= 1e-15))
     {
-        fingerReflection = fingerReflectionTarget = nextTarget;
-        fingerReflectionStep = 0.0f;
-        fingerRampRemaining = 0;
+        fingerReflection.Snap(nextTarget);
     }
-    else if (nextTarget != fingerReflectionTarget)
+    else if (nextTarget != fingerReflection.target)
     {
-        fingerReflectionTarget = nextTarget;
-        fingerRampRemaining = lifted ? fretLeaveRampSamples : liftRampSamples;
-        fingerReflectionStep = (fingerReflectionTarget - fingerReflection) / static_cast<float>(fingerRampRemaining);
+        fingerReflection.AimNext(nextTarget, lifted ? fretLeaveRampSamples : liftRampSamples);
     }
     placeOnOwnNeck();
 }
@@ -917,9 +911,7 @@ void BassString::beginOpenJoin(double tensionRatio) noexcept
     openJoinWaitRemaining = hasDamper ? math::Max(1, static_cast<int>(math::Lround(0.080 * sampleRate))) : 0;
     if (openJoinWaitRemaining == 0)
     {
-        fingerReflectionTarget = 0.0f;
-        fingerRampRemaining = liftRampSamples;
-        fingerReflectionStep = (fingerReflectionTarget - fingerReflection) / static_cast<float>(fingerRampRemaining);
+        fingerReflection.AimNext(0.0f, liftRampSamples);
         openJoinFadeRemaining = liftRampSamples;
         openJoinDrainRemaining = liftRampSamples + static_cast<int>(math::Ceil(split.Total())) + 16;
     }
@@ -939,9 +931,7 @@ void BassString::stepOpenJoin() noexcept
         if (dampers[1].targetAbsorption == 0.0f || historySquares <= threshold || openJoinWaitRemaining == 0)
         {
             openJoinWaitRemaining = 0;
-            fingerReflectionTarget = 0.0f;
-            fingerRampRemaining = liftRampSamples;
-            fingerReflectionStep = (fingerReflectionTarget - fingerReflection) / static_cast<float>(fingerRampRemaining);
+            fingerReflection.AimNext(0.0f, liftRampSamples);
             openJoinFadeRemaining = liftRampSamples;
             openJoinDrainRemaining = liftRampSamples + static_cast<int>(math::Ceil(split.Total())) + 16;
         }
@@ -963,9 +953,7 @@ void BassString::finishOpenJoin() noexcept
     lifted = false;
     chattering = false;
     fingerEnd = 0.0f;
-    fingerReflection = fingerReflectionTarget = -1.0f;
-    fingerReflectionStep = 0.0f;
-    fingerRampRemaining = 0;
+    fingerReflection.Snap(-1.0f);
     if (!isDriven())
         settle();
     setTuning(0.0, ratio, false);
@@ -2086,7 +2074,7 @@ void BassString::rub(double metresFromBridge, double speed, double newtons) noex
         return;
     if (speed != 0.0)
     {
-        if (!fingerActive || rubSpeed == 0.0f)
+        if (!fingerActive || rubRamp.value == 0.0f)
         {
             fingerMetres = metresFromBridge;
             fingerTap = Tap::Lagrange3(clamp(positionSamples(fingerMetres), 1.0, lastUsablePosition()));
@@ -2097,10 +2085,8 @@ void BassString::rub(double metresFromBridge, double speed, double newtons) noex
             fingerTap = Tap::Lagrange3(clamp(positionSamples(fingerMetres), 1.0, lastUsablePosition()));
         }
     }
-    rubTarget = static_cast<float>(math::Abs(speed));
+    rubRamp.AimNext(static_cast<float>(math::Abs(speed)), rampSamples);
     rubNewtons = static_cast<float>(newtons);
-    rubRemaining = rampSamples;
-    rubStep = (rubTarget - rubSpeed) / static_cast<float>(rampSamples);
     fingerActive = true;
 }
 
@@ -2121,17 +2107,11 @@ void BassString::press(double depthMetres, double seconds, double landingScale) 
 float BassString::fingerForce() noexcept
 {
     float f = 0.0f;
-    if (rubRemaining > 0)
-    {
-        rubSpeed += rubStep;
-        if (--rubRemaining == 0)
-            rubSpeed = rubTarget;
-    }
-    if (rubSpeed > 0.0f)
+    if (rubRamp.Next() > 0.0f)
         f += rubbing();
     else
-        rubSpeed = rubTarget = 0.0f;
-    fingerActive = rubSpeed > 0.0f;
+        rubRamp.Snap(0.0f);
+    fingerActive = rubRamp.value > 0.0f;
     return f;
 }
 
@@ -2139,7 +2119,7 @@ float BassString::rubbing() noexcept
 {
     // The flesh rides over each wrap in turn and adds skin roughness on a
     // fixed 96 kHz clock via ProtocodusDSP's StringRub.
-    const float speed = rubSpeed;
+    const float speed = rubRamp.value;
     const double texRough = activeStringType == StringType::flatwound
         ? 0.075 : static_cast<double>(roughness);
     const double textureGain = texRough * speed / (speed + ridgeSpeed);
@@ -2277,15 +2257,10 @@ float BassString::arrive() noexcept
     const Float2 y = sectionCount > 4
         ? fretFilter8.Process(atFret, loss, allpassCoefficient)
         : fretFilter4.Process(atFret, loss, allpassCoefficient);
-    if (fingerRampRemaining > 0)
-    {
-        fingerReflection += fingerReflectionStep;
-        if (--fingerRampRemaining == 0)
-            fingerReflection = fingerReflectionTarget;
-    }
+    const float reflection = fingerReflection.Next();
     if (openJoinPending)
         stepOpenJoin();
-    split.Reflect(top.left, write, fingerReflection * y[1]);
+    split.Reflect(top.left, write, reflection * y[1]);
     // A crown collision depends on local displacement and actual clearance,
     // not a travelling wave's velocity at the termination. In particular
     // there is no following crown above the guitar's last fret. Leave the
@@ -2313,8 +2288,8 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             pressDepth * 0.5 * pi * sampleRate / pressLength
             * (pressLanding * math::Sin(0.5 * pi * u) + (1.0 - pressLanding) * math::Sin(pi * u)));
     }
-    const float neckShare = onFret() ? -fingerReflection : 0.0f;
-    float endOut = fingerReflection * arrivingAtNeck;
+    const float neckShare = onFret() ? -fingerReflection.value : 0.0f;
+    float endOut = fingerReflection.value * arrivingAtNeck;
     if (chattering)
     {
         // The lifting finger lets the string up off its fret over the lift
@@ -2365,9 +2340,9 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         // brush's and the flesh's alone) and the E's 3rd fret 44.8 to 44.9,
         // with the end let go over fretLeaveSeconds.
         const double half = 0.5 * chatterInvRate;
-        const double mobility = (1.0 + static_cast<double>(fingerReflection))
+        const double mobility = (1.0 + static_cast<double>(fingerReflection.value))
             / (2.0 * characteristicImpedance);
-        const double free = (1.0 + static_cast<double>(fingerReflection)) * static_cast<double>(arrivingAtNeck);
+        const double free = (1.0 + static_cast<double>(fingerReflection.value)) * static_cast<double>(arrivingAtNeck);
         const double pulp = liftPulpStiffness * mobility * chatterPulpStart
             * static_cast<double>(math::Max(0, chatterRemaining)) / chatterLength;
         const double crown = chatterCrownStiffness * mobility;
@@ -2418,7 +2393,7 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         {
             // Pressed again (setFingerEnd): held until the end is the
             // fret's, mobility 0, where what leaves it is -a either way.
-            if (fingerRampRemaining == 0)
+            if (fingerReflection.Settled())
                 chattering = false;
         }
         else
