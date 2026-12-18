@@ -389,10 +389,12 @@ private:
     bool playOnSoundingString(const Pending& p, int& pluckedSlideString) noexcept;
     void setPluckingHand(Event& e, bool allowRake) noexcept;
     bool prepareHarmonic(const Pending& p, double force, Event& e) noexcept;
-    // held: the strings a key holds through the stroke.
+    // The held strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
+    // forbiddenMask: strings already claimed by another sub-group (e.g. harmonics) in the stroke.
     void assign(const Pending* notes, int count,
                 const std::array<bool, BasstraEngine::stringCount>& held, std::uint8_t soloMask,
+                std::uint8_t forbiddenMask,
                 std::array<int, BasstraEngine::stringCount>& stringFor) const noexcept;
     void schedule(const Event& e) noexcept;
     void cancelEvents(int stringIndex, EventKind kind) noexcept;
@@ -468,8 +470,10 @@ private:
     // stopped (release), else off it.
     void placePluckingHand(int stringIndex) noexcept;
     void liftPluckingHand(int stringIndex) noexcept;
+    bool controlUpdateIdle() const noexcept;
     void controlUpdate() noexcept;
-    double timingDurationScale() const noexcept;
+    void updateTimingScale() noexcept;
+    double timingDurationScale() const noexcept { return cachedTimingScale; }
     double slideTimingScale() const noexcept;
     double bendTimingScale() const noexcept;
     double vibratoRateHz() const noexcept;
@@ -480,7 +484,23 @@ private:
     std::unique_ptr<BassAmp> amp;
     BasstraControls current;
     double sampleRate = 48000.0;
+    double wheelAlpha = 0.35;
     double tempoBpm = 120.0;
+    double cachedOutputDecibels = 0.0;
+    double cachedTimingScale = 1.0;
+    std::array<double, BasstraEngine::stringCount> palmRest {};
+    std::array<double, BasstraEngine::stringCount> palmLog2Ratio {};
+    struct AppliedDamper
+    {
+        double metres = -1.0;
+        double resistance = -1.0;
+        double width = -1.0;
+        bool operator==(const AppliedDamper& o) const noexcept
+        {
+            return metres == o.metres && resistance == o.resistance && width == o.width;
+        }
+    };
+    std::array<AppliedDamper, BasstraEngine::stringCount> lastPalm {};
     protocodus::dsp::control::OnePoleSmoother outputGain {1.0, 1.0, 0.0};
     protocodus::OutputStage<2> limiter;
     Articulation latched = Articulation::sustain;
@@ -536,7 +556,7 @@ private:
     std::array<Pending, maxPending> pending {};
     int pendingCount = 0;
 
-    static constexpr int maxEvents = 64;
+    static constexpr int maxEvents = 128;
     std::array<Event, maxEvents> events {};
     int eventCount = 0;
 

@@ -949,12 +949,24 @@ void BasstraPerformer::prepare(double rate)
     // Invalid host rates must never reach the event-to-sample casts.
     rate = math::IsFinite(rate) && rate > 0.0 ? clamp(rate, 8000.0, 384000.0) : 44100.0;
     sampleRate = rate;
+    wheelAlpha = sampleRate == 48000.0 ? 0.35 : 1.0 - math::Pow(0.65, 48000.0 / sampleRate);
     // A fingertip takes time to load and unload the string. Two cascaded
     // stages give a continuous S-shaped response to a coarse wheel message.
     const double controlSeconds = static_cast<double>(BasstraEngine::controlPeriod) / sampleRate;
     pullRise = -math::Expm1(-controlSeconds / 0.014);
     pullRelease = -math::Expm1(-controlSeconds / 0.010);
-    outputGain.Prepare(sampleRate, 5.0, outputGain.target);
+    for (int s = 0; s < BasstraEngine::stringCount; ++s)
+    {
+        const double rest = palmRestPerSecond * BassString::construction(s).kilogramsPerMetre;
+        palmRest[static_cast<size_t>(s)] = rest;
+        palmLog2Ratio[static_cast<size_t>(s)] = math::Log2(palmPressedResistance / rest);
+    }
+    updateTimingScale();
+    cachedOutputDecibels = current.outputDecibels;
+    const double initGain = current.outputDecibels == 0.0
+        ? 1.0
+        : math::Pow(10.0, current.outputDecibels / 20.0);
+    outputGain.Prepare(sampleRate, 5.0, initGain);
     guitar->prepare(rate);
     amp->prepare(rate);
     protocodus::LimiterSettings limiterSettings = protocodus::kTruePeakLimiter;
@@ -981,12 +993,12 @@ void BasstraPerformer::reset() noexcept
     // would retain coefficients from the last small vibrato or bend.
     guitar->reset();
     pluckHandResting.fill(false);
+    lastPalm.fill(AppliedDamper {});
     channelBend.fill(0.0);
     lastPickedString = -1;
     mainWheelPosition = 0.0;
     wheel = wheelTarget = palmOffset = 0.0;
     vibratoDepth = vibratoTarget = vibratoPhase = 0.0;
-    applyPalm();
     vibratoCycleHz = vibratoRateHz();
     vibratoCycleDepth = 1.0;
     vibratoHold = 0;
@@ -1026,14 +1038,36 @@ void BasstraPerformer::reset() noexcept
 void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
 {
     if (!controls.lookahead)
+    {
+        int keep = 0;
+        for (int i = 0; i < eventCount; ++i)
+            if (events[static_cast<size_t>(i)].kind != EventKind::prepare)
+                events[static_cast<size_t>(keep++)] = events[static_cast<size_t>(i)];
+        eventCount = keep;
+
+        std::int64_t lastTime = 0;
+        bool haveTime = false;
         while (delayedCount > 0)
         {
-            // What was held back plays now, in order.
+            // Drain queued MIDI in arrival batches so chords keep their grouping.
             const Midi m = delayed[static_cast<size_t>(delayedHead)];
             delayedHead = (delayedHead + 1) % maxMidi;
             --delayedCount;
+            if (haveTime && m.time != lastTime && pendingCount > 0)
+                startStroke();
+            lastTime = m.time;
+            haveTime = true;
             dispatch(m);
         }
+        if (pendingCount > 0)
+            startStroke();
+        for (StringState& st : strings)
+            if (st.prepared >= 0 && st.note < 0)
+                st.preparedDue = now;
+        unprepare();
+    }
+    const bool prevSync = current.timingSync;
+    const double prevTiming = current.articulationTiming;
     latency = controls.lookahead ? static_cast<int>(math::Lround(lookaheadSeconds * sampleRate)) : 0;
     current = controls;
     current.circuit.volume = math::IsFinite(controls.circuit.volume)
@@ -1087,24 +1121,38 @@ void BasstraPerformer::setControls(const BasstraControls& controls) noexcept
     }
     amp->setSettings(current.amp);
     current.amp = amp->settings();
-    outputGain.SetTarget(math::Pow(10.0, current.outputDecibels / 20.0));
+    if (current.timingSync != prevSync || current.articulationTiming != prevTiming)
+        updateTimingScale();
+    if (current.outputDecibels != cachedOutputDecibels)
+    {
+        cachedOutputDecibels = current.outputDecibels;
+        outputGain.SetTarget(math::Pow(10.0, current.outputDecibels / 20.0));
+    }
     applyPalm();
 }
 
 void BasstraPerformer::setTempoBpm(double bpm) noexcept
 {
-    tempoBpm = math::IsFinite(bpm) ? clamp(bpm, 40.0, 240.0) : 120.0;
+    const double safe = math::IsFinite(bpm) ? clamp(bpm, 40.0, 240.0) : 120.0;
+    if (safe != tempoBpm)
+    {
+        tempoBpm = safe;
+        updateTimingScale();
+    }
 }
 
-double BasstraPerformer::timingDurationScale() const noexcept
+void BasstraPerformer::updateTimingScale() noexcept
 {
     if (!current.timingSync)
-        return math::Pow(2.0, 2.0 * current.articulationTiming - 1.0);
+    {
+        cachedTimingScale = math::Pow(2.0, 2.0 * current.articulationTiming - 1.0);
+        return;
+    }
 
     static constexpr double beats[5] = {0.125, 0.25, 1.0 / 3.0, 0.5, 1.0};
     const int idx = clamp(static_cast<int>(math::Floor(current.articulationTiming * 4.0 + 0.5)), 0, 4);
     // 1/8 note at 120 BPM = 0.25 s = 1.0x nominal duration scale.
-    return (240.0 * beats[idx]) / tempoBpm;
+    cachedTimingScale = (240.0 * beats[idx]) / tempoBpm;
 }
 
 double BasstraPerformer::slideTimingScale() const noexcept
@@ -1266,19 +1314,33 @@ void BasstraPerformer::applyPalm() noexcept
 
 void BasstraPerformer::placePluckingHand(int s) noexcept
 {
-    const double rest = palmRestPerSecond * BassString::construction(s).kilogramsPerMetre;
+    const size_t idx = static_cast<size_t>(s);
+    const double rest = palmRest[idx];
+    if (!(rest > 0.0))
+        return;
+    double m = palmMetres;
+    double r = 0.0;
+    double w = palmWidth;
     if (wheel <= 0.0)
     {
-        if (pluckHandResting[static_cast<size_t>(s)])
-            guitar->setDamper(s, 0, current.pickMetres, rest, fingerWidth);
-        else
-            guitar->setDamper(s, 0, palmMetres, 0.0, palmWidth);
-        return;
+        if (pluckHandResting[idx])
+        {
+            m = current.pickMetres;
+            r = rest;
+            w = fingerWidth;
+        }
     }
-    const double engage = math::Min(wheel / 0.1, 1.0);
-    const double pressure = clamp((wheel - 0.1) / 0.9 + palmOffset, 0.0, 1.0);
-    const double resistance = rest * math::Pow(palmPressedResistance / rest, pressure);
-    guitar->setDamper(s, 0, palmMetres, engage * resistance, palmWidth);
+    else
+    {
+        const double engage = math::Min(wheel / 0.1, 1.0);
+        const double pressure = clamp((wheel - 0.1) / 0.9 + palmOffset, 0.0, 1.0);
+        r = engage * rest * math::Exp2(pressure * palmLog2Ratio[idx]);
+    }
+    const AppliedDamper next {m, r, w};
+    if (next == lastPalm[idx])
+        return;
+    lastPalm[idx] = next;
+    guitar->setDamper(s, 0, m, r, w);
 }
 
 void BasstraPerformer::liftPluckingHand(int s) noexcept
@@ -1315,12 +1377,12 @@ void BasstraPerformer::dispatch(const Midi& m) noexcept
     case MidiKind::bend: playPitchBend(m.channel, m.value); break;
     case MidiKind::wheel:
         wheelTarget = m.value;
-        wheel = now == 0 ? m.value : wheel + 0.35 * (wheelTarget - wheel);
+        wheel = now == 0 ? m.value : wheel + wheelAlpha * (wheelTarget - wheel);
         applyPalm();
         break;
     case MidiKind::pressure:
         vibratoTarget = m.value;
-        vibratoDepth = now == 0 ? m.value : vibratoDepth + 0.35 * (vibratoTarget - vibratoDepth);
+        vibratoDepth = now == 0 ? m.value : vibratoDepth + wheelAlpha * (vibratoTarget - vibratoDepth);
         break;
     case MidiKind::pedal: playSustain(m.value > 0.5); break;
     }
@@ -1456,14 +1518,24 @@ void BasstraPerformer::playNoteOff(int channel, int note) noexcept
         if (pending[static_cast<size_t>(i)].note == note
             && pending[static_cast<size_t>(i)].channel == channel)
         {
-            pending[static_cast<size_t>(i)] = pending[static_cast<size_t>(--pendingCount)];
+            for (int j = i + 1; j < pendingCount; ++j)
+                pending[static_cast<size_t>(j - 1)] = pending[static_cast<size_t>(j)];
+            --pendingCount;
             return;
         }
+    int best = -1;
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
-        StringState& st = strings[static_cast<size_t>(s)];
+        const StringState& st = strings[static_cast<size_t>(s)];
         if (st.note != note || st.channel != channel || !st.keyDown)
             continue;
+        if (best < 0 || st.order < strings[static_cast<size_t>(best)].order)
+            best = s;
+    }
+    if (best < 0)
+        return;
+    {
+        StringState& st = strings[static_cast<size_t>(best)];
         st.keyDown = false;
         if (pedal)
             st.sustained = true;
@@ -1477,15 +1549,14 @@ void BasstraPerformer::playNoteOff(int channel, int note) noexcept
             Event letGo;
             letGo.time = now + static_cast<std::int64_t>(grace * sampleRate);
             letGo.kind = EventKind::letGo;
-            letGo.string = s;
+            letGo.string = best;
             schedule(letGo);
         }
-        else if (!strikeQueued(s))
+        else if (!strikeQueued(best))
         {
-            cancelEvents(s, EventKind::staccatoRelease);
-            release(s);
+            cancelEvents(best, EventKind::staccatoRelease);
+            release(best);
         }
-        return;
     }
 }
 
@@ -1721,6 +1792,7 @@ void BasstraPerformer::dampStrings(bool down) noexcept
         return;
     chordStart = -1000000;
     chordStrings = 0;
+    orderCounter = 0;
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
         StringState& st = strings[static_cast<size_t>(s)];
@@ -1874,6 +1946,7 @@ void BasstraPerformer::allNotesOff() noexcept
     lastPickedString = -1;
     chordStart = -1000000;
     chordStrings = 0;
+    orderCounter = 0;
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
     {
         StringState& st = strings[static_cast<size_t>(s)];
@@ -2230,6 +2303,7 @@ bool BasstraPerformer::prepareHarmonic(const Pending& p, double force, Event& e)
 void BasstraPerformer::assign(const Pending* notes, int count,
                               const std::array<bool, BasstraEngine::stringCount>& held,
                               std::uint8_t soloMask,
+                              std::uint8_t forbiddenMask,
                               std::array<int, BasstraEngine::stringCount>& stringFor) const noexcept
 {
     // A solo outweighs every preference of the hand's below (their sum over
@@ -2262,6 +2336,8 @@ void BasstraPerformer::assign(const Pending* notes, int count,
     const int placed = count < BasstraEngine::stringCount ? count : BasstraEngine::stringCount;
     double best = 1e300;
     bool used[BasstraEngine::stringCount] {};
+    for (int s = 0; s < BasstraEngine::stringCount; ++s)
+        used[s] = ((forbiddenMask >> s) & 1u) != 0;
     const auto noteCost = [&](int s, int fret, const Pending& p) {
         const int note = p.note;
         // A held string is another key's, unless it is this key's own: a key
@@ -2433,14 +2509,16 @@ void BasstraPerformer::startStroke() noexcept
             notes[count] = p;
             if (pluckedSlideString >= 0)
                 notes[count].string = pluckedSlideString;
-            if (inCompass(p.note) && p.note - below >= lowestNote)
-                notes[count].note -= below;
             ++count;
         }
     }
     pendingCount = 0;
     if (count == 0 && harmonicCount == 0)
         return;
+    // Only a single-note bend/slide-in should shift the pitch considered by assign(),
+    // so low double-stops do not collapse onto the E string before voice assignment.
+    if (count == 1 && below > 0 && inCompass(notes[0].note) && notes[0].note - below >= lowestNote)
+        notes[0].note -= below;
     for (int i = 0; i < count; ++i)
         velocity += notes[i].velocity;
     const double travel = effectiveStrumSeconds(current.strumSeconds, velocity / (count + harmonicCount));
@@ -2449,8 +2527,11 @@ void BasstraPerformer::startStroke() noexcept
     std::array<bool, BasstraEngine::stringCount> held {};
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
+    std::uint8_t harmonicMask = 0;
+    for (int i = 0; i < harmonicCount; ++i)
+        harmonicMask |= static_cast<std::uint8_t>(1u << harmonics[i].string);
     if (count > 0)
-        assign(notes, count, held, solo, stringFor);
+        assign(notes, count, held, solo, harmonicMask, stringFor);
     int first = BasstraEngine::stringCount, last = -1;
     for (int i = 0; i < count; ++i)
         if (stringFor[static_cast<size_t>(i)] >= 0)
@@ -2495,9 +2576,10 @@ void BasstraPerformer::startStroke() noexcept
         // open string comes up from its first fret instead.
         const int target = wanted[i] - openNote[s];
         StringState& st = strings[static_cast<size_t>(s)];
+        const int shiftWanted = (inCompass(wanted[i]) && wanted[i] - below >= lowestNote) ? below : 0;
         const int rise = s == pluckedSlideString
             ? target - static_cast<int>(stoppedFret(st.restFret, st.place))
-            : math::Min(wanted[i] - notes[i].note, math::Max(target - 1, 0));
+            : math::Min(shiftWanted, math::Max(target - 1, 0));
         const int fret = target - rise;
         if (fret > frets && inCompass(wanted[i]))
             continue;
@@ -2545,9 +2627,13 @@ void BasstraPerformer::startStroke() noexcept
         schedule(e);
 
         stopRub(s);
+        cancelEvents(s, EventKind::slapBounce);
+        cancelEvents(s, EventKind::liftTouch);
         cancelEvents(s, EventKind::letGo);
         cancelEvents(s, EventKind::staccatoRelease);
         cancelEvents(s, EventKind::leaveString);
+        cancelEvents(s, EventKind::shift);
+        cancelEvents(s, EventKind::press);
         st = StringState {};
         st.place = place;
         st.note = wanted[i];
@@ -2626,11 +2712,13 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
     // The articulation and the damping hand as they will stand then.
     Articulation style = latched;
     bool damped = damping;
+    bool sust = pedal;
     std::uint8_t soloMask = solo;
     Pending notes[BasstraEngine::stringCount];
     int count = 0;
     std::array<bool, BasstraEngine::stringCount> held {};
     std::array<std::int64_t, BasstraEngine::stringCount> freeAt {};
+    freeAt.fill(-1);
     for (int s = 0; s < BasstraEngine::stringCount; ++s)
         held[static_cast<size_t>(s)] = strings[static_cast<size_t>(s)].keyDown;
     for (int i = 0; i < delayedCount; ++i)
@@ -2653,20 +2741,43 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
                 notes[count++] = {m.note, m.channel, m.velocity, m.string};
             }
         }
+        else if (m.kind == MidiKind::pedal)
+        {
+            sust = m.value > 0.5;
+        }
         else if (m.kind == MidiKind::noteOff)
         {
             if (m.note == dampKey)
                 damped = false;
             else if (m.note >= firstSoloKey && m.note < soloKeyEnd)
                 soloMask &= static_cast<std::uint8_t>(~(1u << (m.note - firstSoloKey)));
+            bool canceledZeroLength = false;
+            if (m.time == due)
+            {
+                for (int j = 0; j < count; ++j)
+                    if (notes[j].note == m.note && notes[j].channel == m.channel)
+                    {
+                        for (int k = j + 1; k < count; ++k)
+                            notes[k - 1] = notes[k];
+                        --count;
+                        canceledZeroLength = true;
+                        break;
+                    }
+            }
+            if (canceledZeroLength)
+                continue;
+            int oldest = -1;
             for (int s = 0; s < BasstraEngine::stringCount; ++s)
             {
                 const StringState& st = strings[static_cast<size_t>(s)];
-                if (st.keyDown && st.note == m.note && st.channel == m.channel && !pedal)
-                {
-                    held[static_cast<size_t>(s)] = false;
-                    freeAt[static_cast<size_t>(s)] = m.time;
-                }
+                if (st.keyDown && st.note == m.note && st.channel == m.channel && held[static_cast<size_t>(s)])
+                    if (oldest < 0 || st.order < strings[static_cast<size_t>(oldest)].order)
+                        oldest = s;
+            }
+            if (oldest >= 0 && !sust)
+            {
+                held[static_cast<size_t>(oldest)] = false;
+                freeAt[static_cast<size_t>(oldest)] = m.time;
             }
         }
     }
@@ -2684,11 +2795,12 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
         }
 
     std::array<int, BasstraEngine::stringCount> stringFor {};
-    assign(notes, count, held, soloMask, stringFor);
+    assign(notes, count, held, soloMask, 0, stringFor);
     const auto fullPress = static_cast<std::int64_t>(pressSeconds * sampleRate);
     const auto minPress = static_cast<std::int64_t>(0.015 * sampleRate);
     const auto minShift = static_cast<std::int64_t>(0.008 * sampleRate);
     const std::int64_t latest = due - static_cast<std::int64_t>(pickGapSeconds * sampleRate);
+    const bool steady = steadyStroke && lastStroke < 0;
     for (int i = 0; i < count; ++i)
     {
         const int s = stringFor[static_cast<size_t>(i)];
@@ -2704,7 +2816,7 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
             continue;
         st.prepared = notes[i].note;
         st.preparedDue = due;
-        const double place = nextPlace();
+        const double place = steady ? placeShare : nextPlace();
         const double force = velocityForce(notes[i].velocity);
         std::int64_t pressLen = available < fullPress ? available : fullPress;
         std::int64_t shiftLen = 0;
@@ -2747,6 +2859,7 @@ void BasstraPerformer::prepareNotes(std::int64_t due) noexcept
         // note landed alike at every velocity (51.3 dB under full scale at
         // velocity 40 and 120 on the A's 5th fret).
         p.force = force;
+        p.steady = steady;
         schedule(p);
     }
 }
@@ -2867,7 +2980,8 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
                 ? landingStrokeShare * math::Pow(e.force / ordinaryForce, landingStrokePower)
                 : 1.0;
             const double landingScale
-                = (dur / pressSeconds) * handScale(landingScatter) * (1.0 + 0.5 * feel()) * stroke;
+                = (dur / pressSeconds)
+                * (e.steady ? 1.0 : handScale(landingScatter) * (1.0 + 0.5 * feel())) * stroke;
             guitar->press(s, e.fret, BasstraEngine::actionMetres(e.fret), dur, landingScale);
             st.fret = e.fret;
             st.place = e.place;
@@ -3306,6 +3420,25 @@ void BasstraPerformer::startVibrato() noexcept
     vibratoCycleDepth = math::Exp(lifeShare() * vibratoDepthScatter * normalDraw(wobble));
 }
 
+bool BasstraPerformer::controlUpdateIdle() const noexcept
+{
+    if (wheel != wheelTarget || vibratoDepth != vibratoTarget || vibratoHold > 0)
+        return false;
+    const double vib = latched == Articulation::vibrato && vibratoDepth < latchedVibratoSemitones
+        ? latchedVibratoSemitones
+        : vibratoDepth;
+    if (vib > 0.0)
+        return false;
+    for (int s = 0; s < BasstraEngine::stringCount; ++s)
+    {
+        const StringState& st = strings[static_cast<size_t>(s)];
+        if (st.slide || st.extraPressMetres > 0.0 || st.shifting || st.releasing
+            || (st.note >= 0 && st.fretted))
+            return false;
+    }
+    return true;
+}
+
 void BasstraPerformer::controlUpdate() noexcept
 {
     if (wheel != wheelTarget)
@@ -3473,21 +3606,26 @@ void BasstraPerformer::controlUpdate() noexcept
             }
             stringRock = rock;
         }
-        double playerPull = st.channel != 0 ? channelBend[static_cast<size_t>(st.channel)] : 0.0;
-        if (st.channel == 0 || st.wheelPull > 0.0 || st.wheelMotion > 0.0)
+        double playerPull = 0.0;
+        if (st.channel == 0)
         {
-            if (st.channel == 0 && lastPickedString == s)
-                playerPull = 2.0 * math::Max(mainWheelPosition, 0.0);
-            const double rate = playerPull > st.wheelMotion ? pullRise : pullRelease;
-            st.wheelMotion += rate * (playerPull - st.wheelMotion);
+            const double targetPull = lastPickedString == s
+                ? 2.0 * math::Max(mainWheelPosition, 0.0)
+                : 0.0;
+            const double rate = targetPull > st.wheelMotion ? pullRise : pullRelease;
+            st.wheelMotion += rate * (targetPull - st.wheelMotion);
             st.wheelPull += rate * (st.wheelMotion - st.wheelPull);
-            if (math::Abs(st.wheelPull - playerPull) < 1.0e-5
-                && math::Abs(st.wheelMotion - playerPull) < 1.0e-5)
-                st.wheelPull = st.wheelMotion = playerPull;
+            if (math::Abs(st.wheelPull - targetPull) < 1.0e-5
+                && math::Abs(st.wheelMotion - targetPull) < 1.0e-5)
+                st.wheelPull = st.wheelMotion = targetPull;
             playerPull = st.wheelPull;
         }
+        else
+        {
+            playerPull = channelBend[static_cast<size_t>(st.channel)];
+        }
         const double semitones = playerPull + pushed + depth * stringRock;
-        const double ratio = semitones == 0.0 ? 1.0 : math::Pow(2.0, semitones / 12.0);
+        const double ratio = semitones == 0.0 ? 1.0 : math::Exp2(semitones * (1.0 / 12.0));
         if (ratio != st.bend)
         {
             guitar->setBend(s, ratio);
@@ -3533,7 +3671,7 @@ void BasstraPerformer::render(float* left, float* right, int samples, Taps taps)
         int blockDone = 0;
         while (blockDone < blockSamples)
         {
-            if (now % BasstraEngine::controlPeriod == 0)
+            if (now % BasstraEngine::controlPeriod == 0 && !controlUpdateIdle())
                 controlUpdate();
             if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time <= now)
             {
@@ -3546,6 +3684,8 @@ void BasstraPerformer::render(float* left, float* right, int samples, Taps taps)
                 }
                 if (pendingCount > 0)
                     startStroke();
+                else
+                    unprepare();
             }
             while (eventCount > 0 && events[0].time <= now)
             {
@@ -3556,12 +3696,15 @@ void BasstraPerformer::render(float* left, float* right, int samples, Taps taps)
                 runEvent(e);
             }
             std::int64_t chunk = blockSamples - blockDone;
-            const std::int64_t toControl = BasstraEngine::controlPeriod - now % BasstraEngine::controlPeriod;
-            chunk = chunk < toControl ? chunk : toControl;
-            if (eventCount > 0 && events[0].time - now < chunk)
-                chunk = events[0].time - now;
-            if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
-                chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
+            if (eventCount > 0 || delayedCount > 0 || !controlUpdateIdle())
+            {
+                const std::int64_t toControl = BasstraEngine::controlPeriod - now % BasstraEngine::controlPeriod;
+                chunk = chunk < toControl ? chunk : toControl;
+                if (eventCount > 0 && events[0].time - now < chunk)
+                    chunk = events[0].time - now;
+                if (delayedCount > 0 && delayed[static_cast<size_t>(delayedHead)].time - now < chunk)
+                    chunk = delayed[static_cast<size_t>(delayedHead)].time - now;
+            }
             const int n = static_cast<int>(chunk);
             guitar->process(dry + blockDone, n, taps.Offset(outerDone + blockDone).Coils<2>(false, true));
             blockDone += n;
@@ -3572,15 +3715,37 @@ void BasstraPerformer::render(float* left, float* right, int samples, Taps taps)
         const auto part = taps.Offset(outerDone);
         part.MirrorCoils(blockSamples);
         amp->process(dry, outL, outR, blockSamples, part.rig);
-        for (int i = 0; i < blockSamples; ++i)
+        if (outputGain.current != outputGain.target)
         {
-            // The limiter runs on every sample, silence included, so its
-            // delay line stays one look-ahead long.
-            const float outGain = stepGain();
-            std::array<float, 2> frame {outL[i] * outGain, outR[i] * outGain};
-            limiter.Process(frame);
-            outL[i] = frame[0];
-            outR[i] = frame[1];
+            for (int i = 0; i < blockSamples; ++i)
+            {
+                const float outGain = stepGain();
+                std::array<float, 2> frame {outL[i] * outGain, outR[i] * outGain};
+                limiter.Process(frame);
+                outL[i] = frame[0];
+                outR[i] = frame[1];
+            }
+        }
+        else if (outputGain.current == 1.0)
+        {
+            for (int i = 0; i < blockSamples; ++i)
+            {
+                std::array<float, 2> frame {outL[i], outR[i]};
+                limiter.Process(frame);
+                outL[i] = frame[0];
+                outR[i] = frame[1];
+            }
+        }
+        else
+        {
+            const float outGain = static_cast<float>(outputGain.current);
+            for (int i = 0; i < blockSamples; ++i)
+            {
+                std::array<float, 2> frame {outL[i] * outGain, outR[i] * outGain};
+                limiter.Process(frame);
+                outL[i] = frame[0];
+                outR[i] = frame[1];
+            }
         }
         outerDone += blockSamples;
     }

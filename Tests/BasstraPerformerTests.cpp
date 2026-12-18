@@ -5143,6 +5143,114 @@ int main()
         check(std::abs(bendRel->engine().bridge().bendRatio(0) - 1.0) < 1e-9 && std::abs(afterPanicCents) < 1e-6,
               "open string fundamentalHz stays in tune after allNotesOff without restrike");
     }
+    {
+        // Lookahead-off drain (with grouped strokes and unprepared cleanup), 0-length note,
+        // and queued sustain pedal in prepareNotes.
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.life = 0.0;
+        c.lookahead = true;
+        p->setControls(c);
+        p->noteOn(0, 35, 90);
+        render(*p, 0.01);
+        c.lookahead = false;
+        p->setControls(c);
+        check(p->hasActiveNotes(), "turning lookahead off drains queued note into active stroke");
+        render(*p, 0.05);
+        p->allNotesOff();
+
+        c.lookahead = true;
+        p->setControls(c);
+        p->noteOn(0, 38, 100);
+        p->noteOn(0, 43, 100);
+        p->noteOff(0, 43); // 0-length delayed note
+        p->sustain(true);
+        render(*p, 0.07);
+        check(p->hasActiveNotes() && p->stringNote(2) == 38,
+              "0-length delayed note cancels without stalling sibling lookahead note");
+        p->noteOff(0, 38);
+        render(*p, 0.03);
+        check(p->stringNote(2) == 38, "sustain pedal keeps lookahead note sounding after noteOff");
+        p->sustain(false);
+        render(*p, 0.08);
+    }
+    {
+        // Oldest-order duplicate noteOff, low double-stop bends, and harmonic+regular chord collision.
+        auto dup = makePerformer();
+        auto c = dup->controls();
+        c.life = 0.0;
+        dup->setControls(c);
+        dup->noteOn(0, 38, 90, 1); // A string (oldest)
+        render(*dup, 0.02);
+        dup->noteOn(0, 38, 90, 2); // D string (newer, same note)
+        render(*dup, 0.02);
+        dup->noteOff(0, 38);
+        render(*dup, 0.02);
+        check(dup->stringNote(1) < 0 && dup->stringNote(2) == 38,
+              "duplicate noteOff releases oldest active string first");
+
+        auto dbl = makePerformer();
+        dbl->setControls(c);
+        dbl->noteOn(0, basstra::BasstraPerformer::firstArticulationKey + 5, 1); // Bend
+        dbl->noteOn(0, 33, 95);
+        dbl->noteOn(0, 34, 95);
+        render(*dbl, 0.02);
+        int soundingStrings = 0;
+        for (int s = 0; s < basstra::BasstraEngine::stringCount; ++s)
+            if (dbl->stringNote(s) >= 0)
+                ++soundingStrings;
+        check(soundingStrings == 2,
+              "low double-stop under Bend stays split across two strings without collapsing");
+
+        auto harm = makePerformer();
+        harm->setControls(c);
+        harm->noteOn(0, basstra::BasstraPerformer::firstArticulationKey + 4, 1); // Harmonic
+        harm->noteOn(0, 55, 95, 3); // octave harmonic on G string (string 3)
+        harm->noteOn(0, 48, 95);    // regular chord note
+        render(*harm, 0.02);
+        int activeChord = 0;
+        for (int s = 0; s < basstra::BasstraEngine::stringCount; ++s)
+            if (harm->stringNote(s) >= 0)
+                ++activeChord;
+        check(activeChord == 2 && harm->stringNote(3) == 55,
+              "harmonic string reservation prevents regular chord notes overwriting harmonic string");
+    }
+    {
+        // MPE bend bypasses channel-0 slew; held fretted note vibrato updates before noteOff;
+        // pre-prepare modWheel is safe; wheelAlpha scales across sample rates.
+        auto mpe = makePerformer();
+        auto c = mpe->controls();
+        c.life = 0.0;
+        mpe->setControls(c);
+        mpe->noteOn(1, 35, 95, 0); // MPE channel 1 (0-based)
+        mpe->pitchBend(1, 1.0);
+        render(*mpe, 0.002); // maximumFingerBend = 4 semitones -> 2^(4/12) = 1.2599
+        check(mpe->engine().bridge().bendRatio(0) > 1.25,
+              "MPE member pitch bend bypasses channel-0 slew and responds within 2 ms");
+
+        auto vib = makePerformer();
+        vib->setControls(c);
+        vib->noteOn(0, 35, 95, 0);
+        render(*vib, 0.05);
+        vib->channelPressure(1.0);
+        double maxBend = 1.0;
+        for (int step = 0; step < 12; ++step)
+        {
+            render(*vib, 0.025);
+            maxBend = std::max(maxBend, vib->engine().bridge().bendRatio(0));
+        }
+        vib->noteOff(0, 35);
+        render(*vib, 0.12);
+        check(maxBend > 1.005 && std::abs(vib->engine().bridge().bendRatio(0) - 1.0) < 1e-6,
+              "channelPressure vibrato modulates held fretted note and clears on release");
+
+        basstra::BasstraPerformer pre;
+        pre.modWheel(0.75);
+        pre.prepare(96000.0);
+        pre.modWheel(1.0);
+        render(pre, 0.005);
+        check(pre.latencySamples() >= 0, "pre-prepare modWheel and 96 kHz wheelAlpha execute cleanly");
+    }
     if (failures == 0)
         std::printf("BasstraPerformer: all checks passed\n");
     return failures == 0 ? 0 : 1;

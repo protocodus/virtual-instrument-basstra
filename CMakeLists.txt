@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Basstra: a physically modelled electric bass, Electry's sibling. The
 # JUCE-free engine and performer and their tools; there is no plug-in or
 # editor yet (Rack-first, standard P4).
-project(Basstra VERSION 3.12.1 LANGUAGES CXX)
+project(Basstra VERSION 3.12.2 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -109,7 +109,8 @@ if(BUILD_TESTING)
              COMMAND BasstraParameterMatrixTests --jobs 4)
     set_tests_properties(Basstra.ParameterMatrix PROPERTIES LABELS fuzz TIMEOUT 1800)
 
-    if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT BASSTRA_ENABLE_SANITIZERS AND NOT BASSTRA_BUILD_FUZZER)
+    if((CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_CONFIGURATION_TYPES)
+       AND NOT BASSTRA_ENABLE_SANITIZERS AND NOT BASSTRA_BUILD_FUZZER)
         add_executable(BasstraCpuBudgetTests Tests/CpuBudgetTests.cpp)
         target_link_libraries(BasstraCpuBudgetTests PRIVATE BasstraDSP)
         add_test(NAME Basstra.CpuBudget COMMAND BasstraCpuBudgetTests)
