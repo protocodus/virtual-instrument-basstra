@@ -2402,10 +2402,50 @@ void testFlatwound()
     check(finite, "flatwound mid-note toggling stays finite and subnormal-free across 44.1-192 kHz");
 }
 
+void testHardeningAndAperture()
+{
+    check(!BassString::acceptsSeconds(-0.001, 48000.0),
+          "acceptsSeconds rejects negative durations");
+    BassString raw;
+    check(raw.lossDecibelsPerTrip(100.0) == 0.0 && raw.wrapDecibelsPerTrip(100.0) == 0.0,
+          "unprepared string loss/wrap decibel queries return 0.0");
+
+    BassString str;
+    str.prepare(48000.0, 0, 32);
+    str.setTaps({bridgeMetres, 0.145});
+    str.setTapAperture(0.010);
+    str.setRestPitch(100.0);
+    str.setIntonation(-5.0, 10.0);
+    str.setTuning(0.0, 1.0);
+    check(std::isfinite(str.fundamentalHz()) && str.fundamentalHz() > 0.0
+              && str.lossDecibelsPerTrip(-10.0) == 0.0 && str.wrapDecibelsPerTrip(-10.0) == 0.0,
+          "sanitized restPitch, intonation, and negative frequency loss queries stay valid");
+
+    BassString s;
+    s.prepare(48000.0, 0, 32);
+    s.setTaps({0.062, 0.156});
+    s.setTapAperture(0.0085);
+    s.pluck(1e9, -2.0, 0.001, 1e6, false, 1e6, 1e12);
+    s.rub(-1.0, 1e6, 1e9);
+    s.press(2.0, 0.005, 100.0);
+    s.muteTouch(1e9, 0.01);
+    check(!s.acceptsPluck(1.0, 0.15, -0.001, 0.0, 0.0, 800.0, 1.0, 0.0, 0.0, 0.0, {}, 0.0, 0.0),
+          "acceptsPluck rejects negative release duration");
+    double pDisp = 0.0, tDisp = 0.0;
+    s.pluck(2.0, pickMetres, 0.001);
+    const auto y = run(s, 48000.0, 0.05);
+    s.displacementAt(0.156, pDisp, tDisp);
+    bool finite = std::isfinite(pDisp) && std::isfinite(tDisp) && std::isfinite(s.restingDeflection(1e9, 10.0));
+    for (float v : y)
+        finite = finite && std::isfinite(v);
+    check(finite, "clamped huge finite pluck/rub/press and displacementAt stay finite");
+}
+
 } // namespace
 
 int main()
 {
+    testHardeningAndAperture();
     testLongBridgeHistory();
     testPickAtCoil();
     testUpperLowEPartials();

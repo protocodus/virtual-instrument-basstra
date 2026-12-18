@@ -809,6 +809,29 @@ void testContractiveBalanceAndLiveSweeps()
     }
 }
 
+void testEffectiveControlsAndPrePrepare()
+{
+    BassCircuit::Controls pA {0.75, 0.4, 0.0, BassCircuit::Bass::p};
+    BassCircuit::Controls pB {0.75, 0.4, 1.0, BassCircuit::Bass::p};
+    check(BassCircuit::sameEffectiveControls(pA, pB),
+          "P bass effective controls ignore unused bridgeVolume");
+    BassCircuit::Controls jA {0.75, 0.4, 0.0, BassCircuit::Bass::j};
+    BassCircuit::Controls jB {0.75, 0.4, 1.0, BassCircuit::Bass::j};
+    check(!BassCircuit::sameEffectiveControls(jA, jB),
+          "J bass effective controls distinguish bridgeVolume");
+
+    BassCircuit circuit;
+    circuit.setControls({0.8, 0.6, 0.15, BassCircuit::Bass::p});
+    circuit.prepare(48000.0);
+    check(circuit.controls().bass == BassCircuit::Bass::p
+              && circuit.controls().bridgeVolume == 0.15,
+          "pre-prepare controls survive prepare()");
+    circuit.setControls({0.8, 0.6, 0.15, BassCircuit::Bass::j});
+    check(circuit.controls().bass == BassCircuit::Bass::j
+              && circuit.controls().bridgeVolume == 0.15,
+          "switching to J preserves bridgeVolume stored while in P mode");
+}
+
 int main()
 {
     testTaper();
@@ -826,6 +849,7 @@ int main()
     testJazzVolumes();
     testPIgnoresJazz();
     testContractiveBalanceAndLiveSweeps();
+    testEffectiveControlsAndPrePrepare();
     if (failures == 0)
         std::printf("BassCircuit: all checks passed\n");
     return failures == 0 ? 0 : 1;

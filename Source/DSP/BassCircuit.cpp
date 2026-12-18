@@ -67,7 +67,20 @@ JazzNetwork::Configuration buildJazzConfig(const BassCircuit::Controls& controls
     return config;
 }
 
+BassCircuit::Controls normalizeEffectiveControls(const BassCircuit::Controls& c) noexcept
+{
+    BassCircuit::Controls out = c;
+    if (out.bass == BassCircuit::Bass::p)
+        out.bridgeVolume = 1.0;
+    return out;
+}
+
 } // namespace
+
+bool BassCircuit::sameEffectiveControls(const Controls& a, const Controls& b) noexcept
+{
+    return normalizeEffectiveControls(a) == normalizeEffectiveControls(b);
+}
 
 double BassCircuit::audioTaper(double rotation) noexcept
 {
@@ -77,6 +90,7 @@ double BassCircuit::audioTaper(double rotation) noexcept
 void BassCircuit::prepare(double rate) noexcept
 {
     sampleRate = sanitizeSampleRate(rate);
+    prepared = true;
     precision.SetContractiveBalanced(true);
     jazz.SetContractiveBalanced(true);
     precision.Prepare(sampleRate, buildPrecisionConfig(current));
@@ -93,10 +107,12 @@ void BassCircuit::setControls(const Controls& controls) noexcept
     if (sanitized == current)
         return;
     const bool switched = sanitized.bass != current.bass;
+    const bool effectiveChanged = !sameEffectiveControls(sanitized, current);
     current = sanitized;
-    updateCoefficients();
+    if (prepared && effectiveChanged)
+        updateCoefficients();
     // The other bass's network holds no charge once it is picked up.
-    if (switched)
+    if (prepared && switched)
         reset();
 }
 

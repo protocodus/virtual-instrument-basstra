@@ -53,7 +53,7 @@ public:
     }
     void reset() noexcept;
     void setControls(const BassCircuit::Controls& controls) noexcept;
-    const BassCircuit::Controls& controls() const noexcept { return circuit.controls(); }
+    const BassCircuit::Controls& controls() const noexcept { return live().circuit.controls(); }
 
     // A fret change without glide stops the string there at once, so a pluck
     // in the same sample sounds the new note. A glide, the arm and finger
@@ -145,18 +145,44 @@ private:
         bool glide = false;
         bool changed = false;
     };
+    struct Coils
+    {
+        std::array<std::array<float, coilCount>, stringCount> gapSteps {};
+        std::array<std::array<float, coilCount>, stringCount> bodyShare {};
+        std::array<std::array<float, coilCount>, stringCount> swing {};
+        std::array<std::array<float, coilCount>, stringCount> swingTop {};
+        std::array<std::array<float, coilCount>, stringCount> bendOffset {};
+        BassCircuit circuit;
+        protocodus::dsp::control::StateCrossfade<BassCircuit> pickupFade;
+        int activeCoils = 1;
+
+        BassCircuit::Bass bass() const noexcept { return circuit.controls().bass; }
+        double jack(const float (&emf)[coilCount]) noexcept
+        {
+            return pickupFade.Process(circuit, [&](BassCircuit& path) noexcept {
+                return path.process(emf[0], emf[1]);
+            });
+        }
+    };
+    Coils& live() noexcept { return coilBank[static_cast<size_t>(liveSlot)]; }
+    const Coils& live() const noexcept { return coilBank[static_cast<size_t>(liveSlot)]; }
+    Coils& former() noexcept { return coilBank[static_cast<size_t>(liveSlot ^ 1)]; }
+    const Coils& former() const noexcept { return coilBank[static_cast<size_t>(liveSlot ^ 1)]; }
+    bool bassFading() const noexcept { return !bassFade.Settled(); }
+
     void applyPending() noexcept;
     // The string's place over each coil at its fret and bend.
     void updateCoilGeometry(int stringIndex) noexcept;
-    // Puts every string's taps under the bass's coils (setControls).
-    void placeCoils() noexcept;
-    void setCoilTaps(int stringIndex) noexcept;
+    // Puts every string's taps under the live coils (and former coils while fading).
+    void placePickups(Coils& coils) noexcept;
+    void placeTaps() noexcept;
     // One sample of every sounding string, and of every string while the
     // neck moves, summed into the coil's EMF.
-    void stepStrings(float (&emf)[coilCount]) noexcept;
+    void stepStrings(float (&emf)[coilCount], float (&formerEmf)[coilCount]) noexcept;
     // The coil's EMF through the circuit: the jack's voltage at the same
     // instant.
-    double stepCircuit(const float (&emf)[coilCount]) noexcept;
+    double stepCircuit(const float (&emf)[coilCount], const float (&formerEmf)[coilCount],
+                       float* recordedEmf = nullptr) noexcept;
 
     std::array<BassString, stringCount> strings {};
     double masterTune = 1.0;
@@ -164,6 +190,7 @@ private:
     // Puts the string on the neck where it is stopped now (BassNeck::place).
     void placeOnNeck(int stringIndex) noexcept;
     std::array<Pending, stringCount> pending {};
+    std::array<bool, stringCount> geometryDirty {};
     std::array<int, stringCount> quietSamples {};
     std::array<int, stringCount> quietLimit {};
     // Skipped since it last ran, its motion settled.
@@ -171,11 +198,6 @@ private:
     // One flux table, with separate motion for each string at each coil.
     protocodus::dsp::pickups::MagneticPickup pickupField;
     std::array<float, stringCount> steel {};
-    std::array<std::array<float, coilCount>, stringCount> gapSteps {};
-    std::array<std::array<float, coilCount>, stringCount> bodyShare {};
-    std::array<std::array<float, coilCount>, stringCount> swing {};
-    std::array<std::array<float, coilCount>, stringCount> swingTop {};
-    std::array<std::array<float, coilCount>, stringCount> bendOffset {};
     std::array<double, stringCount> gapSetSpeaking {};
     double hostSampleRate = 44100.0;
     double stringRate = 44100.0; // the strings', coils' and circuit's rate
@@ -187,12 +209,14 @@ private:
     protocodus::dsp::oversampling::KaiserHalfband2xN<secondStagePairs, float, 1> decimator2 {};
     protocodus::dsp::rigs::PickupRecorder<coilCount, decltype(decimator), decltype(decimator2)> recorder;
     BassBridge fixedBridge;
+    bool anyPending = false;
     bool bridgeMoved = false;
-    BassCircuit circuit;
-    protocodus::dsp::control::StateCrossfade<BassCircuit> pickupFade;
-    protocodus::dsp::control::SourceSwitch modelFade;
-    // The coils the bass reads (coilsOf).
-    int activeCoils = 1;
+    bool neckAtRest = true;
+    static constexpr double bassFadeSeconds = 0.004;
+    std::array<Coils, 2> coilBank {};
+    int liveSlot = 0;
+    protocodus::dsp::control::QuinticGlide bassFade;
+    bool jackSounded = false;
     int phase = 0;
     bool isPrepared = false;
 };

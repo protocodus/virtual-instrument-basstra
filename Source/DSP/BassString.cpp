@@ -614,6 +614,58 @@ BassString::Tap BassString::tapAt(double position) noexcept
     return Tap::Lagrange3(position);
 }
 
+BassString::LoopTap BassString::pickupTapAt(double position, double halfApertureSamples,
+                                            double maxPosition) noexcept
+{
+    // Symmetric three-point pole-piece aperture over base..base+7. With base = base0 - 3,
+    // any delta in [0, 1.99] keeps all three 4-tap Lagrange3 stencils within base..base+7.
+    const double pos = clamp(position, 1.0, maxPosition);
+    const int base0 = math::FloorToInt(pos);
+    LoopTap out;
+    out.base = base0 - 3;
+    for (int i = 0; i < 8; ++i)
+        out.weight[i] = 0.0f;
+
+    const double roomLow = pos - 1.0;
+    const double roomHigh = maxPosition - pos;
+    const double maxDelta = roomLow < roomHigh ? roomLow : roomHigh;
+    const double delta = math::Min(halfApertureSamples, maxDelta);
+    if (delta > 1.99)
+    {
+        out.wide = true;
+        out.center = Tap::Lagrange3(pos);
+        out.near = Tap::Lagrange3(pos - delta);
+        out.far = Tap::Lagrange3(pos + delta);
+        return out;
+    }
+
+    if (delta <= 0.25)
+    {
+        const Tap c = Tap::Lagrange3(pos);
+        const int shift = c.base - out.base;
+        for (int i = 0; i < 4; ++i)
+            out.weight[shift + i] = c.weight[i];
+        return out;
+    }
+
+    const Tap center = Tap::Lagrange3(pos);
+    const Tap minus = Tap::Lagrange3(pos - delta);
+    const Tap plus = Tap::Lagrange3(pos + delta);
+    double acc[8] {};
+    const int cShift = center.base - out.base;
+    const int mShift = minus.base - out.base;
+    const int pShift = plus.base - out.base;
+    for (int i = 0; i < 4; ++i)
+    {
+        acc[cShift + i] += 0.50 * static_cast<double>(center.weight[i]);
+        acc[mShift + i] += 0.25 * static_cast<double>(minus.weight[i]);
+        acc[pShift + i] += 0.25 * static_cast<double>(plus.weight[i]);
+    }
+    for (int i = 0; i < 8; ++i)
+        out.weight[i] = static_cast<float>(acc[i]);
+    return out;
+}
+
 void BassString::prepare(double rate, int stringIndex, int updateSamples) noexcept
 {
     sampleRate = sanitizeSampleRate(rate);
@@ -688,6 +740,7 @@ void BassString::settle() noexcept
     stretch = stretchStep = 0.0;
     historySquares = 0.0;
     stretchCountdown = recountCountdown = historyLength = 0;
+    historyInvLength = 0.0f;
     groupedHistory = false;
     if (collectGroups)
     {
@@ -741,6 +794,10 @@ void BassString::reset() noexcept
     usePickAperture = false;
     pickSpreadCount = 0;
     coilPickOverlap.fill(0.0f);
+    readingFormer = false;
+    formerPickOverlap.fill(0.0f);
+    formerPoles.fill(0.0f);
+    formerTop.fill(0.0f);
     forceHeld = blockedForce = 0.0;
     topBlockedForce = pendingTopForce = 0.0;
     topDrive = 1.0f;
@@ -777,8 +834,8 @@ void BassString::reset() noexcept
 
 bool BassString::acceptsSeconds(double seconds, double rate) noexcept
 {
-    return math::IsFinite(seconds) && rate > 0.0 && math::IsFinite(rate)
-        && math::Ceil(math::Abs(seconds) * rate) < static_cast<double>(INT_MAX);
+    return math::IsFinite(seconds) && seconds >= 0.0 && rate > 0.0 && math::IsFinite(rate)
+        && math::Ceil(seconds * rate) < static_cast<double>(INT_MAX);
 }
 
 void BassString::setFingerEnd(double kilogramsPerSecond, double chatterMetres,
@@ -1069,16 +1126,22 @@ void BassString::setStringType(StringType type) noexcept
 
 double BassString::lossDecibelsPerTrip(double hz) const noexcept
 {
+    if (!tuned || !(sampleRate > 0.0) || !math::IsFinite(hz) || hz < 0.0)
+        return 0.0;
     const double w = 2.0 * pi * hz / sampleRate;
     const math::Complex z1 = math::ExpI(-w);
     const math::Complex h = static_cast<double>(loss.gain) * (1.0 + static_cast<double>(loss.zero) * z1)
         / (1.0 + static_cast<double>(loss.pole) * z1);
-    return -20.0 * math::Log10(math::Abs(h));
+    const double mag = math::Abs(h);
+    return mag > 0.0 ? -20.0 * math::Log10(mag) : 0.0;
 }
 
 double BassString::wrapDecibelsPerTrip(double hz) const noexcept
 {
-    return -20.0 * math::Log10(math::Abs(wrapResponse(2.0 * pi * hz / sampleRate)));
+    if (!tuned || !(sampleRate > 0.0) || !math::IsFinite(hz) || hz < 0.0)
+        return 0.0;
+    const double mag = math::Abs(wrapResponse(2.0 * pi * hz / sampleRate));
+    return mag > 0.0 ? -20.0 * math::Log10(mag) : 0.0;
 }
 
 void BassString::designLoss(double share) noexcept
@@ -1137,8 +1200,12 @@ double BassString::positionSamples(double metres) const noexcept
 
 void BassString::setIntonation(double openMetres, double saddleSetbackMetres) noexcept
 {
-    intonedOpen = openMetres;
-    saddleSetback = saddleSetbackMetres;
+    intonedOpen = (math::IsFinite(openMetres) && openMetres > 0.0)
+        ? clamp(openMetres, 0.1, 2.0)
+        : scaleMetres;
+    saddleSetback = math::IsFinite(saddleSetbackMetres)
+        ? clamp(saddleSetbackMetres, -0.2, 0.2)
+        : 0.0;
     tunedTension = -1.0;
 }
 
@@ -1198,6 +1265,8 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     const double waveSpeed = 2.0 * intonedOpen * openNow;
     samplesPerMetre = sampleRate / waveSpeed;
     characteristicImpedance = spec->kilogramsPerMetre * waveSpeed;
+    if (characteristicImpedance > 0.0)
+        stickDecay = math::Exp(-activeContactStiffness / (sampleRate * 2.0 * characteristicImpedance));
     topShortfall = 2.0 * inPlaneShortening * samplesPerMetre;
     placeOnOwnNeck();
 
@@ -1348,7 +1417,7 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
 
 double BassString::lastUsablePosition() const noexcept
 {
-    return split.LastTap();
+    return math::Max(1.0, split.LastTap());
 }
 
 void BassString::updatePickTaps(bool pushing) noexcept
@@ -1393,17 +1462,6 @@ void BassString::updatePickTaps(bool pushing) noexcept
             pickSpreadWeight[static_cast<size_t>(k)] = static_cast<float>(pickSpreadWeight[static_cast<size_t>(k)] / sum);
         pickSpreadCount = n;
     }
-    auto tapCorrelation = [](const Tap& dst, const Tap& src) -> double {
-        const int shift = dst.base - src.base;
-        double sum = 0.0;
-        for (int i = 0; i < 4; ++i)
-        {
-            const int j = i + shift;
-            if (j >= 0 && j < 4)
-                sum += dst.weight[i] * src.weight[j];
-        }
-        return sum;
-    };
     // A wave injected at j reaches the centre read at i after
     // |i - j| samples. Include both directions: the two correlations
     // need not be equal for a fractional, distributed contact. Three
@@ -1433,24 +1491,48 @@ void BassString::updatePickTaps(bool pushing) noexcept
     // is F/(2Z), as on either side. Dropping both copies left a hole
     // in the wavefront and a spurious step in integrated displacement.
     // Average over the actual pad and pole widths.
-    const auto pickAtTap = [&](const Tap& dst) {
+    const auto pickAtTap = [&](const auto& dst) {
+        auto tapCorrelationFrom = [&](const Tap& src) -> double {
+            const int shift = dst.base - src.base;
+            double sum = 0.0;
+            constexpr int dstWidth = static_cast<int>(sizeof(dst.weight) / sizeof(dst.weight[0]));
+            for (int i = 0; i < dstWidth; ++i)
+            {
+                const int j = i + shift;
+                if (j >= 0 && j < 4)
+                    sum += dst.weight[i] * src.weight[j];
+            }
+            return sum;
+        };
         if (!usePickAperture)
-            return tapCorrelation(dst, pick);
+            return tapCorrelationFrom(pick);
         double sum = 0.0;
         for (int k = 0; k < pickSpreadCount; ++k)
         {
             const size_t index = static_cast<size_t>(k);
-            sum += pickSpreadWeight[index] * tapCorrelation(dst, pickSpread[index]);
+            sum += pickSpreadWeight[index] * tapCorrelationFrom(pickSpread[index]);
         }
         return sum;
+    };
+    const auto coilOverlap = [&](const LoopTap& tap) {
+        if (tap.wide)
+            return static_cast<float>(0.50 * pickAtTap(tap.center)
+                + 0.25 * (pickAtTap(tap.near) + pickAtTap(tap.far)));
+        const auto& wideTap = static_cast<const filters::WaveguideTap<8>&>(tap);
+        return static_cast<float>(pickAtTap(wideTap));
     };
     for (int k = 0; k < tapCount; ++k)
     {
         const size_t idx = static_cast<size_t>(k);
-        double overlap = pickAtTap(taps[idx]);
-        if (useTapAperture)
-            overlap = 0.50 * overlap + 0.25 * (pickAtTap(apertureLeft[idx]) + pickAtTap(apertureRight[idx]));
-        coilPickOverlap[idx] = static_cast<float>(overlap);
+        coilPickOverlap[idx] = coilOverlap(taps[idx]);
+    }
+    if (readingFormer)
+    {
+        for (int k = 0; k < tapCount; ++k)
+        {
+            const size_t idx = static_cast<size_t>(k);
+            formerPickOverlap[idx] = coilOverlap(formerTaps[idx]);
+        }
     }
 }
 
@@ -1461,7 +1543,16 @@ void BassString::setActiveTaps(int count) noexcept
 
 void BassString::setTapAperture(double apertureMetres) noexcept
 {
-    tapApertureMetres = apertureMetres > 0.0 ? apertureMetres : 0.0;
+    tapApertureMetres = (math::IsFinite(apertureMetres) && apertureMetres > 0.0) ? apertureMetres : 0.0;
+    if (tuned)
+        setTaps(tapMetres);
+}
+
+void BassString::setFormerTaps(const std::array<double, tapCount>& metresFromBridge, int count) noexcept
+{
+    formerTapMetres = metresFromBridge;
+    formerActiveTaps = count < 1 ? 1 : (count > tapCount ? tapCount : count);
+    readingFormer = true;
     if (tuned)
         setTaps(tapMetres);
 }
@@ -1471,7 +1562,6 @@ void BassString::setTaps(const std::array<double, tapCount>& metresFromBridge) n
     tapMetres = metresFromBridge;
     const double usable = math::Max(1.0, lastUsablePosition());
     const double half = 0.5 * positionSamples(tapApertureMetres);
-    useTapAperture = false;
     // The lumped end filters consume some propagation delay. At the highest
     // frets the neck coil can lie beyond the stored rail even while it is
     // physically before the fret. Keep the read inside the live string;
@@ -1479,21 +1569,13 @@ void BassString::setTaps(const std::array<double, tapCount>& metresFromBridge) n
     // not an unchecked read or arbitrary rescaling of every physical port.
     // See Docs/validation/strat-model-audit-2026-11-09.md.
     for (int k = 0; k < tapCount; ++k)
+        taps[static_cast<size_t>(k)] = pickupTapAt(
+            positionSamples(tapMetres[static_cast<size_t>(k)]), half, usable);
+    if (readingFormer)
     {
-        const double center = clamp(positionSamples(tapMetres[static_cast<size_t>(k)]), 1.0, usable);
-        taps[static_cast<size_t>(k)] = Tap::Lagrange3(center);
-        const double span = math::Min(half, math::Min(center - 1.0, usable - center));
-        if (span > 0.25)
-        {
-            useTapAperture = true;
-            apertureLeft[static_cast<size_t>(k)] = Tap::Lagrange3(clamp(center - span, 1.0, usable));
-            apertureRight[static_cast<size_t>(k)] = Tap::Lagrange3(clamp(center + span, 1.0, usable));
-        }
-        else
-        {
-            apertureLeft[static_cast<size_t>(k)] = taps[static_cast<size_t>(k)];
-            apertureRight[static_cast<size_t>(k)] = taps[static_cast<size_t>(k)];
-        }
+        for (int k = 0; k < tapCount; ++k)
+            formerTaps[static_cast<size_t>(k)] = pickupTapAt(
+                positionSamples(formerTapMetres[static_cast<size_t>(k)]), half, usable);
     }
     updatePickTaps(stickRemaining > 0);
     fingerTap = tapAt(clamp(positionSamples(fingerMetres), 1.0, usable));
@@ -1538,7 +1620,7 @@ void BassString::updateDamperTuning() noexcept
         const double oldRead = split.Total() - oldLeft;
         const double newRead = total - halfWhole;
         if (newRead > oldRead)
-            clearRight(static_cast<int>(oldRead) + 5,
+            clearRight(static_cast<int>(oldRead),
                        static_cast<int>(newRead) + 5);
         split.Snap(total);
         setTaps(tapMetres);
@@ -1681,8 +1763,9 @@ void BassString::measureStretch() noexcept
             historySquares -= v * v;
         }
     }
+    historyInvLength = historyLength > 0 ? 1.0f / static_cast<float>(historyLength) : 0.0f;
     const double variance = historyLength > 0
-        ? math::Max(0.0, historySquares - poles.historySum * poles.historySum / historyLength)
+        ? math::Max(0.0, historySquares - poles.historySum * poles.historySum * static_cast<double>(historyInvLength))
         : 0.0;
     const double energy = characteristicImpedance / sampleRate * variance;
     // A semitone at most, far past any pick: the loop must stay inside its rails.
@@ -1728,8 +1811,12 @@ bool BassString::acceptsPluck(double forceNewtons, double metresFromBridge, doub
         if (!math::IsFinite(value))
             return false;
     // The skin hold counter includes the sample after the release.
-    return math::Ceil(math::Max(0.0, releaseSeconds) * sampleRate) < INT_MAX
-        && math::Ceil(math::Max(0.0, skinFollowSeconds) * sampleRate) < INT_MAX;
+    if (!(releaseSeconds >= 0.0) || !(skinFollowSeconds >= 0.0)
+        || !(slapPop.fretImpactDecaySeconds >= 0.0)
+        || !(slapPop.attackPitchSnapDecaySeconds >= 0.0))
+        return false;
+    return math::Ceil(releaseSeconds * sampleRate) < INT_MAX
+        && math::Ceil(skinFollowSeconds * sampleRate) < INT_MAX;
 }
 
 namespace
@@ -1851,6 +1938,14 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
                       heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale, contactWidthMetres,
                       fleshShape, fleshGrainScale, slapPop, skinNewtons, skinFollowSeconds))
         return;
+    forceNewtons = clamp(forceNewtons, -1000.0, 1000.0);
+    heldShare = clamp(heldShare, -10.0, 10.0);
+    strokeMetresPerSecond = clamp(strokeMetresPerSecond, -100.0, 100.0);
+    metresFromBridge = clamp(metresFromBridge, 0.0, scaleMetres);
+    skinNewtons = skinNewtons > 0.0 ? math::Min(skinNewtons, 1000.0) : 0.0;
+    SlapPopParams clampedSlap = slapPop;
+    clampedSlap.slapThumpImpulse = clamp(slapPop.slapThumpImpulse, 0.0, 1000.0);
+    clampedSlap.slapClackImpulse = clamp(slapPop.slapClackImpulse, 0.0, 1000.0);
     if (skinNewtons > 0.0)
     {
         // From the stroke's start through its release at full level, then
@@ -1891,8 +1986,9 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
     if (openJoinPending)
         finishOpenJoin();
     activeContactStiffness = contactStiffnessNewtonsPerMetre > 0.0
-        ? contactStiffnessNewtonsPerMetre
+        ? math::Min(contactStiffnessNewtonsPerMetre, 1e8)
         : contactStiffness;
+    stickDecay = math::Exp(-activeContactStiffness / (sampleRate * 2.0 * characteristicImpedance));
     const double surfaceScale = activeStringType == StringType::flatwound ? flatwoundRidgeScale : 1.0;
     activeWrapScrape = wrapScrapeScale > 0.0 ? wrapScrapeScale : 0.0;
     pickWidthMetres = contactWidthMetres > 0.0 ? contactWidthMetres : 0.0;
@@ -1932,18 +2028,18 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
         slapFretStiffnessBoost = 0.0;
         slapFretClearanceScale = 1.0;
     }
-    if (slapPop.technique == PluckTechnique::slap && slapPop.slapThumpImpulse > 0.0)
+    if (clampedSlap.technique == PluckTechnique::slap && clampedSlap.slapThumpImpulse > 0.0)
     {
         slapThumpLength = math::Max(1, static_cast<int>(math::Ceil(thumbPulseSeconds * sampleRate)));
         slapThumpRemaining = slapThumpLength;
-        slapThumpAmplitude = slapPop.slapThumpImpulse / (2.0 * characteristicImpedance);
+        slapThumpAmplitude = clampedSlap.slapThumpImpulse / (2.0 * characteristicImpedance);
     }
     else
     {
         slapThumpRemaining = slapThumpLength = 0;
         slapThumpAmplitude = 0.0;
     }
-    armImpact(slapPop);
+    armImpact(clampedSlap);
     if (slapPop.technique != PluckTechnique::standard && slapPop.attackPitchSnapCents > 0.0
         && slapPop.attackPitchSnapDecaySeconds > 0.0)
     {
@@ -1998,6 +2094,7 @@ void BassString::muteTouch(double touchNewtons, double decaySeconds, std::uint32
         || !math::IsFinite(touchNewtons) || !math::IsFinite(decaySeconds)
         || touchNewtons <= 0.0 || decaySeconds <= 0.0)
         return;
+    touchNewtons = math::Min(touchNewtons, 1000.0);
     skinPole = muteSkinPole;
     skinSecondPole = muteSkinPole;
     skinFloorPole = muteSkinFloorPole;
@@ -2018,6 +2115,8 @@ double BassString::restingDeflection(double forceNewtons, double atMetres) const
     if (spec == nullptr || !(samplesPerMetre > 0.0) || !(characteristicImpedance > 0.0)
         || !math::IsFinite(forceNewtons) || !math::IsFinite(atMetres))
         return 0.0;
+    forceNewtons = clamp(forceNewtons, -1000.0, 1000.0);
+    atMetres = clamp(atMetres, 0.0, scaleMetres);
     // A taut string under a point force stands as two straight lines from
     // its ends, y(x) = F x (L - p) / (T L) on the bridge side of the force
     // at p and F p (L - x) / (T L) beyond it.
@@ -2025,7 +2124,45 @@ double BassString::restingDeflection(double forceNewtons, double atMetres) const
     const double near = math::Min(pickMetres, atMetres);
     const double far = math::Min(math::Max(pickMetres, atMetres), speaking);
     const double tensionNow = characteristicImpedance / samplesPerMetre * sampleRate;
-    return forceNewtons * near * (speaking - far) / (tensionNow * speaking);
+    return (speaking > 0.0 && tensionNow > 0.0)
+        ? forceNewtons * near * (speaking - far) / (tensionNow * speaking)
+        : 0.0;
+}
+
+void BassString::displacementAt(double metresFromBridge, double& polesDisplacement,
+                                double& topDisplacement) const noexcept
+{
+    polesDisplacement = 0.0;
+    topDisplacement = 0.0;
+    if (!tuned || !(samplesPerMetre > 0.0) || !math::IsFinite(metresFromBridge) || metresFromBridge <= 0.0)
+        return;
+    const int leftLen = split.Left();
+    if (leftLen <= 0)
+        return;
+    const double pos = clamp(positionSamples(metresFromBridge), 0.0, static_cast<double>(leftLen));
+    const int whole = static_cast<int>(pos);
+    const double frac = pos - static_cast<double>(whole);
+    int r = (write - 1) & railMask;
+    int l = (write - 1 + leftOffset) & railMask;
+    double pSum = 0.0, tSum = 0.0;
+    for (int j = 0; j < whole; ++j)
+    {
+        pSum += static_cast<double>(poles.left[static_cast<size_t>(l)])
+              - static_cast<double>(poles.right[static_cast<size_t>(r)]);
+        tSum += static_cast<double>(top.left[static_cast<size_t>(l)])
+              - static_cast<double>(top.right[static_cast<size_t>(r)]);
+        r = (r - 1) & railMask;
+        l = (l + 1) & railMask;
+    }
+    if (frac > 0.0 && whole <= leftLen)
+    {
+        pSum += frac * (static_cast<double>(poles.left[static_cast<size_t>(l)])
+                      - static_cast<double>(poles.right[static_cast<size_t>(r)]));
+        tSum += frac * (static_cast<double>(top.left[static_cast<size_t>(l)])
+                      - static_cast<double>(top.right[static_cast<size_t>(r)]));
+    }
+    polesDisplacement = pSum / sampleRate;
+    topDisplacement = tSum / sampleRate;
 }
 
 void BassString::startRelease(double from, double to, double seconds) noexcept
@@ -2070,6 +2207,9 @@ void BassString::rub(double metresFromBridge, double speed, double newtons) noex
     if (spec == nullptr || !tuned
         || !math::IsFinite(metresFromBridge) || !math::IsFinite(speed) || !math::IsFinite(newtons))
         return;
+    metresFromBridge = clamp(metresFromBridge, 0.0, scaleMetres);
+    speed = clamp(speed, -100.0, 100.0);
+    newtons = clamp(newtons, -1000.0, 1000.0);
     if (speed == 0.0 && !isRubbing())
         return;
     if (speed != 0.0)
@@ -2096,10 +2236,10 @@ void BassString::press(double depthMetres, double seconds, double landingScale) 
         || !math::IsFinite(depthMetres) || !math::IsFinite(landingScale)
         || !acceptsSeconds(seconds, sampleRate))
         return;
-    pressDepth = depthMetres;
+    pressDepth = clamp(depthMetres, -0.05, 0.05);
     // Up to twice the rigid stroke's speed the path still runs one way,
     // starting slower and landing faster: a finger driven into the fret.
-    pressLanding = math::Min(landingShare * landingScale, 2.0);
+    pressLanding = math::Min(landingShare * math::Max(0.0, landingScale), 2.0);
     pressPosition = 0;
     pressLength = math::Max(1, static_cast<int>(math::Ceil(seconds * sampleRate)));
 }
@@ -2222,7 +2362,7 @@ float BassString::arrive() noexcept
         : (openJoinWaitRemaining > 0 ? 1.0f
                                      : static_cast<float>(openJoinFadeRemaining) / static_cast<float>(liftRampSamples));
     const float meanBleed = openJoinFade * dcBleed * static_cast<float>(historyLength);
-    const float invLength = historyLength > 0 ? 1.0f / static_cast<float>(historyLength) : 0.0f;
+    const float invLength = historyInvLength;
     {
         const Float2 mean = Float2::Of(static_cast<float>(poles.historySum),
                                        static_cast<float>(top.historySum))
@@ -2445,9 +2585,10 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         const double heldBack = forceHeld - blockCoefficient * blockedForce - stickBase;
         const double settled = twoZ * (stickSpeed - arriving) + heldBack;
         const double contactBefore = contact;
-        contact = settled + (contact - settled) * math::Exp(-g / twoZ);
-        if (contact * stickLimit < 0.0)
-            contact = 0.0; // the string is moving ahead of the pick
+        contact = settled + (contact - settled) * stickDecay;
+        const double minContact = -stickBase;
+        if ((contact - minContact) * stickLimit < 0.0)
+            contact = minContact; // the string is moving ahead of the pick
         force = stickBase + contact;
         const bool slips = math::Abs(contact) >= math::Abs(stickLimit);
         if (slips || --stickRemaining == 0)
@@ -2556,7 +2697,9 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         blockedForce = 0.0;
     if (math::Abs(topBlockedForce) < 1e-9)
         topBlockedForce = 0.0;
-    const float v = static_cast<float>(blockedForce / (2.0 * characteristicImpedance));
+    const float v = blockedForce != 0.0
+        ? static_cast<float>(blockedForce / (2.0 * characteristicImpedance))
+        : 0.0f;
     float thumpVel = 0.0f;
     if (slapThumpRemaining > 0)
     {
@@ -2567,7 +2710,9 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         --slapThumpRemaining;
     }
     float polesInject = thumpVel != 0.0f ? v + thumpVel : v;
-    float topVelocity = static_cast<float>(topBlockedForce / (2.0 * characteristicImpedance));
+    float topVelocity = topBlockedForce != 0.0
+        ? static_cast<float>(topBlockedForce / (2.0 * characteristicImpedance))
+        : 0.0f;
     if (stickRemaining > 0)
     {
         injected[static_cast<size_t>(contactAge & contactMask)] = v;
@@ -2708,37 +2853,91 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
         }
     }
 
-    const auto readPair = [&](const Tap& tap) noexcept {
-        return tap.ReadPair(write, write + leftOffset,
-                            poles.right, poles.left, top.right, top.left);
-    };
-    for (int k = 0; k < activeTaps; ++k)
-    {
-        const size_t idx = static_cast<size_t>(k);
-        if (!useTapAperture)
-        {
-            const Float2 pair = readPair(taps[idx]);
-            towardPoles[idx] = pair[0];
-            alongTop[idx] = pair[1];
-        }
-        else
-        {
-            const Float2 c = readPair(taps[idx]);
-            const Float2 l = readPair(apertureLeft[idx]);
-            const Float2 r = readPair(apertureRight[idx]);
-            const Float2 sum = Float2::Splat(0.50f) * c + Float2::Splat(0.25f) * (l + r);
-            towardPoles[idx] = sum[0];
-            alongTop[idx] = sum[1];
-        }
-        towardPoles[idx] -= coilPickOverlap[idx] * polesInject;
-        alongTop[idx] -= coilPickOverlap[idx] * topVelocity;
-    }
-
+    readCoils(taps, coilPickOverlap, activeTaps, polesInject, topVelocity, towardPoles, alongTop);
     if (clack.remaining > 0)
         readClack(clack, towardPoles);
     if (previousClack.remaining > 0)
         readClack(previousClack, towardPoles);
+    if (readingFormer)
+        readCoils(formerTaps, formerPickOverlap, formerActiveTaps, polesInject, topVelocity, formerPoles, formerTop);
     write = (write + 1) & railMask;
+}
+
+BASSTRA_FORCE_INLINE void BassString::readPickupPair(const LoopTap& tap, float& towardPoles,
+                                                      float& alongTop) const noexcept
+{
+    if (tap.wide)
+    {
+        const auto sample = [&](const Tap& t) {
+            const int r = (write - t.base) & railMask;
+            const int l = (write + leftOffset + t.base) & railMask;
+            const Float2 w0 = Float2::Splat(t.weight[0]);
+            const Float2 w1 = Float2::Splat(t.weight[1]);
+            if (r >= 3 && l <= railMask - 3)
+            {
+                const float* const pr = poles.right.data() + r;
+                const float* const tr = top.right.data() + r;
+                const float* const pl = poles.left.data() + l;
+                const float* const tl = top.left.data() + l;
+                const auto right = [&](int i) { return Float2::Of(pr[-i], tr[-i]); };
+                const auto left = [&](int i) { return Float2::Of(pl[i], tl[i]); };
+                Float2 y = math::MulAdd(w1 * right(1), w0, right(0));
+                Float2 z = math::MulAdd(w1 * left(1), w0, left(0));
+                for (int i = 2; i < 4; ++i)
+                {
+                    const Float2 weight = Float2::Splat(t.weight[i]);
+                    y = math::MulAdd(y, weight, right(i));
+                    z = math::MulAdd(z, weight, left(i));
+                }
+                return y + z;
+            }
+            const auto right = [&](int i) {
+                const size_t j = static_cast<size_t>((r - i) & railMask);
+                return Float2::Of(poles.right[j], top.right[j]);
+            };
+            const auto left = [&](int i) {
+                const size_t j = static_cast<size_t>((l + i) & railMask);
+                return Float2::Of(poles.left[j], top.left[j]);
+            };
+            Float2 y = math::MulAdd(w1 * right(1), w0, right(0));
+            Float2 z = math::MulAdd(w1 * left(1), w0, left(0));
+            for (int i = 2; i < 4; ++i)
+            {
+                const Float2 weight = Float2::Splat(t.weight[i]);
+                y = math::MulAdd(y, weight, right(i));
+                z = math::MulAdd(z, weight, left(i));
+            }
+            return y + z;
+        };
+        const Float2 total = Float2::Splat(0.5f) * sample(tap.center)
+            + Float2::Splat(0.25f) * (sample(tap.near) + sample(tap.far));
+        towardPoles = total[0];
+        alongTop = total[1];
+        return;
+    }
+    const auto total = tap.ReadPair(write, write + leftOffset,
+                                    poles.right, poles.left, top.right, top.left);
+    towardPoles = total[0];
+    alongTop = total[1];
+}
+
+BASSTRA_FORCE_INLINE void BassString::readCoils(const std::array<LoopTap, tapCount>& set,
+                                                 const std::array<float, tapCount>& overlaps,
+                                                 int count, float polesInject, float topVelocity,
+                                                 std::array<float, tapCount>& towardPoles,
+                                                 std::array<float, tapCount>& alongTop) const noexcept
+{
+    for (int k = 0; k < count; ++k)
+    {
+        const size_t idx = static_cast<size_t>(k);
+        readPickupPair(set[idx], towardPoles[idx], alongTop[idx]);
+        const float overlap = overlaps[idx];
+        if (overlap != 0.0f)
+        {
+            towardPoles[idx] -= overlap * polesInject;
+            alongTop[idx] -= overlap * topVelocity;
+        }
+    }
 }
 
 } // namespace basstra

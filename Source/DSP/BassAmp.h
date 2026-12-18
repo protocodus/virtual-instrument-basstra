@@ -86,11 +86,12 @@ public:
 
     void process(const float* in, float* left, float* right, int samples,
                      protocodus::dsp::rigs::AmpTaps taps = {}) noexcept;
-    int delaySamples() const noexcept { return stage.DelaySamples(); }
+    int delaySamples() const noexcept { return prepared ? stage.DelaySamples() : 0; }
 
 private:
     protocodus::dsp::rigs::AmpStage stage {};
     BassAmpSettings currentSettings {};
+    bool prepared = false;
 };
 
 } // namespace basstra

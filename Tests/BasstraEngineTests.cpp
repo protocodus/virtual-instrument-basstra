@@ -1043,6 +1043,46 @@ void testAdversarialEdgeCases()
         check(render(*resetEng, 0.1) == render(*freshEng, 0.1),
               "reset() clears pending glide state so post-reset matches fresh fixed fret");
     }
+
+    // Pre-prepare oversampling & controls survive prepare(), out-of-range indices clamp,
+    // negative frets stay bounded, and live P<->J switching crossfades smoothly.
+    {
+        auto pre = std::make_unique<BasstraEngine>();
+        pre->setOversampling(2);
+        pre->reset();
+        BassCircuit::Controls jc {0.8, 0.7, 0.5, BassCircuit::Bass::j};
+        pre->setControls(jc);
+        pre->prepare(48000.0);
+        check(pre->oversamplingFactor() == 2 && pre->controls() == jc,
+              "pre-prepare oversampling and controls survive prepare()");
+        check(pre->fundamentalHz(-1) == pre->fundamentalHz(0)
+                  && pre->fundamentalHz(99) == pre->fundamentalHz(stringCount - 1),
+              "fundamentalHz clamps out-of-range string indices");
+
+        pre->setFret(0, -5.0, false);
+        pre->pluck(0, 2.0, fingersMetres, 0.001);
+        const auto lowB = render(*pre, 0.05);
+        bool finiteB = true;
+        for (float v : lowB)
+            finiteB = finiteB && std::isfinite(v);
+        check(finiteB, "negative-fret slack B0 renders finite with corrected geometry");
+
+        pre->setFret(0, 5.0, false);
+        pre->pluck(0, 2.0, fingersMetres, 0.001);
+        render(*pre, 0.05);
+        pre->setControls({0.8, 0.7, 1.0, BassCircuit::Bass::p});
+        const auto fadeBlock = render(*pre, 0.02);
+        double maxStep = 0.0;
+        for (size_t i = 1; i < fadeBlock.size(); ++i)
+            maxStep = std::max(maxStep, static_cast<double>(std::abs(fadeBlock[i] - fadeBlock[i - 1])));
+        check(maxStep < 0.25, "live J->P switch crossfades without large discontinuity");
+
+        pre->liftFromFret(0, 1.2, 0.001, 0.01);
+        pre->setFret(0, 0.0, false);
+        render(*pre, 0.05);
+        check(pre->bridge().pressMetres(0) == 0.0,
+              "lifted open-join completes cleanly and zeroes bridge press");
+    }
 }
 
 int main()

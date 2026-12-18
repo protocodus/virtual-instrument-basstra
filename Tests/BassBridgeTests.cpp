@@ -130,6 +130,26 @@ void testNonFiniteInputs()
     bridge.setPress(0, 20e-6);
     check(std::isfinite(bridge.tensionRatio(0)) && bridge.tensionRatio(0) > 1.2,
           "bridge recovers cleanly for finite controls after non-finite inputs");
+
+    bridge.setBend(-1, 1.5);
+    bridge.setBend(count, 1.5);
+    bridge.setPress(-1, 1e-4);
+    bridge.setPress(count, 1e-4);
+    check(bridge.bendRatio(-1) == 1.0 && bridge.bendRatio(count) == 1.0
+              && bridge.pressMetres(-1) == 0.0 && bridge.pressMetres(count) == 0.0
+              && bridge.tensionRatio(-1) == 1.0 && bridge.tensionRatio(count) == 1.0,
+          "out-of-range string indices return safe defaults without out-of-bounds reads");
+    check(BassBridge::axialStiffness(-1) == BassBridge::axialStiffness(0)
+              && BassBridge::axialStiffness(count + 5) == BassBridge::axialStiffness(count - 1)
+              && BassBridge::restTension(-1) == BassBridge::restTension(0)
+              && BassBridge::restTension(count + 5) == BassBridge::restTension(count - 1),
+          "static bridge queries clamp out-of-range string indices");
+
+    bridge.setBend(0, 100.0);
+    bridge.setPress(0, 1.0);
+    check(bridge.bendRatio(0) == 4.0 && bridge.pressMetres(0) == 0.05
+              && std::isfinite(bridge.tensionRatio(0)),
+          "huge finite bend and press clamp cleanly");
 }
 
 } // namespace

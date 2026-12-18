@@ -142,8 +142,10 @@ BassAmpSettings fromStageSettings(const rigs::AmpStageSettings& s) noexcept
 
 void BassAmp::prepare(double sampleRate) noexcept
 {
+    if (!prepared)
+        stage.SetSettings(toStageSettings(currentSettings));
     stage.Prepare(sampleRate, kStageConfig);
-    stage.SetSettings(toStageSettings(currentSettings));
+    prepared = true;
     currentSettings = fromStageSettings(stage.Settings());
 }
 
@@ -154,6 +156,8 @@ void BassAmp::reset() noexcept
 
 void BassAmp::setSettings(const BassAmpSettings& s) noexcept
 {
+    if (prepared && s == currentSettings)
+        return;
     stage.SetSettings(toStageSettings(s));
     currentSettings = fromStageSettings(stage.Settings());
 }

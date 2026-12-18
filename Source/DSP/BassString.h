@@ -190,7 +190,9 @@ public:
     // it. A string already sounding follows at the next setTuning.
     void setRestPitch(double ratio) noexcept
     {
-        restPitch = ratio;
+        restPitch = protocodus::dsp::math::IsFinite(ratio) && ratio > 0.0
+            ? protocodus::dsp::math::Clamp(ratio, 0.01, 16.0)
+            : 1.0;
         tunedTension = -1.0;
     }
     // How worn the strings are, 0 a fresh set to 1 a worn one: the wraps'
@@ -224,6 +226,11 @@ public:
     // Spatial magnetic aperture width around each pickup tap (metres); 0 uses
     // idealized point sampling.
     void setTapAperture(double apertureMetres) noexcept;
+    // Second set of pickup taps while the engine fades between bass circuits.
+    void setFormerTaps(const std::array<double, tapCount>& metresFromBridge, int count) noexcept;
+    void endFormerTaps() noexcept { readingFormer = false; }
+    const std::array<float, tapCount>& formerTowardPoles() const noexcept { return formerPoles; }
+    const std::array<float, tapCount>& formerAlongTop() const noexcept { return formerTop; }
 
     // The string lifted off its fret under the finger: the flesh, of this
     // resistance in kg/s, ends it instead of the fret, which the neck then no
@@ -399,6 +406,8 @@ public:
     // length aside at a point (metres from the bridge), at rest: the
     // deflected rest that a pluck's held force leaves out of the rails.
     double restingDeflection(double forceNewtons, double atMetres) const noexcept;
+    void displacementAt(double metresFromBridge, double& polesDisplacement,
+                        double& topDisplacement) const noexcept;
 
     // The maximum dispersion section count and phase delay for the current
     // stiffness, exposed for the tuning check.
@@ -424,6 +433,20 @@ private:
     // 4 dB/s on the high E at 8 kHz (third order loses 75, more than the
     // string's own 37).
     protocodus::dsp::filters::Lagrange7TapPair fretTap;
+
+    struct LoopTap : protocodus::dsp::filters::WaveguideTap<8>
+    {
+        // When the physical aperture is wider than the eight-sample
+        // stencil, keep the three cubic reads at their actual positions.
+        bool wide = false;
+        Tap center {}, near {}, far {};
+    };
+    static LoopTap pickupTapAt(double position, double halfApertureSamples, double maxPosition) noexcept;
+    void readPickupPair(const LoopTap& tap, float& towardPoles, float& alongTop) const noexcept;
+    void readCoils(const std::array<LoopTap, tapCount>& set, const std::array<float, tapCount>& overlaps,
+                   int count, float polesInject, float topVelocity,
+                   std::array<float, tapCount>& towardPoles,
+                   std::array<float, tapCount>& alongTop) const noexcept;
 
     // One plane of the swing: its counter-propagating circular rails and
     // bridge DC/energy history accumulators.
@@ -483,6 +506,7 @@ private:
     float dcPole = 0.0f;
     float dcBleed = 0.0f;
     int historyLength = 0;
+    float historyInvLength = 0.0f;
     int recountCountdown = 0;
     void measureStretch() noexcept;
 
@@ -600,12 +624,16 @@ private:
     float allpassCoefficient = 0.0f;
 
     std::array<double, tapCount> tapMetres {};
-    std::array<Tap, tapCount> taps {};
+    std::array<LoopTap, tapCount> taps {};
     double tapApertureMetres = 0.0;
-    bool useTapAperture = false;
-    std::array<Tap, tapCount> apertureLeft {};
-    std::array<Tap, tapCount> apertureRight {};
     int activeTaps = 1;
+    std::array<double, tapCount> formerTapMetres {};
+    std::array<LoopTap, tapCount> formerTaps {};
+    std::array<float, tapCount> formerPickOverlap {};
+    std::array<float, tapCount> formerPoles {};
+    std::array<float, tapCount> formerTop {};
+    int formerActiveTaps = 1;
+    bool readingFormer = false;
 
     using Damper = protocodus::dsp::filters::WaveguideDamper;
     std::array<Damper, damperCount> dampers {};
@@ -641,6 +669,7 @@ private:
     // slips at, the force before the contact, and the release to follow.
     int stickRemaining = 0;
     double contact = 0.0;
+    double stickDecay = 1.0;
     double stickSpeed = 0.0;
     double stickLimit = 0.0;
     double stickBase = 0.0;

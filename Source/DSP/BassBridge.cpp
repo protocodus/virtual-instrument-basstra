@@ -32,12 +32,14 @@ double runLength(int s) noexcept
 
 double BassBridge::axialStiffness(int s) noexcept
 {
-    return protocodus::dsp::filters::AxialStiffness(loadDiameter[s], runLength(s), youngsModulus);
+    const int clamped = s < 0 ? 0 : (s >= count ? count - 1 : s);
+    return protocodus::dsp::filters::AxialStiffness(loadDiameter[clamped], runLength(clamped), youngsModulus);
 }
 
 double BassBridge::restTension(int s) noexcept
 {
-    const auto& spec = BassString::construction(s);
+    const int clamped = s < 0 ? 0 : (s >= count ? count - 1 : s);
+    const auto& spec = BassString::construction(clamped);
     return protocodus::dsp::filters::RestTension(BassString::scaleMetres, spec.openHz,
                                                  spec.kilogramsPerMetre);
 }
@@ -53,8 +55,14 @@ void BassBridge::setBend(int stringIndex, double pitchRatio) noexcept
 {
     if (stringIndex < 0 || stringIndex >= count)
         return;
-    bend[static_cast<size_t>(stringIndex)]
-        = protocodus::dsp::math::IsFinite(pitchRatio) && pitchRatio > 1.0 ? pitchRatio : 1.0;
+    const double clamped
+        = protocodus::dsp::math::IsFinite(pitchRatio) && pitchRatio > 1.0
+            ? (pitchRatio < 4.0 ? pitchRatio : 4.0)
+            : 1.0;
+    const std::size_t idx = static_cast<std::size_t>(stringIndex);
+    if (clamped == bend[idx])
+        return;
+    bend[idx] = clamped;
     solveString(stringIndex);
 }
 
@@ -62,8 +70,14 @@ void BassBridge::setPress(int stringIndex, double metres) noexcept
 {
     if (stringIndex < 0 || stringIndex >= count)
         return;
-    press[static_cast<size_t>(stringIndex)]
-        = protocodus::dsp::math::IsFinite(metres) && metres > 0.0 ? metres : 0.0;
+    const double clamped
+        = protocodus::dsp::math::IsFinite(metres) && metres > 0.0
+            ? (metres < 0.05 ? metres : 0.05)
+            : 0.0;
+    const std::size_t idx = static_cast<std::size_t>(stringIndex);
+    if (clamped == press[idx])
+        return;
+    press[idx] = clamped;
     solveString(stringIndex);
 }
 

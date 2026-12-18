@@ -87,14 +87,18 @@ constexpr double lowEVoltsPerMetrePerSecond = 1.04;
 
 double gapMetres(int stringIndex) noexcept
 {
-    const double across = stringIndex / static_cast<double>(BassString::stringCount - 1);
+    const int idx = stringIndex < 0 ? 0
+        : (stringIndex >= BassString::stringCount ? BassString::stringCount - 1 : stringIndex);
+    const double across = idx / static_cast<double>(BassString::stringCount - 1);
     return gapBassMetres + (gapTrebleMetres - gapBassMetres) * across;
 }
 
 double steelCoupling(int stringIndex) noexcept
 {
+    const int idx = stringIndex < 0 ? 0
+        : (stringIndex >= BassString::stringCount ? BassString::stringCount - 1 : stringIndex);
     return lowEVoltsPerMetrePerSecond
-        * BassString::construction(stringIndex).kilogramsPerMetre
+        * BassString::construction(idx).kilogramsPerMetre
         / BassString::construction(0).kilogramsPerMetre;
 }
 
@@ -310,37 +314,41 @@ double BasstraEngine::coilMetres(int stringIndex, int coil, BassCircuit::Bass ba
     return coilMetres(stringIndex);
 }
 
-void BasstraEngine::setCoilTaps(int stringIndex) noexcept
+void BasstraEngine::placePickups(Coils& coils) noexcept
 {
-    const size_t k = static_cast<size_t>(stringIndex);
-    BassString& string = strings[k];
-    const double span = string.fretMetres(BassNeck::bodyFret);
-    std::array<double, coilCount> at {};
-    for (int c = 0; c < coilCount; ++c)
-    {
-        const size_t i = static_cast<size_t>(c);
-        at[i] = coilMetres(stringIndex, c < activeCoils ? c : 0, circuit.controls().bass);
-        // Approximate the short run of body between the last measured
-        // point and the fixed saddle by a straight line. The J's bridge
-        // pickup moves less than its neck pickup. Each P half has its own
-        // arm. This is a read of the loaded modes, with no second load.
-        bodyShare[k][i] = static_cast<float>(at[i] / span);
-    }
-    string.setActiveTaps(activeCoils);
-    string.setTaps(at);
-}
-
-void BasstraEngine::placeCoils() noexcept
-{
-    activeCoils = coilsOf(circuit.controls().bass);
+    coils.activeCoils = coilsOf(coils.bass());
     for (int s = 0; s < stringCount; ++s)
     {
-        setCoilTaps(s);
-        // What the coils had seen of the string's rest belongs to the old
-        // places.
-        swing[static_cast<size_t>(s)] = {};
-        swingTop[static_cast<size_t>(s)] = {};
-        updateCoilGeometry(s);
+        const size_t k = static_cast<size_t>(s);
+        const double span = strings[k].fretMetres(BassNeck::bodyFret);
+        for (int c = 0; c < coilCount; ++c)
+        {
+            const double m = coilMetres(s, c < coils.activeCoils ? c : 0, coils.bass());
+            coils.bodyShare[k][static_cast<size_t>(c)] = span > 0.0 ? static_cast<float>(m / span) : 0.0f;
+        }
+    }
+}
+
+void BasstraEngine::placeTaps() noexcept
+{
+    const bool fading = bassFading();
+    const Coils& active = live();
+    const Coils& inactive = former();
+    auto tapPositions = [](const Coils& coils, int s) noexcept {
+        std::array<double, coilCount> at {};
+        for (int c = 0; c < coilCount; ++c)
+            at[static_cast<size_t>(c)] = coilMetres(s, c < coils.activeCoils ? c : 0, coils.bass());
+        return at;
+    };
+    for (int s = 0; s < stringCount; ++s)
+    {
+        BassString& string = strings[static_cast<size_t>(s)];
+        string.setActiveTaps(active.activeCoils);
+        string.setTaps(tapPositions(active, s));
+        if (fading)
+            string.setFormerTaps(tapPositions(inactive, s), inactive.activeCoils);
+        else
+            string.endFormerTaps();
     }
 }
 
@@ -365,11 +373,12 @@ void BasstraEngine::placeCoils() noexcept
 std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 {
     constexpr int frets = 20;
+    const int idx = stringIndex < 0 ? 0 : (stringIndex >= stringCount ? stringCount - 1 : stringIndex);
     const auto solution = protocodus::dsp::filters::SolveCompensatedIntonation(
-        BassString::scaleMetres, frets, [stringIndex](int fret) noexcept {
+        BassString::scaleMetres, frets, [idx](int fret) noexcept {
             BassBridge alone;
-            alone.setPress(stringIndex, fretPressMetres + actionStretchMetres(fret));
-            return alone.tensionRatio(stringIndex);
+            alone.setPress(idx, fretPressMetres + actionStretchMetres(fret));
+            return alone.tensionRatio(idx);
         });
     return {solution.openMetres, solution.setbackMetres};
 }
@@ -402,16 +411,19 @@ std::pair<double, double> BasstraEngine::intonation(int stringIndex) noexcept
 double BasstraEngine::restPitch(int stringIndex) noexcept
 {
     constexpr double flatCents[stringCount] = {4.02, 2.00, 1.58, 1.79};
-    return math::Pow(2.0, -flatCents[stringIndex < 0 ? 0 : stringIndex % stringCount] / 1200.0);
+    const int idx = stringIndex < 0 ? 0 : (stringIndex >= stringCount ? stringCount - 1 : stringIndex);
+    return math::Pow(2.0, -flatCents[idx] / 1200.0);
 }
 
 void BasstraEngine::setOversampling(int factor) noexcept
 {
     const int clean = factor >= 4 ? 4 : (factor == 2 ? 2 : 1);
     requestedOversampling = clean;
+    if (!isPrepared)
+        return;
     if (resolveOversampling(clean, hostSampleRate) == oversampling)
         return;
-    const BassCircuit::Controls savedControls = circuit.controls();
+    const BassCircuit::Controls savedControls = live().circuit.controls();
     const double savedAge = stringAge();
     const BassString::StringType savedStringType = stringType();
     prepare(hostSampleRate);
@@ -428,7 +440,6 @@ void BasstraEngine::prepare(double sampleRate) noexcept
     oversampling = resolveOversampling(requestedOversampling, hostSampleRate);
     // The strings, the coil under them and the circuit run at this rate.
     stringRate = hostSampleRate * oversampling;
-    activeCoils = coilsOf(circuit.controls().bass);
     for (int s = 0; s < stringCount; ++s)
     {
         BassString& string = strings[static_cast<size_t>(s)];
@@ -437,7 +448,6 @@ void BasstraEngine::prepare(double sampleRate) noexcept
         string.setRestPitch(restPitch(s) * masterTune);
         string.prepare(stringRate, s, controlPeriod * oversampling);
         string.setTapAperture(pickupApertureMetres);
-        setCoilTaps(s);
         gapSetSpeaking[static_cast<size_t>(s)] = string.fretMetres(gapSetFret);
         steel[static_cast<size_t>(s)] = static_cast<float>(steelCoupling(s));
         // Two loops of the open string slackened to a quarter of its
@@ -456,42 +466,62 @@ void BasstraEngine::prepare(double sampleRate) noexcept
     // already in the strings' decay and the neck (BassNeck). 0.5.0 put a
     // +3.2 dB shelf under 360 Hz here, a fixed tone curve no measurement
     // named; 0.7.0 took it out.
-    circuit.prepare(stringRate);
-    pickupFade.Prepare(stringRate, 0.004);
+    for (Coils& bank : coilBank)
+    {
+        bank.circuit.prepare(stringRate);
+        bank.pickupFade.Prepare(stringRate, 0.004);
+    }
+    placePickups(live());
+    placePickups(former());
+    bassFade.Snap(1.0);
+    placeTaps();
     neck.prepare(stringRate);
     for (int s = 0; s < stringCount; ++s)
         placeOnNeck(s);
     designKaiserDecimator<halfbandPairs>(decimator, halfbandBeta);
     designKaiserDecimator<secondStagePairs>(decimator2, halfbandBeta);
     recorder.Prepare(decimator, decimator2);
-    reset();
     isPrepared = true;
+    reset();
 }
 
 void BasstraEngine::reset() noexcept
 {
+    if (!isPrepared)
+        return;
+    bassFade.Snap(1.0);
+    Coils& active = live();
+    Coils& inactive = former();
     for (int s = 0; s < stringCount; ++s)
     {
-        Pending& p = pending[static_cast<size_t>(s)];
+        const size_t k = static_cast<size_t>(s);
+        Pending& p = pending[k];
         p.changed = false;
         p.glide = false;
-        strings[static_cast<size_t>(s)].reset();
-        strings[static_cast<size_t>(s)].setTuning(p.fret, fixedBridge.tensionRatio(s));
-        quietSamples[static_cast<size_t>(s)] = quietLimit[static_cast<size_t>(s)];
-        resting[static_cast<size_t>(s)] = true;
-        swing[static_cast<size_t>(s)] = {};
-        swingTop[static_cast<size_t>(s)] = {};
+        geometryDirty[k] = false;
+        strings[k].reset();
+        strings[k].setTuning(p.fret, fixedBridge.tensionRatio(s));
+        quietSamples[k] = quietLimit[k];
+        resting[k] = true;
+        active.swing[k] = {};
+        active.swingTop[k] = {};
+        inactive.swing[k] = {};
+        inactive.swingTop[k] = {};
         // reset clears motion, not the held fret and bend. Keep the pickup
         // geometry consistent with the bridge's retained tension. A reset
         // also clears a lift, so the neck carries that string again.
         updateCoilGeometry(s);
         placeOnNeck(s);
     }
+    anyPending = false;
     bridgeMoved = false;
+    neckAtRest = true;
     neck.reset();
-    circuit.reset();
-    pickupFade.Reset();
-    modelFade.Reset();
+    active.circuit.reset();
+    active.pickupFade.Reset();
+    inactive.circuit.reset();
+    inactive.pickupFade.Reset();
+    jackSounded = false;
     decimator.Reset();
     decimator2.Reset();
     recorder.Reset();
@@ -500,21 +530,81 @@ void BasstraEngine::reset() noexcept
 
 void BasstraEngine::setControls(const BassCircuit::Controls& controls) noexcept
 {
-    const BassCircuit::Bass before = circuit.controls().bass;
-    if (controls == circuit.controls())
+    BassCircuit::Controls sanitized = controls;
+    sanitized.volume = sanitizeClamped(controls.volume, 0.0, 1.0, 1.0);
+    sanitized.tone = sanitizeClamped(controls.tone, 0.0, 1.0, 1.0);
+    sanitized.bridgeVolume = sanitizeClamped(controls.bridgeVolume, 0.0, 1.0, 1.0);
+    sanitized.bass = controls.bass == BassCircuit::Bass::j ? BassCircuit::Bass::j : BassCircuit::Bass::p;
+    if (sanitized == live().circuit.controls())
         return;
-    if (controls.bass != circuit.controls().bass)
+    if (!isPrepared)
     {
-        // Moving the taps changes the input itself. The former network
-        // cannot be driven from these coils, so bridge at the jack.
-        pickupFade.Reset();
-        modelFade.Start(static_cast<int>(0.004 * stringRate));
+        live().circuit.setControls(sanitized);
+        live().activeCoils = coilsOf(sanitized.bass);
+        return;
+    }
+    const int fadeSamples = static_cast<int>(bassFadeSeconds * stringRate);
+    if (sanitized.bass == live().bass())
+    {
+        if (!BassCircuit::sameEffectiveControls(sanitized, live().circuit.controls()))
+            live().pickupFade.BeforeChange(live().circuit);
+        live().circuit.setControls(sanitized);
+        return;
+    }
+    if (bassFading() && sanitized.bass == former().bass())
+    {
+        // A toggle mid-crossfade turns back to the former bass rather than
+        // dropping the signal still fading out.
+        liveSlot ^= 1;
+        if (bassFade.value == 0.0)
+        {
+            bassFade.Snap(1.0);
+        }
+        else
+        {
+            bassFade.Snap(1.0 - bassFade.value);
+            bassFade.Retarget(1.0, fadeSamples);
+        }
+        if (!BassCircuit::sameEffectiveControls(sanitized, live().circuit.controls()))
+            live().pickupFade.BeforeChange(live().circuit);
+        live().circuit.setControls(sanitized);
+        placeTaps();
+        return;
+    }
+    if (jackSounded)
+    {
+        liveSlot ^= 1;
+        bassFade.Snap(0.0);
+        bassFade.Retarget(1.0, fadeSamples);
     }
     else
-        pickupFade.BeforeChange(circuit);
-    circuit.setControls(controls);
-    if (circuit.controls().bass != before)
-        placeCoils();
+    {
+        live().circuit.reset();
+    }
+    live().pickupFade.Reset();
+    live().circuit.setControls(sanitized);
+    placePickups(live());
+    for (int s = 0; s < stringCount; ++s)
+    {
+        const size_t k = static_cast<size_t>(s);
+        if (jackSounded && isSounding(s))
+        {
+            for (int c = 0; c < live().activeCoils; ++c)
+            {
+                double polesY = 0.0, topY = 0.0;
+                strings[k].displacementAt(coilMetres(s, c, live().bass()), polesY, topY);
+                live().swing[k][static_cast<size_t>(c)] = static_cast<float>(polesY * stringRate);
+                live().swingTop[k][static_cast<size_t>(c)] = static_cast<float>(topY * stringRate);
+            }
+        }
+        else
+        {
+            live().swing[k] = {};
+            live().swingTop[k] = {};
+        }
+        updateCoilGeometry(s);
+    }
+    placeTaps();
 }
 
 void BasstraEngine::placeOnNeck(int stringIndex) noexcept
@@ -561,25 +651,53 @@ void BasstraEngine::setFret(int stringIndex, double fret, bool glide) noexcept
         return;
     // The string, pickup gap, bridge and neck must all see the same fret.
     fret = sanitizeClamped(fret, -12.0, 36.0, 0.0);
-    Pending& p = pending[static_cast<size_t>(stringIndex)];
-    if (fret != 0.0 || glide)
-        strings[static_cast<size_t>(stringIndex)].setFingerEnd(0.0);
+    const size_t k = static_cast<size_t>(stringIndex);
+    Pending& p = pending[k];
     p.fret = fret;
-    const double press = fret > 0.0 ? fretPressMetres + actionStretchMetres(fret) : 0.0;
-    if (press != fixedBridge.pressMetres(stringIndex))
-        fixedBridge.setPress(stringIndex, press);
     if (glide)
     {
+        strings[k].setFingerEnd(0.0);
+        const double press = fret > 0.0 ? fretPressMetres + actionStretchMetres(fret) : 0.0;
+        if (press != fixedBridge.pressMetres(stringIndex))
+            fixedBridge.setPress(stringIndex, press);
         p.glide = true;
         p.changed = true;
+        geometryDirty[k] = true;
+        anyPending = true;
         return;
     }
     p.changed = false;
     p.glide = false;
-    strings[static_cast<size_t>(stringIndex)].setTuning(
-        fret, fixedBridge.tensionRatio(stringIndex));
-    updateCoilGeometry(stringIndex);
-    placeOnNeck(stringIndex);
+    geometryDirty[k] = false;
+    if (fret != 0.0)
+    {
+        strings[k].setFingerEnd(0.0);
+        const double press = fret > 0.0 ? fretPressMetres + actionStretchMetres(fret) : 0.0;
+        if (press != fixedBridge.pressMetres(stringIndex))
+            fixedBridge.setPress(stringIndex, press);
+        strings[k].setTuning(fret, fixedBridge.tensionRatio(stringIndex));
+        updateCoilGeometry(stringIndex);
+        placeOnNeck(stringIndex);
+        return;
+    }
+    if (!isSounding(stringIndex))
+    {
+        strings[k].setFingerEnd(0.0);
+        fixedBridge.setPress(stringIndex, 0.0);
+        strings[k].setTuning(0.0, fixedBridge.tensionRatio(stringIndex));
+        updateCoilGeometry(stringIndex);
+        placeOnNeck(stringIndex);
+        return;
+    }
+    strings[k].setTuning(0.0, fixedBridge.tensionRatio(stringIndex));
+    if (!strings[k].isJoiningOpen())
+    {
+        strings[k].setFingerEnd(0.0);
+        fixedBridge.setPress(stringIndex, 0.0);
+        strings[k].setTuning(0.0, fixedBridge.tensionRatio(stringIndex));
+        updateCoilGeometry(stringIndex);
+        placeOnNeck(stringIndex);
+    }
 }
 
 void BasstraEngine::setExtraFretPress(int stringIndex, double metres) noexcept
@@ -595,6 +713,7 @@ void BasstraEngine::setExtraFretPress(int stringIndex, double metres) noexcept
     {
         fixedBridge.setPress(stringIndex, stretch);
         p.changed = true;
+        anyPending = true;
     }
 }
 
@@ -638,6 +757,7 @@ void BasstraEngine::liftFromFret(int stringIndex, double kilogramsPerSecond, dou
     {
         fixedBridge.setPress(stringIndex, 0.0);
         pending[static_cast<size_t>(stringIndex)].changed = true;
+        anyPending = true;
     }
     placeOnNeck(stringIndex);
 }
@@ -665,6 +785,7 @@ void BasstraEngine::setMasterTune(double pitchRatio) noexcept
     for (int s = 0; s < stringCount; ++s)
         strings[static_cast<size_t>(s)].setRestPitch(restPitch(s) * masterTune);
     bridgeMoved = true; // restates every string's tuning
+    anyPending = true;
 }
 
 void BasstraEngine::setStringAge(double age) noexcept
@@ -675,6 +796,7 @@ void BasstraEngine::setStringAge(double age) noexcept
     for (BassString& string : strings)
         string.setStringAge(safe);
     bridgeMoved = true; // restates every string's tuning, which redesigns its loss
+    anyPending = true;
 }
 
 void BasstraEngine::setStringType(BassString::StringType type) noexcept
@@ -686,6 +808,7 @@ void BasstraEngine::setStringType(BassString::StringType type) noexcept
     for (BassString& string : strings)
         string.setStringType(safe);
     bridgeMoved = true; // restates every string's tuning, which redesigns loss and dispersion
+    anyPending = true;
 }
 
 void BasstraEngine::setBend(int stringIndex, double pitchRatio) noexcept
@@ -695,17 +818,21 @@ void BasstraEngine::setBend(int stringIndex, double pitchRatio) noexcept
     pitchRatio = sanitizeClamped(pitchRatio, 1.0, 4.0, 1.0);
     fixedBridge.setBend(stringIndex, pitchRatio);
     pending[static_cast<size_t>(stringIndex)].changed = true;
+    anyPending = true;
     updateCoilGeometry(stringIndex);
 }
 
 void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
 {
+    if (!isPrepared || stringIndex < 0 || stringIndex >= stringCount)
+        return;
     // A finger bend pulls the string sideways across the fretboard and over
     // the poles; how far for a given bend is Electry's estimate for its
     // guitar, which the bass keeps (README, Known gaps).
+    const size_t k = static_cast<size_t>(stringIndex);
     const double r = fixedBridge.bendRatio(stringIndex);
     const double lateralMetres = 0.0022 * math::Sqrt(math::Min(r * r - 1.0, 1.0));
-    const double fret = pending[static_cast<size_t>(stringIndex)].fret;
+    const double fret = pending[k].fret;
     const double speaking = fretMetres(stringIndex, fret);
     // The string runs straight from the saddle to the crown of the fret that
     // stops it, or to the nut, at the action's heights (actionMetres); the
@@ -717,20 +844,29 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
     // climb the neck so.
     const double saddle = actionSaddleMetres;
     const double end = fret > 0.0 ? 0.0 : actionNutMetres;
-    const double setSpeaking = gapSetSpeaking[static_cast<size_t>(stringIndex)];
-    for (int c = 0; c < activeCoils; ++c)
-    {
-        const double x = coilMetres(stringIndex, c, circuit.controls().bass);
-        const double share = speaking > 0.0 ? math::Min(x / speaking, 1.0) : 0.0;
-        constexpr float invPoleSteps = 1.0f / 80.0f;
-        const float bend = static_cast<float>(lateralMetres * share / fluxStepMetres);
-        bendOffset[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
-            = 0.5f * bend * bend * invPoleSteps;
-        const double raised = fret >= gapSetFret ? 0.0
-            : (end - saddle) * share + saddle * math::Min(x / setSpeaking, 1.0);
-        gapSteps[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
-            = static_cast<float>((gapMetres(stringIndex) + raised) / fluxStepMetres);
-    }
+    const double setSpeaking = gapSetSpeaking[k];
+    if (!(speaking > 0.0) || !(setSpeaking > 0.0))
+        return;
+    // Slackened keys (< 0) stretch the virtual open string past the nut, while
+    // physically the string still passes over the nut at fretMetres(s, 0.0).
+    const double physSpeaking = fret < 0.0 ? fretMetres(stringIndex, 0.0) : speaking;
+    const auto place = [&](Coils& coils) noexcept {
+        for (int c = 0; c < coils.activeCoils; ++c)
+        {
+            const double x = coilMetres(stringIndex, c, coils.bass());
+            const double share = physSpeaking > 0.0 ? math::Min(x / physSpeaking, 1.0) : 0.0;
+            constexpr float invPoleSteps = 1.0f / 80.0f;
+            const float bend = static_cast<float>(lateralMetres * share / fluxStepMetres);
+            coils.bendOffset[k][static_cast<size_t>(c)] = 0.5f * bend * bend * invPoleSteps;
+            const double raised = fret >= gapSetFret ? 0.0
+                : (end - saddle) * share + saddle * math::Min(x / setSpeaking, 1.0);
+            coils.gapSteps[k][static_cast<size_t>(c)]
+                = static_cast<float>((gapMetres(stringIndex) + raised) / fluxStepMetres);
+        }
+    };
+    place(live());
+    if (bassFading())
+        place(former());
     // Keep the row on the same physical crown throughout a slide.
     // Switching to two frets above the finger past fret 15 moved the
     // impact about 50 mm in one step and changed the pickup phase.
@@ -739,7 +875,7 @@ void BasstraEngine::updateCoilGeometry(int stringIndex) noexcept
     const double line = fret <= 0.0 ? actionMetres(gapSetFret)
         : saddle * (speaking - setSpeaking) / speaking;
     const double clearance = fret < gapSetFret ? setupShare[stringIndex] * line + relief : 0.0;
-    strings[static_cast<size_t>(stringIndex)].setFretObstacle(setSpeaking, clearance);
+    strings[k].setFretObstacle(setSpeaking, clearance);
 }
 
 void BasstraEngine::setDamper(int stringIndex, int damper, double metresFromBridge,
@@ -764,7 +900,7 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
                         double skinFollowSeconds,
                         std::uint32_t skinSeed) noexcept
 {
-    if (stringIndex < 0 || stringIndex >= stringCount)
+    if (!isPrepared || stringIndex < 0 || stringIndex >= stringCount)
         return;
     // Reject a malformed stroke before it can finish a lift, move a
     // pickup's displacement observer or inject a non-finite travelling wave
@@ -792,27 +928,32 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
     // here: the string under them already stands that far aside.
     const double held = strokeMetresPerSecond > 0.0 ? heldShare * forceNewtons : forceNewtons;
     const double topSign = (opposedPlanes ? -1.0 : 1.0) * math::Clamp(slapPop.topPlaneScale, 0.0, 1.6);
-    for (int c = 0; c < activeCoils; ++c)
-    {
-        const double rest = string.restingDeflection(held, coilMetres(stringIndex, c, circuit.controls().bass))
-            * stringRate;
-        swing[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)] += static_cast<float>(rest);
-        swingTop[static_cast<size_t>(stringIndex)][static_cast<size_t>(c)]
-            += static_cast<float>(topSign * rest);
-    }
+    const auto deflect = [&](Coils& coils) noexcept {
+        const size_t k = static_cast<size_t>(stringIndex);
+        for (int c = 0; c < coils.activeCoils; ++c)
+        {
+            const double rest = string.restingDeflection(held, coilMetres(stringIndex, c, coils.bass()))
+                * stringRate;
+            coils.swing[k][static_cast<size_t>(c)] += static_cast<float>(rest);
+            coils.swingTop[k][static_cast<size_t>(c)] += static_cast<float>(topSign * rest);
+        }
+    };
+    deflect(live());
+    if (bassFading())
+        deflect(former());
     quietSamples[static_cast<size_t>(stringIndex)] = 0;
 }
 
 double BasstraEngine::fretMetres(int stringIndex, double fret) const noexcept
 {
-    return strings[static_cast<size_t>(stringIndex < 0 ? 0 : stringIndex % stringCount)]
-        .fretMetres(fret);
+    const int idx = stringIndex < 0 ? 0 : (stringIndex >= stringCount ? stringCount - 1 : stringIndex);
+    return strings[static_cast<size_t>(idx)].fretMetres(fret);
 }
 
 double BasstraEngine::fundamentalHz(int stringIndex) const noexcept
 {
-    return strings[static_cast<size_t>(stringIndex < 0 ? 0 : stringIndex % stringCount)]
-        .fundamentalHz();
+    const int idx = stringIndex < 0 ? 0 : (stringIndex >= stringCount ? stringCount - 1 : stringIndex);
+    return strings[static_cast<size_t>(idx)].fundamentalHz();
 }
 
 bool BasstraEngine::isSounding(int stringIndex) const noexcept
@@ -849,32 +990,42 @@ double BasstraEngine::pluckMetres(int stringIndex) const noexcept
 
 void BasstraEngine::applyPending() noexcept
 {
+    if (!anyPending)
+        return;
     for (int s = 0; s < stringCount; ++s)
     {
-        Pending& p = pending[static_cast<size_t>(s)];
+        const size_t k = static_cast<size_t>(s);
+        Pending& p = pending[k];
         if (!p.changed && !bridgeMoved)
             continue;
-        strings[static_cast<size_t>(s)].setTuning(p.fret, fixedBridge.tensionRatio(s),
-                                                  p.glide);
-        updateCoilGeometry(s);
+        strings[k].setTuning(p.fret, fixedBridge.tensionRatio(s), p.glide);
+        if (geometryDirty[k])
+        {
+            updateCoilGeometry(s);
+            geometryDirty[k] = false;
+        }
         placeOnNeck(s);
         p.changed = false;
         p.glide = false;
     }
     bridgeMoved = false;
+    anyPending = false;
 }
 
-void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
+void BasstraEngine::stepStrings(float (&emf)[coilCount], float (&formerEmf)[coilCount]) noexcept
 {
     // Below this on every tap for two loops a string is skipped until it is
     // played again or the neck moves it: 200 dB under a pluck, far above the
     // float subnormals its decay would otherwise reach.
     constexpr float quietVelocity = 1e-10f;
     // While the neck moves every string runs, as each hears it at its fret.
-    const bool neckMoving = neck.peak() >= quietVelocity;
+    const bool neckMoving = !neckAtRest && neck.peak() >= quietVelocity;
     std::array<bool, stringCount> running {};
     float push[BassNeck::stringSlots] {};
     bool any = false;
+    Coils& active = live();
+    Coils& inactive = former();
+    const bool fading = bassFading();
     for (int s = 0; s < stringCount; ++s)
     {
         const size_t k = static_cast<size_t>(s);
@@ -889,8 +1040,10 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
                 // different pickup gap. The string's own residue goes too
                 // (BassString::settle), once per rest. A string that fell
                 // quiet while the neck moved ran on with it until now.
-                swing[k] = {};
-                swingTop[k] = {};
+                active.swing[k] = {};
+                active.swingTop[k] = {};
+                inactive.swing[k] = {};
+                inactive.swingTop[k] = {};
                 strings[k].settle();
                 resting[k] = true;
             }
@@ -898,27 +1051,59 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         }
         resting[k] = false;
         any = true;
-        const bool joining = strings[k].isJoiningOpen();
+        const bool wasJoining = strings[k].isJoiningOpen();
         const float arriving = strings[k].arrive();
-        if (strings[k].onFret())
+        if (wasJoining && !strings[k].isJoiningOpen())
         {
-            // arrive() completes the drain inside the sample, between
-            // control updates. Reconnect the load before that sample's
-            // neck solve, even if no new gesture is ever sent.
-            if (joining)
-                placeOnNeck(s);
-            push[k] = 2.0f * static_cast<float>(strings[k].impedance()) * arriving;
+            fixedBridge.setPress(s, 0.0);
+            strings[k].setTuning(0.0, fixedBridge.tensionRatio(s), false);
+            updateCoilGeometry(s);
+            placeOnNeck(s);
         }
+        if (strings[k].onFret())
+            push[k] = 2.0f * static_cast<float>(strings[k].impedance()) * arriving;
     }
     if (!any)
     {
         // Every string is at rest and the neck has fallen under the line;
         // let it rest too rather than ring down into subnormals.
-        neck.reset();
+        if (!neckAtRest)
+        {
+            neck.reset();
+            neckAtRest = true;
+        }
         return;
     }
+    neckAtRest = false;
     float neckVelocity[BassNeck::stringSlots] {};
     const float body = neck.move(push, neckVelocity);
+
+    const auto sense = [&](Coils& coils, size_t k, float bodyMotion,
+                           const std::array<float, BassString::tapCount>& tapsPoles,
+                           const std::array<float, BassString::tapCount>& tapsTop,
+                           float (&out)[coilCount]) noexcept {
+        for (int c = 0; c < coils.activeCoils; ++c)
+        {
+            const size_t coil = static_cast<size_t>(c);
+            const float relative = tapsPoles[coil] - coils.bodyShare[k][coil] * bodyMotion;
+            if (!math::IsFinite(relative) || !math::IsFinite(tapsTop[coil]))
+            {
+                coils.swing[k][coil] = 0.0f;
+                coils.swingTop[k][coil] = 0.0f;
+                continue;
+            }
+            out[c] = pickupField.ProcessTrusted(relative, tapsTop[coil], coils.gapSteps[k][coil],
+                                                coils.bendOffset[k][coil], steel[k],
+                                                coils.swing[k][coil], coils.swingTop[k][coil],
+                                                out[c]);
+            if (!math::IsFinite(out[c]))
+            {
+                coils.swing[k][coil] = 0.0f;
+                coils.swingTop[k][coil] = 0.0f;
+                out[c] = 0.0f;
+            }
+        }
+    };
 
     std::array<float, BassString::tapCount> taps {};
     std::array<float, BassString::tapCount> alongTop {};
@@ -929,7 +1114,7 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
             continue;
         strings[k].leave(neckVelocity[k], taps, alongTop);
         bool finiteTaps = true;
-        for (int c = 0; c < activeCoils; ++c)
+        for (int c = 0; c < active.activeCoils; ++c)
         {
             if (!math::IsFinite(taps[static_cast<size_t>(c)])
                 || !math::IsFinite(alongTop[static_cast<size_t>(c)]))
@@ -941,37 +1126,60 @@ void BasstraEngine::stepStrings(float (&emf)[coilCount]) noexcept
         if (!finiteTaps)
         {
             strings[k].settle();
-            swing[k].fill(0.0f);
-            swingTop[k].fill(0.0f);
+            active.swing[k].fill(0.0f);
+            active.swingTop[k].fill(0.0f);
+            inactive.swing[k].fill(0.0f);
+            inactive.swingTop[k].fill(0.0f);
             quietSamples[k] = quietLimit[k];
             continue;
         }
+        sense(active, k, body, taps, alongTop, emf);
+        if (fading)
+            sense(inactive, k, body, strings[k].formerTowardPoles(), strings[k].formerAlongTop(), formerEmf);
         bool quiet = true;
-        for (int c = 0; c < activeCoils; ++c)
+        for (int c = 0; c < active.activeCoils; ++c)
         {
             const float v = taps[static_cast<size_t>(c)];
             const float u = alongTop[static_cast<size_t>(c)];
             quiet = quiet && math::Abs(v) < quietVelocity && math::Abs(u) < quietVelocity;
-            const auto coil = static_cast<size_t>(c);
-            const float relative = v - bodyShare[k][coil] * body;
-            emf[c] = pickupField.Process(relative, u, gapSteps[k][coil], bendOffset[k][coil],
-                                         steel[k], swing[k][coil], swingTop[k][coil], emf[c]);
         }
         // Asked last: a sounding string is rarely quiet at every coil, and
         // isDriven reads several of the string's fields.
         quiet = quiet && !strings[k].isDriven();
         quietSamples[k] = quiet ? math::Min(quietSamples[k] + 1, quietLimit[k]) : 0;
     }
-    for (int c = 0; c < activeCoils; ++c)
-        if (!math::IsFinite(emf[c]))
-            emf[c] = 0.0f;
 }
 
-double BasstraEngine::stepCircuit(const float (&emf)[coilCount]) noexcept
+double BasstraEngine::stepCircuit(const float (&emf)[coilCount], const float (&formerEmf)[coilCount],
+                                    float* recordedEmf) noexcept
 {
-    return modelFade.Process(pickupFade.Process(circuit, [&](BassCircuit& path) noexcept {
-        return path.process(emf[0], emf[1]);
-    }));
+    double sample = live().jack(emf);
+    jackSounded = jackSounded || sample != 0.0;
+    if (recordedEmf != nullptr)
+    {
+        for (int c = 0; c < coilCount; ++c)
+            recordedEmf[c] = c < live().activeCoils ? emf[c] : 0.0f;
+    }
+    if (bassFading())
+    {
+        const double w = bassFade.Next();
+        const double before = former().jack(formerEmf);
+        jackSounded = jackSounded || before != 0.0;
+        sample = before + (sample - before) * w;
+        if (recordedEmf != nullptr)
+        {
+            const float fw = static_cast<float>(w);
+            for (int c = 0; c < coilCount; ++c)
+            {
+                const float fc = c < former().activeCoils ? formerEmf[c] : 0.0f;
+                recordedEmf[c] = fc + (recordedEmf[c] - fc) * fw;
+            }
+        }
+        if (!bassFading())
+            for (BassString& string : strings)
+                string.endFormerTaps();
+    }
+    return sample;
 }
 
 void BasstraEngine::process(float* jackVolts, int samples, CoilBuffers coils) noexcept
@@ -998,9 +1206,13 @@ void BasstraEngine::process(float* jackVolts, int samples, CoilBuffers coils) no
                 applyPending();
             phase = (phase + 1) & (controlPeriod - 1);
             float emf[coilCount] {};
-            stepStrings(emf);
-            if (record) recorder.Push(coils, i, 0, 1, emf);
-            const float out = static_cast<float>(stepCircuit(emf));
+            float formerEmf[coilCount];
+            if (bassFading())
+                formerEmf[0] = formerEmf[1] = 0.0f;
+            stepStrings(emf, formerEmf);
+            float recordedEmf[coilCount] {};
+            const float out = static_cast<float>(stepCircuit(emf, formerEmf, record ? recordedEmf : nullptr));
+            if (record) recorder.Push(coils, i, 0, 1, recordedEmf);
             jackVolts[i] = math::IsFinite(out) ? out : 0.0f;
         }
         return;
@@ -1016,9 +1228,13 @@ void BasstraEngine::process(float* jackVolts, int samples, CoilBuffers coils) no
             for (int k = 0; k < 4; ++k)
             {
                 float emf[coilCount] {};
-                stepStrings(emf);
-                if (record) recorder.Push(coils, i, k, 4, emf);
-                sub[k] = static_cast<float>(stepCircuit(emf));
+                float formerEmf[coilCount];
+                if (bassFading())
+                    formerEmf[0] = formerEmf[1] = 0.0f;
+                stepStrings(emf, formerEmf);
+                float recordedEmf[coilCount] {};
+                sub[k] = static_cast<float>(stepCircuit(emf, formerEmf, record ? recordedEmf : nullptr));
+                if (record) recorder.Push(coils, i, k, 4, recordedEmf);
             }
             if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1])
                 || !math::IsFinite(sub[2]) || !math::IsFinite(sub[3]))
@@ -1030,7 +1246,15 @@ void BasstraEngine::process(float* jackVolts, int samples, CoilBuffers coils) no
             }
             const float m0 = decimator2.Decimate(sub[0], sub[1]);
             const float m1 = decimator2.Decimate(sub[2], sub[3]);
-            jackVolts[i] = decimator.Decimate(m0, m1);
+            const float dec = decimator.Decimate(m0, m1);
+            if (!math::IsFinite(dec))
+            {
+                decimator2.Reset();
+                decimator.Reset();
+                jackVolts[i] = 0.0f;
+                continue;
+            }
+            jackVolts[i] = dec;
         }
         return;
     }
@@ -1043,9 +1267,13 @@ void BasstraEngine::process(float* jackVolts, int samples, CoilBuffers coils) no
         for (int k = 0; k < 2; ++k)
         {
             float emf[coilCount] {};
-            stepStrings(emf);
-            if (record) recorder.Push(coils, i, k, 2, emf);
-            sub[k] = static_cast<float>(stepCircuit(emf));
+            float formerEmf[coilCount];
+            if (bassFading())
+                formerEmf[0] = formerEmf[1] = 0.0f;
+            stepStrings(emf, formerEmf);
+            float recordedEmf[coilCount] {};
+            sub[k] = static_cast<float>(stepCircuit(emf, formerEmf, record ? recordedEmf : nullptr));
+            if (record) recorder.Push(coils, i, k, 2, recordedEmf);
         }
         if (!math::IsFinite(sub[0]) || !math::IsFinite(sub[1]))
         {
@@ -1053,7 +1281,14 @@ void BasstraEngine::process(float* jackVolts, int samples, CoilBuffers coils) no
             jackVolts[i] = 0.0f;
             continue;
         }
-        jackVolts[i] = decimator.Decimate(sub[0], sub[1]);
+        const float dec = decimator.Decimate(sub[0], sub[1]);
+        if (!math::IsFinite(dec))
+        {
+            decimator.Reset();
+            jackVolts[i] = 0.0f;
+            continue;
+        }
+        jackVolts[i] = dec;
     }
 }
 

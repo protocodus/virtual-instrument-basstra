@@ -762,11 +762,13 @@ void testPrePrepareAndNonFinite()
     const float infF = std::numeric_limits<float>::infinity();
 
     auto amp = std::make_unique<BassAmp>();
+    check(amp->delaySamples() == 0, "unprepared BassAmp reports zero delaySamples");
     BassAmpSettings s;
     s.on = true;
     s.cabinetOn = true;
     s.model = BassAmpModel::RockStack;
     s.cabinet = BassCabinetModel::Cab810;
+    s.oversampling = 2;
     s.gain = nan;
     s.bass = inf;
     s.room = -inf;
@@ -786,6 +788,10 @@ void testPrePrepareAndNonFinite()
     check(prePass, "unprepared BassAmp process() safely passes sanitized dry through without crashing");
 
     amp->prepare(48000.0);
+    check(amp->settings().oversampling == 2 && amp->delaySamples() > 0,
+          "prepare() preserves pre-prepare oversampling setting");
+    const auto cleanSettings = amp->settings();
+    amp->setSettings(cleanSettings);
     in[0] = nanF;
     in[1] = infF;
     in[2] = -infF;

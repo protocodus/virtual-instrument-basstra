@@ -24,7 +24,9 @@ public:
     void setBend(int stringIndex, double pitchRatio) noexcept;
     double bendRatio(int stringIndex) const noexcept
     {
-        return bend[static_cast<std::size_t>(stringIndex)];
+        return (stringIndex >= 0 && stringIndex < stringCount)
+            ? bend[static_cast<std::size_t>(stringIndex)]
+            : 1.0;
     }
     // A fretting finger stretches this string by `metres` as it presses it
     // onto the fret; 0 lifts it. Its tension rises by its axial stiffness
@@ -32,13 +34,17 @@ public:
     void setPress(int stringIndex, double metres) noexcept;
     double pressMetres(int stringIndex) const noexcept
     {
-        return press[static_cast<std::size_t>(stringIndex)];
+        return (stringIndex >= 0 && stringIndex < stringCount)
+            ? press[static_cast<std::size_t>(stringIndex)]
+            : 0.0;
     }
 
     // Each string's tension over its tension at rest, unbent.
     double tensionRatio(int stringIndex) const noexcept
     {
-        return ratio[static_cast<std::size_t>(stringIndex)];
+        return (stringIndex >= 0 && stringIndex < stringCount)
+            ? ratio[static_cast<std::size_t>(stringIndex)]
+            : 1.0;
     }
 
     // Axial stiffness of a string from tuner post to ball end, N/m, and its
