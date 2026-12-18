@@ -147,7 +147,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             if ((in.Byte() & 1u) != 0)
             {
                 taps.pickups[0] = {p0L.data(), p0R.data()};
-                taps.pickups[1] = {p1L.data(), p1R.data()};
+                taps.pickups[2] = {p1L.data(), p1R.data()};
                 taps.rig.di = {diL.data(), diR.data()};
             }
             sentinels.Arm();

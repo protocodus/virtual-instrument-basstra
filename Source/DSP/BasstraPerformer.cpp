@@ -3443,11 +3443,11 @@ void BasstraPerformer::controlUpdate() noexcept
 {
     if (wheel != wheelTarget)
     {
-        wheel = protocodus::dsp::control::SettlingGlide(wheel, wheelTarget, 0.35, 1e-4);
+        wheel = protocodus::dsp::control::SettlingGlide(wheel, wheelTarget, wheelAlpha, 1e-4);
         applyPalm();
     }
     if (vibratoDepth != vibratoTarget)
-        vibratoDepth = protocodus::dsp::control::SettlingGlide(vibratoDepth, vibratoTarget, 0.35, 1e-4);
+        vibratoDepth = protocodus::dsp::control::SettlingGlide(vibratoDepth, vibratoTarget, wheelAlpha, 1e-4);
     // Each cycle starts on the note, so a new cycle's rate and depth join
     // the last without a step.
     if (vibratoHold > 0)

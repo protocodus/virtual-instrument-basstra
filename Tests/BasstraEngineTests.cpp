@@ -1082,6 +1082,31 @@ void testAdversarialEdgeCases()
         render(*pre, 0.05);
         check(pre->bridge().pressMetres(0) == 0.0,
               "lifted open-join completes cleanly and zeroes bridge press");
+
+        // Round-trip silent P -> J -> P switch clears jack circuit state with zero phantom output.
+        pre->reset();
+        pre->prepare(48000.0);
+        pre->setControls({1.0, 1.0, 1.0, BassCircuit::Bass::p});
+        render(*pre, 0.01);
+        pre->setControls({1.0, 1.0, 1.0, BassCircuit::Bass::j});
+        render(*pre, 0.01);
+        pre->setControls({1.0, 1.0, 1.0, BassCircuit::Bass::p});
+        const auto silentSwitch = render(*pre, 0.02);
+        double maxSilentAbs = 0.0;
+        for (float v : silentSwitch)
+            maxSilentAbs = std::max(maxSilentAbs, static_cast<double>(std::abs(v)));
+        check(maxSilentAbs < 1e-6, "silent round-trip P -> J -> P produces no phantom circuit discharge");
+
+        // Non-lifted open return while sounding (sounding + onFret) clears bridge press.
+        pre->reset();
+        pre->prepare(48000.0);
+        pre->setFret(0, 5.0, false);
+        pre->pluck(0, 2.0, fingersMetres, 0.001);
+        render(*pre, 0.02);
+        pre->setFret(0, 0.0, false);
+        render(*pre, 0.02);
+        check(pre->bridge().pressMetres(0) == 0.0,
+              "non-lifted open return on sounding fretted string clears bridge press");
     }
 }
 

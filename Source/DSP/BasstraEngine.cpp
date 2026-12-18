@@ -577,10 +577,7 @@ void BasstraEngine::setControls(const BassCircuit::Controls& controls) noexcept
         bassFade.Snap(0.0);
         bassFade.Retarget(1.0, fadeSamples);
     }
-    else
-    {
-        live().circuit.reset();
-    }
+    live().circuit.reset();
     live().pickupFade.Reset();
     live().circuit.setControls(sanitized);
     placePickups(live());
@@ -680,7 +677,7 @@ void BasstraEngine::setFret(int stringIndex, double fret, bool glide) noexcept
         placeOnNeck(stringIndex);
         return;
     }
-    if (!isSounding(stringIndex))
+    if (!isSounding(stringIndex) || strings[k].onFret())
     {
         strings[k].setFingerEnd(0.0);
         fixedBridge.setPress(stringIndex, 0.0);

@@ -5244,12 +5244,52 @@ int main()
         check(maxBend > 1.005 && std::abs(vib->engine().bridge().bendRatio(0) - 1.0) < 1e-6,
               "channelPressure vibrato modulates held fretted note and clears on release");
 
-        basstra::BasstraPerformer pre;
-        pre.modWheel(0.75);
-        pre.prepare(96000.0);
-        pre.modWheel(1.0);
-        render(pre, 0.005);
-        check(pre.latencySamples() >= 0, "pre-prepare modWheel and 96 kHz wheelAlpha execute cleanly");
+        // Pre-prepare modWheel is safe, and wheelAlpha produces consistent wall-clock
+        // palm-mute damping across 48 kHz and 96 kHz within ~1 dB.
+        const auto palmRatioAtRate = [&](double sr) {
+            const auto renderAt = [&](basstra::BasstraPerformer& p, double sec) {
+                const size_t total = static_cast<size_t>(std::llround(sec * sr));
+                std::vector<float> out(total, 0.0f);
+                size_t done = 0;
+                while (done < total)
+                {
+                    const int n = static_cast<int>(std::min<size_t>(512, total - done));
+                    p.render(out.data() + done, n);
+                    done += static_cast<size_t>(n);
+                }
+                return out;
+            };
+            const auto runTake = [&](double targetWheel) {
+                basstra::BasstraPerformer p;
+                auto pc = p.controls();
+                pc.life = 0.0;
+                p.setControls(pc);
+                p.modWheel(0.5);
+                p.prepare(sr);
+                p.modWheel(0.0);
+                renderAt(p, 0.05);
+                p.noteOn(0, 55, 100, 0);
+                renderAt(p, 0.05);
+                p.modWheel(targetWheel);
+                return renderAt(p, 0.35);
+            };
+            const auto meanSq = [&](const std::vector<float>& x, double start, double len) {
+                const size_t a = static_cast<size_t>(start * sr);
+                const size_t b = static_cast<size_t>((start + len) * sr);
+                double sum = 0.0;
+                for (size_t i = a; i < b; ++i)
+                    sum += static_cast<double>(x[i]) * static_cast<double>(x[i]);
+                return sum / static_cast<double>(std::max<size_t>(1, b - a));
+            };
+            const auto openTail = runTake(0.0);
+            const auto mutedTail = runTake(1.0);
+            return meanSq(mutedTail, 0.15, 0.2) / std::max(1e-18, meanSq(openTail, 0.15, 0.2));
+        };
+        const double ratio48 = palmRatioAtRate(48000.0);
+        const double ratio96 = palmRatioAtRate(96000.0);
+        check(ratio48 < 0.5 && ratio96 < 0.5
+                  && std::abs(decibels(ratio48) - decibels(ratio96)) < 1.0,
+              "pre-prepare modWheel is safe and wheelAlpha scales consistently across 48/96 kHz");
     }
     if (failures == 0)
         std::printf("BasstraPerformer: all checks passed\n");

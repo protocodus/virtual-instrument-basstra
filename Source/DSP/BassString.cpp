@@ -2398,8 +2398,11 @@ float BassString::arrive() noexcept
         ? fretFilter8.Process(atFret, loss, allpassCoefficient)
         : fretFilter4.Process(atFret, loss, allpassCoefficient);
     const float reflection = fingerReflection.Next();
+    const bool wasJoining = openJoinPending;
     if (openJoinPending)
         stepOpenJoin();
+    if (wasJoining && !openJoinPending)
+        return 0.0f;
     split.Reflect(top.left, write, reflection * y[1]);
     // A crown collision depends on local displacement and actual clearance,
     // not a travelling wave's velocity at the termination. In particular
