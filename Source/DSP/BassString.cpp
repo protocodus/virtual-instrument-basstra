@@ -1833,7 +1833,7 @@ bool BassString::acceptsPluck(double forceNewtons, double metresFromBridge, doub
                          fleshShape, fleshGrainScale, skinNewtons, skinFollowSeconds, slapPop.topPlaneScale,
                          slapPop.fretImpactStiffness, slapPop.fretImpactDecaySeconds, slapPop.fretClearanceScale,
                          slapPop.slapThumpImpulse, slapPop.slapClackImpulse, slapPop.slapClackMidShare,
-                         slapPop.attackPitchSnapCents, slapPop.attackPitchSnapDecaySeconds})
+                         slapPop.attackPitchSnapCents, slapPop.attackPitchSnapDecaySeconds, slapPop.reboundShare})
         if (!math::IsFinite(value))
             return false;
     // The skin hold counter includes the sample after the release.
@@ -1852,6 +1852,11 @@ constexpr double clackDuration = 0.0038;
 constexpr double clackDecay = 0.00085;
 constexpr double clackMidHz = 2050.0;
 constexpr double clackHighHz = 4150.0;
+// Estimate an initial frequency above nominal at contact
+// (+21%), falling to -17% as pressure releases over the 3.8 ms packet.
+// Integrating the linear sweep halves the slope in the phase.
+constexpr double onsetRatio = 1.21;
+constexpr double sweepDepth = 0.38;
 }
 
 void BassString::armImpact(const SlapPopParams& stroke) noexcept
@@ -1875,6 +1880,7 @@ void BassString::armImpact(const SlapPopParams& stroke) noexcept
         const double w = 2.0 * pi * hz * rise;
         return 1.0 / math::Sqrt(1.0 + w * w);
     };
+    armedRebound = clamp(stroke.reboundShare, 0.0, 1.0);
     armedMid = velocity * mid * response(clackMidHz);
     armedHigh = velocity * (1.0 - mid) * response(clackHighHz);
 }
@@ -1885,7 +1891,9 @@ void BassString::startClack(double touch) noexcept
     // two short impact modes represent the local deformation during
     // the collision. Feeding those into the loop as well gave a
     // fretted note a persistent whistle at both mode frequencies.
-    // Approximate the contact as absorbing the packet on its return.
+    // Propagate the two directions separately, outside the feedback loop.
+    // The branch heading for the fretting hand inverts there, then
+    // crosses the same pickup and bridge as the direct branch.
     impactWindow = 0;
     returningPop = false;
     const double length = fretMetres(fret);
@@ -1898,7 +1906,10 @@ void BassString::startClack(double touch) noexcept
     clack.travel = samplesPerMetre / sampleRate;
     clack.time = -touch;
     clackDepth = clack.scale = 0.0;
-    const double end = touch + clackDuration + (clack.hit + length) * clack.travel;
+    clack.returnDelay = 2.0 * (length - clack.hit) * clack.travel;
+    clack.returnGain = armedRebound;
+    const double end = touch + clackDuration + (clack.hit + length) * clack.travel
+        + (clack.returnGain > 0.0 ? clack.returnDelay : 0.0);
     clack.remaining = static_cast<int>(math::Ceil(end * sampleRate));
 
     // The centre of the aperture reads half of each mode, the
@@ -1912,8 +1923,17 @@ void BassString::startClack(double touch) noexcept
     constexpr double fretStep = 0.0594630943592953; // 2^(1/12) - 1
     const double space = (clack.hit - saddleSetback) * fretStep;
     const double reach = space > 0.0 ? math::Min(1.0, (length - clack.hit) / space) : 1.0;
-    clack.mid = armedMid * reach * aperture(clackMidHz);
-    clack.high = armedHigh * reach * aperture(clackHighHz);
+    // Estimate a small register dependence of the crown modes. At A2,
+    // a half-metre string is near nominal. Across a half-metre change
+    // allow 5.5% for the changing fret spacing plus 6% per 110 Hz for
+    // string stiffness. Bound the shift to -15% through +12%.
+    clack.pitch = clamp(0.985 + 0.11 * (0.50 - length) + 0.06 * (fundamental / 110.0 - 1.0), 0.85, 1.12);
+    // Evaluate the aperture at each mode's envelope maximum. The high
+    // mode decays twice as fast. No trigonometry per sample for the taps.
+    const double midRatio = onsetRatio - sweepDepth * clackDecay / clackDuration;
+    const double highRatio = onsetRatio - sweepDepth * 0.5 * clackDecay / clackDuration;
+    clack.mid = armedMid * reach * aperture(clackMidHz * clack.pitch * midRatio);
+    clack.high = armedHigh * reach * aperture(clackHighHz * clack.pitch * highRatio);
 }
 
 double BassString::ImpactWave::packet(double seconds) const noexcept
@@ -1928,9 +1948,11 @@ double BassString::ImpactWave::packet(double seconds) const noexcept
     // smoothly during the last decay time instead of cutting it.
     if (seconds > clackDuration - clackDecay)
         env *= 0.5 - 0.5 * math::Cos(pi * (clackDuration - seconds) / clackDecay);
-    // Give the high mode about as many cycles as the lower one.
-    return env * (mid * math::Sin(2.0 * pi * clackMidHz * seconds)
-                + 2.0 * decay * high * math::Sin(2.0 * pi * clackHighHz * seconds + 0.45));
+    // A hard contact unloads quickly. Integrate a falling mode frequency
+    // over the packet rather than ringing the same two pitches on every fret.
+    const double phase = pitch * seconds * (onsetRatio - 0.5 * sweepDepth * seconds / clackDuration);
+    return env * (mid * math::Sin(2.0 * pi * clackMidHz * phase)
+                + 2.0 * decay * high * math::Sin(2.0 * pi * clackHighHz * phase + 0.45));
 }
 
 void BassString::readClack(ImpactWave& wave, std::array<float, tapCount>& towardPoles) const noexcept
@@ -1943,7 +1965,15 @@ void BassString::readClack(ImpactWave& wave, std::array<float, tapCount>& toward
         const double x = tapMetres[i];
         const double direct = wave.time - math::Abs(wave.hit - x) * wave.travel;
         const double reflected = wave.time - (wave.hit + x) * wave.travel;
-        towardPoles[i] += static_cast<float>(wave.packet(direct) - wave.packet(reflected));
+        double motion = wave.packet(direct) - wave.packet(reflected);
+        if (wave.returnGain > 0.0 && wave.time > wave.returnDelay + (wave.hit - x) * wave.travel)
+        {
+            // Path from the impact to the stopped end, then back to x.
+            // Unlike the direct path this stays valid for x beyond the hit.
+            const double back = wave.time - wave.returnDelay - (wave.hit - x) * wave.travel;
+            motion -= wave.returnGain * (wave.packet(back) - wave.packet(reflected - wave.returnDelay));
+        }
+        towardPoles[i] += static_cast<float>(motion);
     }
 }
 
@@ -2870,7 +2900,8 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
             if (clack.remaining > 0 && clack.time < 1.0 / clackMidHz)
             {
                 // Impulse divided by 2Z is the displacement the fret
-                // prevented. Collect it for one cycle of the lower mode.
+                // prevented. Use a fixed nominal cycle as the force window,
+                // independent of the pitch of the emitted packet.
                 // This is shorter than its flight to either pickup.
                 // A grazing touch excites a proportionally weaker packet.
                 const double span = math::Min(dt, 1.0 / clackMidHz - clack.time);

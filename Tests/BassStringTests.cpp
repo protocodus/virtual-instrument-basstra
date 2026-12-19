@@ -1336,13 +1336,14 @@ void testImpactTravel()
     for (double rate : {44100.0, 48000.0, 96000.0, 192000.0})
     {
         auto strike = [=](bool pop, double impulse, double gap, double drive,
-                          double repeat = 0.0, double second = -1.0) {
+                          double repeat = 0.0, double second = -1.0, double rebound = 0.0) {
             auto string = makeString(rate, 0, 0.0, tap);
             string->setFretObstacle(hit, gap);
             BassString::SlapPopParams impact {};
             impact.technique = pop ? BassString::PluckTechnique::pop : BassString::PluckTechnique::slap;
             impact.slapThumpImpulse = pop ? 0.0 : drive;
             impact.slapClackImpulse = impulse;
+            impact.reboundShare = rebound;
             impact.fretImpactDecaySeconds = 0.016;
             impact.fretImpactStiffness = 3.6e7;
             string->pluck(pop ? -drive : 0.0, at, 0.00025, 0.0, false, 0.0,
@@ -1366,11 +1367,34 @@ void testImpactTravel()
         };
         for (bool pop : {false, true})
         {
+            // Isolate winding drag by removing all other drive. With no
+            // obstacle, compare the direct wave before the first saddle
+            // reflection or tension feedback reaches the tap.
+            const auto brush = [=](double force) {
+                auto string = makeString(rate, 0, 0.0, tap);
+                BassString::SlapPopParams stroke {};
+                stroke.technique = pop ? BassString::PluckTechnique::pop : BassString::PluckTechnique::slap;
+                string->pluck(0.0, at, 0.00025, 0.0, false, 0.0, BassString::contactStiffness,
+                              0.0, 0.0, 0.0, 0.0, stroke, force, pop ? 0.0035 : 0.0065);
+                return run(*string, rate, 0.003);
+            };
+            const auto silent = brush(0.0), half = brush(0.025), full = brush(0.05);
+            double power = 0.0, residual = 0.0;
+            for (size_t i = 0; i < full.size(); ++i)
+            {
+                power += full[i] * full[i];
+                const double error = full[i] - 2.0 * half[i];
+                residual += error * error + silent[i] * silent[i];
+            }
+            check(power > 0.0 && residual < 1e-8 * power,
+                  "slap and pop transmit the specified skin force, including silence");
+
             const double drive = pop ? 5.4 : 10.5;
             const auto x = strike(pop, 8.0, 0.0006, drive);
             const auto plain = strike(pop, 0.0, 0.0006, drive);
             const double earliest = ((hit - at) + (hit - tap)) / speed;
             const double returnTime = 2.0 * tap / speed;
+            size_t start = x.size();
             double first = 0.0, echo = 0.0, outside = 0.0, onset = -1.0;
             for (size_t i = 0; i < x.size(); ++i)
             {
@@ -1379,7 +1403,10 @@ void testImpactTravel()
                 if (packet == 0.0)
                     continue;
                 if (onset < 0.0)
+                {
+                    start = i;
                     onset = t;
+                }
                 const double a = t - onset;
                 const double b = a - returnTime;
                 if (a < 0.0038)
@@ -1393,6 +1420,30 @@ void testImpactTravel()
             check(first > 0.0 && std::abs(echo / first - 1.0) < 0.002,
                   "the pickup hears the direct collision and one saddle reflection");
             check(outside == 0.0, "the local collision modes do not ring in the loop");
+            // The nut branch has two extra runs of the open span above
+            // the crown. Compare signed cross-correlation with the first
+            // pulse at the nearest sample (the delay itself is fractional).
+            const auto back = strike(pop, 8.0, 0.0006, drive, 0.0, -1.0, 0.78);
+            const double flight = 2.0 * (BassString::scaleMetres - hit) / speed;
+            const size_t delay = static_cast<size_t>(std::llround(flight * rate));
+            const bool fits = delay > 0 && start + delay + static_cast<size_t>(0.0038 * rate) < back.size();
+            check(fits, "impact and return fit inside the recording");
+            if (fits)
+            {
+                check(std::equal(x.begin(), x.begin() + start + delay - 1, back.begin()),
+                      "a return cannot precede the trip to the nut and back");
+                double cross = 0.0;
+                for (size_t i = start; i < start + static_cast<size_t>(0.0038 * rate); ++i)
+                    cross += (x[i] - plain[i]) * (back[i + delay] - x[i + delay]);
+                check(cross < -0.65 * first && cross > -0.81 * first,
+                      "the returning impact inverts at the nut and loses energy");
+            }
+            check(x == strike(pop, 8.0, 0.0006, drive, 0.0, -1.0, -1.0)
+                      && strike(pop, 8.0, 0.0006, drive, 0.0, -1.0, 1.0)
+                          == strike(pop, 8.0, 0.0006, drive, 0.0, -1.0, 2.0),
+                  "return amplitude stays in the passive range");
+            check(strike(pop, 8.0, 0.004, 0.01, 0.0, -1.0, 0.78) == strike(pop, 0.0, 0.004, 0.01),
+                  "a miss cannot create a return");
             // Pluck again while the first packet is crossing the pickup.
             // The new gesture changes the string but the travelling impact
             // and its bridge reflection must finish uninterrupted.
@@ -2258,7 +2309,7 @@ void testNonFiniteAndInvalidSetters()
     using Slap = BassString::SlapPopParams;
     for (auto field : {&Slap::topPlaneScale, &Slap::fretImpactStiffness, &Slap::fretImpactDecaySeconds,
                        &Slap::fretClearanceScale, &Slap::slapThumpImpulse, &Slap::slapClackImpulse,
-                       &Slap::slapClackMidShare, &Slap::attackPitchSnapCents, &Slap::attackPitchSnapDecaySeconds})
+                       &Slap::slapClackMidShare, &Slap::reboundShare, &Slap::attackPitchSnapCents, &Slap::attackPitchSnapDecaySeconds})
     {
         Slap slap;
         slap.technique = BassString::PluckTechnique::slap;

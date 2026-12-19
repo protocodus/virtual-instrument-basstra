@@ -392,10 +392,11 @@ private:
     // The held strings a key holds through the stroke.
     // soloMask: the strings soloed when the notes are picked.
     // forbiddenMask: strings already claimed by another sub-group (e.g. harmonics) in the stroke.
+    bool descendingOrnament(const Pending& lead, Articulation initial, int start) const noexcept;
     void assign(const Pending* notes, int count,
                 const std::array<bool, BasstraEngine::stringCount>& held, std::uint8_t soloMask,
-                std::uint8_t forbiddenMask,
-                std::array<int, BasstraEngine::stringCount>& stringFor) const noexcept;
+                std::uint8_t forbiddenMask, Articulation style,
+                std::array<int, BasstraEngine::stringCount>& stringFor, int afterLead = 0) const noexcept;
     void schedule(const Event& e) noexcept;
     void cancelEvents(int stringIndex, EventKind kind) noexcept;
     bool strikeQueued(int stringIndex) const noexcept;

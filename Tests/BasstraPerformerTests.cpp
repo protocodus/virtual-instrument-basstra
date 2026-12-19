@@ -2861,18 +2861,20 @@ void testPickEdgeCases()
     check(playOpen(0.0, true) == fingers, "the pick's gauge leaves the fingers alone");
 }
 
+double rmsDiff(const std::vector<float>& a, const std::vector<float>& b)
+{
+    const size_t n = std::min(a.size(), b.size());
+    double s = 0.0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const double d = static_cast<double>(a[i]) - static_cast<double>(b[i]);
+        s += d * d;
+    }
+    return std::sqrt(s / static_cast<double>(n));
+}
+
 void testAllControlsAndKeyswitchesHaveSoundImpact()
 {
-    const auto rmsDiff = [](const std::vector<float>& a, const std::vector<float>& b) {
-        const size_t n = std::min(a.size(), b.size());
-        double s = 0.0;
-        for (size_t i = 0; i < n; ++i)
-        {
-            const double d = static_cast<double>(a[i]) - static_cast<double>(b[i]);
-            s += d * d;
-        }
-        return std::sqrt(s / static_cast<double>(n));
-    };
     const auto renderControls = [](const basstra::BasstraControls& c, bool chord = false, bool pick = false) {
         auto p = makePerformer();
         p->setControls(c);
@@ -3543,6 +3545,93 @@ void testReleaseRealismAndFretRattle()
     check(clankLift > 2.5, "high-velocity stroke excites upper fret rattle / clank");
 }
 
+void testHandContinuity()
+{
+    using Player = BasstraPerformer;
+    // A downward ornament that starts on an open-string pitch needs
+    // both notes on the neighbouring string, under the same finger span.
+    constexpr int lead = 38, lower = 1;
+    for (const int articulation : {2, 3})
+        for (const int block : {31, 512})
+        {
+            auto p = makePerformer();
+            auto controls = p->controls();
+            controls.lookahead = true;
+            p->setControls(controls);
+            p->noteOn(0, lead, 96);
+            render(*p, 0.028, block);
+            p->noteOn(0, Player::firstArticulationKey + articulation, 90);
+            render(*p, 0.007, block);
+            p->noteOn(0, lead - 2, 90);
+            render(*p, 0.028, block);
+            check(p->stringNote(lower) == lead && p->stringFret(lower) == 5,
+                  "lookahead starts a descending ornament on a stopped unison");
+            render(*p, 0.18, block);
+            check(p->stringNote(lower) == lead - 2 && p->stringFret(lower) == 3
+                      && p->stringNote(lower + 1) != lead,
+                  "a descending slide or pull stays on one string");
+        }
+    for (const int mode : {0, 1, 2, 3, 4})
+    {
+        auto p = makePerformer();
+        auto controls = p->controls();
+        controls.lookahead = true;
+        p->setControls(controls);
+        p->noteOn(0, lead, 96, mode == 0 ? lower + 1 : -1);
+        render(*p, 0.025);
+        if (mode == 4)
+        {
+            p->noteOff(0, lead);
+            render(*p, 0.005);
+        }
+        if (mode != 1)
+            p->noteOn(0, Player::firstArticulationKey + 2, 90);
+        p->noteOn(0, lead - 2, 90);
+        if (mode == 2)
+            p->noteOn(0, lead + 4, 90);
+        if (mode == 3)
+            p->noteOff(0, lead - 2);
+        render(*p, 0.035);
+        check(p->stringNote(lower + 1) == lead,
+              "an explicit string, plain second attack, chord, gap or cancelled note keeps the open lead");
+    }
+    for (bool look : {false, true})
+    {
+        auto p = makePerformer();
+        auto c = p->controls();
+        c.lookahead = look;
+        p->setControls(c);
+        p->noteOn(0, 49, 90, 3);
+        render(*p, 0.12);
+        p->noteOn(0, 42, 90);
+        render(*p, 0.12);
+        check(p->stringNote(3) == 49 && p->stringNote(2) == 42,
+              "a held G-string sixth fret favours the nearby D-string fourth fret");
+        p->reset();
+        p->noteOn(0, 34, 90, 1);
+        render(*p, 0.12);
+        p->noteOn(0, 36, 90);
+        render(*p, 0.12);
+        check(p->stringNote(1) == 34 && p->stringNote(0) == 36,
+              "a stretch preference cannot steal a held A string when E is free");
+        p->reset();
+        p->noteOn(0, Player::firstArticulationKey + 7, 100);
+        p->noteOn(0, 38, 90);
+        render(*p, 0.12);
+        check(p->stringNote(1) == 38 && p->stringFret(1) == 5,
+              "vibrato prefers a stopped D over the open D");
+    }
+    for (bool skip : {false, true})
+    {
+        auto p = makePerformer();
+        p->noteOn(0, 43, 95, 3);
+        render(*p, skip ? 0.08 : 0.42);
+        p->noteOn(0, skip ? 33 : 38, 95, skip ? 1 : 2);
+        render(*p, 0.04);
+        check(!p->lastStrokeWasRake(), "a skipped string or a long gap breaks a finger rake");
+    }
+}
+
 void testSimandlAndRightHandTechnique()
 {
     // 1. 34-inch Simandl fingering avoids muddy high E frets when A/D/G can play cleanly
@@ -3614,6 +3703,24 @@ void testNewKeyswitches030()
     std::printf("Staccato held-key decay (0.01..0.05 vs 0.25..0.35): %.1f dB\n", earlyDb - lateDb);
     check(earlyDb - lateDb > 18.0, "Staccato releases early even while MIDI key stays held");
 
+    for (int technique : {BasstraPerformer::slapKey, BasstraPerformer::popKey})
+    {
+        const auto stroke = [technique](double life) {
+            auto p = makePerformer();
+            auto controls = p->controls();
+            controls.life = life;
+            p->setControls(controls);
+            p->noteOn(0, technique, 100);
+            p->noteOn(0, 28, 110, 0);
+            return render(*p, 0.04);
+        };
+        const auto dry = stroke(0.0);
+        check(dry == stroke(0.0), "zero Life keeps the open-string stroke repeatable");
+        const auto normal = stroke(0.5);
+        check(rmsDiff(dry, normal) > 1e-6 && rmsDiff(normal, stroke(1.0)) > 1e-6,
+              "Life affects slap and pop across the engine and Rack ranges");
+    }
+
     // Thumb (11): warmer than fingerstyle; Slap (14) & Pop (15 held): brighter clank
     const auto styleEnergy = [](int key, bool heldPop) {
         auto p = makePerformer();
@@ -3652,6 +3759,25 @@ void testNewKeyswitches030()
             p->noteOn(0, note, vel, string);
             return render(*p, 0.35);
         };
+        // A brushed thumb must not hit a fixed impact floor. The
+        // hook should still speak at that velocity and grow into a pop.
+        for (const bool pop : {false, true})
+            for (int string = 0; string < 4; ++string)
+            {
+                double previous = -300.0;
+                for (const int v : {8, 24, 64, 127})
+                {
+                    const auto take = renderSlapPop(pop, false, 28 + 5 * string, v, string);
+                    double power = 0.0;
+                    const size_t count = static_cast<size_t>(0.035 * rate);
+                    for (size_t j = 0; j < count; ++j)
+                        power += take[j] * take[j];
+                    const double attack = 10.0 * std::log10(power / count);
+                    check(std::isfinite(attack) && attack > previous + 1.0,
+                          "slap and pop attacks grow from a brush to a full stroke on every string");
+                    previous = attack;
+                }
+            }
         const auto slapD2 = renderSlapPop(false, false, 38, 127, 2);
         const double d2Atk = levelBetween(slapD2, 0.0, 0.020, 30.0, 6000.0);
         // 0.10 to 0.30 s. Until 3.5.0 the length given was 0.30, which read
@@ -5001,6 +5127,7 @@ void testFundamentalFloorUnderLife()
 
 int main()
 {
+    testHandContinuity();
     testShapes();
     testStrums();
     testPickTiming();

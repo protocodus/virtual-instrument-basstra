@@ -38,6 +38,8 @@ struct BassSlapPopParams
     double slapClackMidShare = 0.5;
     double attackPitchSnapCents = 0.0;
     double attackPitchSnapDecaySeconds = 0.0;
+    // Fraction of the collision retained on return from the nut or stopped fret.
+    double reboundShare = 0.0;
 };
 
 // The instrument under the frets, toward the poles: the body and neck's
@@ -738,10 +740,12 @@ private:
     double slapThumpAmplitude = 0.0;
 
     // The local fret impact crosses each pickup on the way to
-    // the bridge and once more after reflection at the saddle.
+    // the bridge and again after reflection. The nut-side branch
+    // arrives later, with its own saddle reflection.
     int impactWindow = 0; // one trip for this stroke to meet the row
     bool returningPop = false;
     double armedMid = 0.0, armedHigh = 0.0;
+    double armedRebound = 0.0;
     double clackDepth = 0.0;
     struct ImpactWave
     {
@@ -750,6 +754,8 @@ private:
         double time = 0.0, hit = 0.0;
         double travel = 0.0; // seconds per metre at impact
         double mid = 0.0, high = 0.0;
+        double pitch = 1.0;
+        double returnDelay = 0.0, returnGain = 0.0;
         double packet(double seconds) const noexcept;
     };
     ImpactWave clack, previousClack;

@@ -11,12 +11,33 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.12.5 — 2026-12-19 — Hook depth and hand position
+
+- A light pop catches less of the string before release. Gentle thumb
+  strikes and pops can fall below the old impact floor. Firm strokes
+  keep their full contact, and muted hits retain their crack.
+- The fretting hand accounts for held stops, protects sustained voices
+  and can prepare a fretted unison for a quick pull-off or slide.
+  Natural harmonic selection uses a lookup of playable intervals.
+- Finger rakes follow adjacent strings. Player Noise adds a small shared
+  change of attack across a stroke without changing Strum timing.
+
 ### 3.12.4 — 2026-12-19 — Intonation across the fretboard
 
 The pluck still raises pitch on the attack. The sustained note compensates
 for string stretch and neck response at each fret, including the high
 positions on the low E. The tuning test now measures all 89 string
 positions from low B through D♯4, with a one-cent limit.
+
+### 3.12.3 — 2026-12-19 — Slap and pop
+
+- A slapped string has more body under the thumb. Its contact point follows
+  Pick position and the player's timing changes how long the pad damps it.
+- Popped strings release nearer the neck and snap less sharp. The low
+  strings carry more of the lower fret resonance.
+- The fret sound falls in pitch as the contact unloads. A single inverted
+  reflection travels back from the stopping hand or nut. Muted notes absorb
+  it. Player noise adds a brief brush against the winding.
 
 ### 3.12.2 — 2026-12-18 — Real-time safety, CPU optimization, and ProtocodusDSP 0.105.0
 
@@ -244,6 +265,14 @@ Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#h
 
 ## Known gaps
 
+- **Playing technique.** A 50 ms preview can anticipate a single
+  connected descent of up to two frets on the same channel. Reach costs,
+  the 300 ms rake window and the pop's 85% to 100% preload are estimates.
+  The added variation at full Player Noise is bounded to 4% in pick
+  force, 2% for fingers and 2 mm in pick position. It vanishes at zero.
+  The model's initial lift follows string tension and position. It has
+  yet to be verified against measured finger travel.
+
 - **Switching oversampling mid-note mutes ringing strings.** Changing
   oversampling re-runs `BasstraEngine::prepare()` and `reset()`, clearing the
   string rails while restoring held fret and bend tuning for the next stroke.
@@ -264,10 +293,13 @@ Basstra and [Electry](https://github.com/protocodus/virtual-instrument-electry#h
 - **Body and frets.** The motion between the last measured point on
   a Precision copy and the saddle is an estimate on both basses.
   Individual high frets and neck relief remain approximate.
-- **Slap and pop.** The fret collision includes an estimate of two local
-  modes and a single reflection from the bridge. The model still sustains
-  more upper harmonics than the [reference basses](Docs/validation/string-contact-2026-12-13.md),
-  particularly with both J pickups.
+- **Slap and pop.** The two falling local modes, their variation with
+  register and pickup aperture at peak amplitude, and the loss on a single
+  stopped-end return are estimates. So are hand placement, stroke force
+  and velocity curves, per-string thump and midrange balance, pitch snap,
+  winding drag, thumb damping and timing. A [comparison with a J bass](Docs/validation/slap-pop-comparison-2026-12-19.md)
+  constrains the early brightness but does not measure those parameters
+  independently. Sustained treble still varies from the [reference basses](Docs/validation/string-contact-2026-12-13.md).
 - **Values borrowed from a sibling, the Stratocaster or a Jazz Bass, until a bass measures them:**
   - the pickup's flux law (a Strat single coil's, Novak et al.) and calibrated across-axis share;
   - the coil's winding capacitance and loss (Fender's '62 reissue Jazz coils);
