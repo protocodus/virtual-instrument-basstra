@@ -18,6 +18,15 @@
 
 namespace basstra
 {
+// Amount of calibrated pitch in the attack, and the difference
+// from this string's normal sustain intonation.
+struct StrokeTuning
+{
+    double amount = 0.0;
+    double cents = 0.0;
+    int partial = 0;        // 0 for a normal stroke, 2..10 for a touch
+    double reference = 1.0; // master tune and any string detune
+};
 
 enum class BassPluckTechnique
 {
@@ -349,7 +358,8 @@ public:
                const SlapPopParams& slapPop = {},
                double skinNewtons = 0.0,
                double skinFollowSeconds = 0.0,
-               std::uint32_t skinSeed = 1u) noexcept;
+               std::uint32_t skinSeed = 1u,
+               StrokeTuning tuning = {}) noexcept;
     // Gentle warm right-hand pad touch when muting/stopping a ringing string
     // (driven by BasstraControls::releaseNoise). Zero adds none.
     void muteTouch(double touchNewtons, double decaySeconds, std::uint32_t seed = 1u) noexcept;
@@ -502,6 +512,10 @@ private:
     // A fitted instrument compensates the settled string. The bare string
     // retains its physical small-signal tuning at every excitation level.
     bool intonated = false;
+    int attackPartial = 0;
+    double attackMix = 0.0;
+    double attackRatio = 0.0;
+    double attackOffset = 0.0;
     double sustainStretch = 0.0;
     double sustainMix = 0.0;
     double sustainStep = 0.0;
@@ -629,6 +643,7 @@ private:
     // takes it out so a fretted note stays in tune, and the plane along the
     // top, whose fret does not yield, puts it back.
     double neckDelay = 0.0;
+    double fretPhaseDelay(double omega) const noexcept;
     double neckPhaseDelay(double omega) const noexcept;
     double designedStiffness = -1.0;
     float allpassCoefficient = 0.0f;

@@ -895,7 +895,8 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
                         const BassString::SlapPopParams& slapPop,
                         double skinNewtons,
                         double skinFollowSeconds,
-                        std::uint32_t skinSeed) noexcept
+                        std::uint32_t skinSeed,
+                        StrokeTuning tuning) noexcept
 {
     if (!isPrepared || stringIndex < 0 || stringIndex >= stringCount)
         return;
@@ -916,10 +917,11 @@ void BasstraEngine::pluck(int stringIndex, double forceNewtons, double metresFro
         updateCoilGeometry(stringIndex);
         placeOnNeck(stringIndex);
     }
+    tuning.reference = masterTune;
     string.pluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
                  opposedPlanes, heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale,
                  contactWidthMetres, fleshShape, fleshGrainScale, slapPop,
-                 skinNewtons, skinFollowSeconds, skinSeed);
+                 skinNewtons, skinFollowSeconds, skinSeed, tuning);
     // The rails leave out the deflected rest the pluck starts from, so the
     // coils, which read the string's distance from their poles, take it
     // here: the string under them already stands that far aside.

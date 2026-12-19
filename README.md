@@ -11,6 +11,15 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.12.6 — 2026-12-19 — Harmonics and palm mutes
+
+- Harmonics now tune the sounding partial to its equal-tempered note.
+  The calculation includes neck loading and string dispersion and
+  stays in effect after the finger lifts.
+- Palm mutes account for the force of the stroke and the shorter skin
+  contact high up the neck. The one-cent test covers all four strings,
+  including the five notes below open E.
+
 ### 3.12.5 — 2026-12-19 — Hook depth and hand position
 
 - A light pop catches less of the string before release. Gentle thumb

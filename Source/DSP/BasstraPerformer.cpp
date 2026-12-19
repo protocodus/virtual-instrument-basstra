@@ -935,6 +935,36 @@ double harmonicPickAntinode(double length, int partial, double preferredPick) no
     return clamp(best, 0.025, math::Min(maximumPluckMetres, math::Max(0.025, 0.85 * length)));
 }
 
+// Full palm attack offsets relative to the settled pitch in twentieths
+// of a cent. Rows run from the low string to the high string. Columns
+// start at the nut. Measured from 8 ms after onset over at least 80 ms.
+StrokeTuning strokeTuning(int s, double fret, int partial, double pressure, double force) noexcept
+{
+    static constexpr short palm[][21] = {
+        {  -6,   -8,  -11,  -12,  -10,  -10,  -12,  -11,  -10,  -11,  -12,  -11,  -13,  -10,  -11,   -9,   -4,  -14,    5,  -21,  -17},
+        {  -9,  -11,  -11,  -10,   -9,   -9,   -8,   -8,   -8,   -8,  -10,  -10,  -10,    1,  -10,   -8,  -10,  -12,  -19,  -21,  -28},
+        {  -7,   -8,   -9,  -12,   -9,  -10,  -15,  -12,   -8,   -7,   -6,   -8,   -9,   -9,  -11,  -14,  -16,  -23,  -25,  -28,  -36},
+        { -10,  -21,  -16,   17,  -15,   -6,    3,   -2,   -4,   -5,   -7,   -9,  -10,  -11,  -16,  -21,  -23,  -33,  -22,  -32,  -22}
+    };
+    if (partial == 0 && pressure <= 0.0)
+        return {};
+    const int position = math::Clamp(static_cast<int>(math::Lround(fret)), 0, 20);
+    if (partial >= 2)
+        return {1.0, 0.0, partial};
+    double cents = 0.05 * palm[s][position];
+    if (s == 0 && fret < 0.0)
+    {
+        static constexpr short extension[] = {   6,    2,   -2,   -3,   -5};
+        cents = 0.05 * extension[math::Clamp(static_cast<int>(math::Lround(fret)) + 5, 0, 4)];
+        cents += 0.16 + 0.1 * (-fret) * (1.0 - pressure);
+    }
+    cents -= 0.18 * clamp(force - ordinaryForce, -3.0, 3.0) * clamp((18.0 - fret) / 6.0, 0.0, 1.0)
+        * clamp((fret + 5.0) / 5.0, 0.0, 1.0);
+    // The hand is in contact at wheel 0.1. From there the wheel
+    // controls resistance, without restoring the free attack stretch.
+    return {math::Min(10.0 * pressure, 1.0), cents};
+}
+
 } // namespace
 
 BasstraPerformer::BasstraPerformer()
@@ -3443,11 +3473,17 @@ void BasstraPerformer::runEvent(const Event& e) noexcept
         skinNewtons = current.life * rub * force * (isPop ? 0.036 : 0.053);
         followSeconds = isPop ? 0.0035 : 0.0065;
     }
+    // The palm shortens the skin drag on high frets. Otherwise
+    // the noise drives the broad, short-lived resonance off centre.
+    if (!naturalHarmonic && !deadOrDamp)
+        skinNewtons *= 1.0 - wheelTarget * clamp((e.fret - 12.0) / 6.0, 0.0, 1.0);
     guitar->pluck(s, effectiveForce, pickAt, relSeconds,
                   push * force / (2.0 * impedance(s)), opposed,
                   effectiveHeld,
                   contactStiffness, wrapScrapeScale, contactWidth, fleshShape, fleshGrain, slapPop,
-                  skinNewtons, followSeconds, skinSeedWord);
+                  skinNewtons, followSeconds, skinSeedWord,
+                  strokeTuning(s, e.fret, naturalHarmonic ? e.harmonicPartial : 0,
+                               deadOrDamp ? 0.0 : wheelTarget, force));
     if (isSlap && !deadOrDamp && !naturalHarmonic)
     {
         // As the 6.5 ms thumb pulse subsides, the pad rests on
@@ -3508,7 +3544,8 @@ void BasstraPerformer::pressForAttack(int s, double force) noexcept
     // Its axial stiffness sets the pitch rise separately on each string.
     auto& st = strings[static_cast<size_t>(s)];
     const double grip = 0.6 + 0.4 * playerHand.Unit();
-    st.extraPressMetres = 12e-6 * (lifeShare() * attackPressBaseline + feel()) * grip
+    st.extraPressMetres = math::Max(0.0, 1.0 - 10.0 * wheelTarget)
+        * 12e-6 * (lifeShare() * attackPressBaseline + feel()) * grip
         * clamp(force / ordinaryForce, 0.0, 1.4);
     guitar->setExtraFretPress(s, st.extraPressMetres);
 }

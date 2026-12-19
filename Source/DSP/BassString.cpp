@@ -732,6 +732,8 @@ void BassString::prepare(double rate, int stringIndex, int updateSamples) noexce
 
 void BassString::settle() noexcept
 {
+    attackPartial = 0;
+    attackMix = attackRatio = attackOffset = 0.0;
     sustainMix = 0.0;
     attackLeft = 0;
     // What a rung-down string still holds sits 200 dB under a pluck, yet left
@@ -1287,6 +1289,7 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     // Linearizing 1 - 2^(-cents/1200) costs under 0.005 cents at 4 cents.
     constexpr double logTwoOver1200 = 0.0005776226504666211;
     sustainStretch = (sampleRate / fundamental) * (logTwoOver1200 * cents);
+    attackOffset = (sampleRate / fundamental) * attackRatio;
 
     const double waveSpeed = 2.0 * intonedOpen * openNow;
     samplesPerMetre = sampleRate / waveSpeed;
@@ -1349,16 +1352,8 @@ void BassString::setTuning(double newFret, double tensionRatio, bool glide) noex
     }
 
     const double w0 = 2.0 * pi * fundamental / sampleRate;
-    double s0 = 0.0, c0 = 0.0;
-    math::SinCos(w0, s0, c0);
     neckDelay = neckPhaseDelay(w0);
-    const double filterDelay
-        = (sectionCount > 4
-               ? filters::WaveguideFret<dispersionSections, filters::WrapBypass::Track>::PhaseDelay(
-                     w0, s0, c0, loss, allpassCoefficient)
-               : filters::WaveguideFret<4, filters::WrapBypass::Track>::PhaseDelay(
-                     w0, s0, c0, loss, allpassCoefficient))
-        + neckDelay;
+    const double filterDelay = fretPhaseDelay(w0) + neckDelay;
     baseLoopDelay = sampleRate / fundamental - filterDelay;
     double total = split.Bound(baseLoopDelay);
     damperDelay = 0.0;
@@ -1988,7 +1983,8 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
                         const SlapPopParams& slapPop,
                         double skinNewtons,
                         double skinFollowSeconds,
-                        std::uint32_t skinSeed) noexcept
+                        std::uint32_t skinSeed,
+                        StrokeTuning tuning) noexcept
 {
     if (!acceptsPluck(forceNewtons, metresFromBridge, releaseSeconds, strokeMetresPerSecond,
                       heldShare, contactStiffnessNewtonsPerMetre, wrapScrapeScale, contactWidthMetres,
@@ -2109,10 +2105,30 @@ void BassString::pluck(double forceNewtons, double metresFromBridge,
         pitchSnapOffset = 0.0;
         pitchSnapDecay = 0.0;
     }
-    // A point touch isolates a harmonic. Its reduced energy and natural
-    // partial spacing must survive the touch lifting later in this stroke.
-    const bool harmonic = dampers[1].resistance > 0.0 && dampers[1].width == 0.0;
-    attackLeft = harmonic ? -1 : static_cast<int>(0.10 * sampleRate);
+    const bool pointTouch = dampers[1].resistance > 0.0 && dampers[1].width == 0.0;
+    attackMix = intonated ? sanitizeClamped(tuning.amount, 0.0, 1.0, 0.0) : 0.0;
+    const double correction = sanitizeClamped(tuning.cents, -20.0, 20.0, 0.0);
+    attackRatio = correction * 0.0005776226504666211;
+    attackPartial = tuning.partial >= 2 && tuning.partial <= 10 ? tuning.partial : 0;
+    if (intonated && attackPartial != 0)
+    {
+        // Fit exactly k cycles of the requested tempered overtone in a
+        // round trip. Dispersion and neck loading must be evaluated at
+        // the overtone itself. Keep the ratio after the finger lifts,
+        // so subsequent changes to tuning and bends still scale it.
+        constexpr int interval[] = {12, 19, 24, 28, 31, 34, 36, 38, 40};
+        const double hz = spec->openHz * sanitizeClamped(tuning.reference, 0.5, 2.0, 1.0)
+            * math::Exp2((fret + interval[attackPartial - 2]) / 12.0);
+        if (hz < 0.5 * sampleRate)
+        {
+            const double w = 2.0 * pi * hz / sampleRate;
+            const double roundTrip = sampleRate * attackPartial / hz - fretPhaseDelay(w) - neckPhaseDelay(w);
+            const double difference = baseLoopDelay - sustainStretch - roundTrip;
+            attackRatio += math::Clamp(difference * fundamental / sampleRate, -0.05, 0.05);
+        }
+    }
+    attackOffset = (sampleRate / fundamental) * attackRatio;
+    attackLeft = pointTouch ? -1 : static_cast<int>((0.10 + 0.18 * attackMix) * sampleRate);
     // The stretch is measured on a grid counted from the latest pluck, so a
     // string played again after silence sounds as a new one does.
     stretchCountdown = recountCountdown = 0;
@@ -2327,6 +2343,17 @@ float BassString::rubbing() noexcept
     return rubNewtons * rubOsc.Process(speed, spec->wrapMetres, ridgeGain * surfaceScale * speed, textureGain);
 }
 
+double BassString::fretPhaseDelay(double w) const noexcept
+{
+    double sn = 0.0, cs = 0.0;
+    math::SinCos(w, sn, cs);
+    return sectionCount > 4
+        ? filters::WaveguideFret<dispersionSections, filters::WrapBypass::Track>::PhaseDelay(
+              w, sn, cs, loss, allpassCoefficient)
+        : filters::WaveguideFret<4, filters::WrapBypass::Track>::PhaseDelay(
+              w, sn, cs, loss, allpassCoefficient);
+}
+
 double BassString::neckPhaseDelay(double omega) const noexcept
 {
     double conductances[BassNeck::modeCount] {};
@@ -2451,9 +2478,9 @@ float BassString::arrive() noexcept
             pitchSnapOffset = 0.0;
     }
     // Both planes share the string's tension, and so its stretch.
-    // Preserve the first 100 ms of energy-dependent stretch. Ease into
-    // the calibrated sustain over 180 ms. On a repeated stroke release
-    // the correction in 10 ms so the delay read never jumps.
+    // Free strokes retain the attack stretch. Short muted strokes use
+    // the palm calibration before easing into sustain. A touched note
+    // keeps the chosen partial in tune throughout its decay.
     if (attackLeft != 0)
     {
         if (attackLeft > 0) --attackLeft;
@@ -2461,7 +2488,8 @@ float BassString::arrive() noexcept
     }
     else
         sustainMix = math::Min(1.0, sustainMix + sustainStep);
-    const double playingStretch = stretch + sustainMix * (sustainStretch - stretch);
+    const double attack = stretch + attackMix * (sustainStretch + attackOffset - stretch);
+    const double playingStretch = attack + sustainMix * (sustainStretch - attack);
     const double readAt = split.Total() - playingStretch - pitchSnapOffset - split.Left();
     const double topAt = readAt - topShortfall + neckDelay;
     const Float2 atFret = fretTap.Read(poles.right, top.right, write, readAt, topAt);
@@ -2874,7 +2902,10 @@ void BassString::leave(float neckVelocity, std::array<float, tapCount>& towardPo
                 returningPop = false;
         }
         obstaclePluckDisp *= leak;
-        double clearanceScale = 1.0;
+        // A held palm or touch constrains motion toward the board.
+        // Leave the fret clear on these strokes, including a hard low
+        // B. A slap or pop supplies its own impact clearance below.
+        double clearanceScale = 1.0 + 8.0 * attackMix;
         double stiffnessBoost = 0.0;
         if (slapImpactEnv > 0.0)
         {

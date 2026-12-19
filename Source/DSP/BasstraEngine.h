@@ -119,7 +119,8 @@ public:
                const BassString::SlapPopParams& slapPop = {},
                double skinNewtons = 0.0,
                double skinFollowSeconds = 0.0,
-               std::uint32_t skinSeed = 1u) noexcept;
+               std::uint32_t skinSeed = 1u,
+               StrokeTuning tuning = {}) noexcept;
 
     double fundamentalHz(int stringIndex) const noexcept;
     // Moving under a pickup, from its own stroke or another's through the

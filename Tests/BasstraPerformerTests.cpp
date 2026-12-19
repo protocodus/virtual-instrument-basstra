@@ -1216,7 +1216,7 @@ void testHarmonics()
         const double partial = partialHz(*p, s, k);
         // The touch lasts 0.1 s; listen after it lifts, as the recordings
         // are read (BasstraPerformer.cpp, harmonicTouchSeconds).
-        const double harmonic = level(y, 0.3, 0.6, partial);
+        const double harmonic = level(y, 0.3, 0.6, tempered);
         const double fundamental = level(y, 0.3, 0.6, base);
         check(std::abs(1200.0 * std::log2(partial / tempered)) < 20.0, "a harmonic is the note asked for");
         std::printf("harmonic %d on string %d fret %d (partial %d): %.1f dB over the fundamental\n", note,
@@ -3199,92 +3199,57 @@ void testAllTonesTuned()
     std::printf("every key 23..63 at the ordinary stroke: %.2f cents worst (key %d)\n", worstKey, worstNote);
     check(worstKey <= 1.0, "every key is in tune");
 
-    // A bass string's own partials stand off k times its fundamental where
-    // they meet the neck's modes (BassNeck, Fleischer's measured
-    // conductances): the open A's 2nd 0.9 cents flat under the 114 Hz mode
-    // and its 1st fret's 1.5 sharp over it, the D's 3rd at its 9th and 11th
-    // frets 4.7 and 4.8 sharp under the 433 Hz resonance. So each untabbed
-    // harmonic is checked against the same partial plucked ordinarily on its
-    // string and fret, and its choice of partial against equal temperament:
-    // 2, 3, 4 or 6 times, never more than the 1.96 cents a 3rd or 6th stands
-    // off it.
-    //
-    // Against the plucked partial the harmonic stands a little flat, and by
-    // no more than its string's stretch. A string plucked at the ordinary
-    // stroke swings wide and reads sharp of its pitch at rest, by what
-    // BasstraEngine::restPitch tunes it flat for; a harmonic's stroke leaves
-    // only the one partial and its multiples swinging. The open E's 6th
-    // reads +2.5 cents plucked at velocity 15, +4.9 at 77 and +7.0 at 120,
-    // and +2.6 as a harmonic at 77. Until 3.5.0 the bound was 2 cents either
-    // way, what the guitar's 4 left after the 1.96: it read 1.67 only while
-    // 0.8.0's neck took the plucked E's swing, and 2.24 on the measured neck,
-    // where the E rings longer, with the harmonic where it was. 0.3 cents is
-    // what the tuner's check allows a reading.
-    double worstChoice = 0.0, widestGap = 0.0, worstOver = -1e9, leastInside = 1e9;
+    // Check the sounding pitch, including the open fifth partial when
+    // requested by tablature. Its nearest tempered note can also be
+    // reached with an octave harmonic on a stopped string.
+    constexpr int harmonic = BasstraPerformer::firstArticulationKey
+        + static_cast<int>(BasstraPerformer::Articulation::harmonic);
+    const auto targetHz = [](int key) { return 440.0 * std::exp2((key - 69) / 12.0); };
+    double worstHarm = 0.0;
     for (int note = 40; note <= BasstraPerformer::highestKey; ++note)
     {
         p->reset();
-        p->noteOn(0, harmonicKey, 100);
+        p->noteOn(0, harmonic, 100);
         p->noteOn(0, note, 77);
-        const auto y = render(*p, 0.7);
-        int s = -1;
-        for (int k = 0; k < strings; ++k)
-            if (p->stringNote(k) == note)
-                s = k;
-        check(s >= 0, "every untabbed harmonic takes a string");
-        if (s < 0)
-            continue;
-        const int under = openNote[s] + p->stringFret(s);
-        const int partial = static_cast<int>(std::lround(hzOf(note) / hzOf(under)));
-        worstChoice = std::max(worstChoice, std::abs(1200.0 * std::log2(partial) - 100.0 * (note - under)));
-        const double harmonic = peakCentsFrom(y, rate, 0.22, 0.40, hzOf(note));
-        p->reset();
-        p->noteOn(0, sustainKey, 100);
-        p->noteOn(0, under, 77, s);
-        const double plucked = peakCentsFrom(render(*p, 0.7), rate, 0.22, 0.40, hzOf(note));
-        const double gap = plucked - harmonic;
-        widestGap = std::max(widestGap, gap);
-        worstOver = std::max(worstOver, -gap);
-        leastInside = std::min(leastInside, -1200.0 * std::log2(BasstraEngine::restPitch(s)) - gap);
+        const auto y = render(*p, 0.70);
+        const double err = peakCentsFrom(y, rate, 0.22, 0.40, targetHz(note));
+        check(std::abs(err) <= 1.0, "automatic harmonic selection stays within one cent");
+        worstHarm = std::max(worstHarm, std::abs(err));
     }
-    std::printf("untabbed harmonics (40..63): partials %.2f cents off equal temperament at worst; under the "
-                "same partial plucked by %.2f cents at most, %.2f inside the string's stretch at least, "
-                "over it by %.2f at most\n", worstChoice, widestGap, leastInside, worstOver);
-    check(worstChoice < 1.97, "every untabbed harmonic takes a partial in equal temperament's tune");
-    check(worstOver < 0.3, "no untabbed harmonic stands over its string's own partial plucked");
-    check(leastInside > 0.0, "every untabbed harmonic stands under it by less than the string's stretch");
 
-    // The palm's own pull on the pitch, read at Life 0. At its default Life
-    // adds the fingertip's skin noise, a random force on top of the stroke's
-    // that cannot retune the string, but under the full palm the note is
-    // short and quiet enough that the noise excites its broad resonance off
-    // centre: the G's 17th and 20th frets (262 and 311 Hz, inside the noise's
-    // band) read 3.6 and 5.0 cents flat over the window, the other eighteen
-    // within 0.7 cents of Life 0's, and with no skin every one reads as at
-    // Life 0 (a first stroke carries no other scatter).
-    const auto atDefault = p->controls();
-    {
-        auto c = atDefault;
-        c.life = 0.0;
-        p->setControls(c);
-    }
     double worstPalm = 0.0;
     for (int s = 0; s < strings; ++s)
-        for (int fret : {0, 5, 12, 17, 20})
+        for (int fret = s == 0 ? -5 : 0; fret <= BasstraPerformer::frets; ++fret)
         {
+            const int key = openNote[s] + fret;
+            if (fret >= 0 && key + 12 <= BasstraPerformer::highestKey)
+            {
+                p->reset();
+                p->noteOn(0, harmonic, 100);
+                p->noteOn(0, key + 12, 77, s);
+                const auto y = render(*p, 0.70);
+                const double err = peakCentsFrom(y, rate, 0.22, 0.40, targetHz(key + 12));
+                if (!(std::abs(err) <= 1.0))
+                    std::printf("harmonic string %d MIDI %d: %+.4f cents\n", s, key + 12, err);
+                check(p->stringNote(s) == key + 12 && std::abs(err) <= 1.0,
+                      "each tabbed harmonic sounds within one cent on its own string");
+                worstHarm = std::max(worstHarm, std::abs(err));
+            }
+
             p->reset();
-            p->noteOn(0, sustainKey, 100); // a reset keeps the latched Harmonic above
+            p->noteOn(0, BasstraPerformer::firstArticulationKey, 100);
             p->modWheel(1.0);
-            const int note = openNote[s] + fret;
-            p->noteOn(0, note, 77, s);
-            // At least 80 ms and eight periods.
-            const double length = std::max(0.080, 8.0 / hzOf(note));
+            p->noteOn(0, key, 77, s);
+            const double length = std::max(0.080, 8.0 / targetHz(key));
             const auto y = render(*p, 0.010 + length);
-            worstPalm = std::max(worstPalm, std::abs(peakCentsFrom(y, rate, 0.008, length, hzOf(note))));
+            const double err = peakCentsFrom(y, rate, 0.008, length, targetHz(key));
+            if (!(std::abs(err) <= 1.0))
+                std::printf("full palm string %d fret %d: %+.4f cents\n", s, fret, err);
+            check(p->stringNote(s) == key && std::abs(err) <= 1.0,
+                  "the full palm stays within one cent on every string and fret");
+            worstPalm = std::max(worstPalm, std::abs(err));
         }
-    std::printf("full palm on every string, frets 0 to 20: %.2f cents worst\n", worstPalm);
-    check(worstPalm < 4.0, "the full palm stays in tune on every string and fret");
-    p->setControls(atDefault);
+    std::printf("all strings: harmonics %.3f cents, full palm %.3f cents worst\n", worstHarm, worstPalm);
 
     // Sweeping the mod wheel on ringing notes keeps pitch steady without clicks.
     for (int note : {43, 50})
