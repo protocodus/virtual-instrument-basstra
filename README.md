@@ -11,6 +11,13 @@ There are no demos yet: they arrive with the factory presets (Known gaps).
 
 ## Version history
 
+### 3.12.4 — 2026-12-19 — Intonation across the fretboard
+
+The pluck still raises pitch on the attack. The sustained note compensates
+for string stretch and neck response at each fret, including the high
+positions on the low E. The tuning test now measures all 89 string
+positions from low B through D♯4, with a one-cent limit.
+
 ### 3.12.2 — 2026-12-18 — Real-time safety, CPU optimization, and ProtocodusDSP 0.105.0
 
 - **P ↔ J circuit crossfade & pickup seeding.** Double-buffered `BasstraEngine` coils across a 4 ms quintic fade with `BassString::displacementAt()` swing seeding so switching between P and J models mid-note stays glitch-free; unified `BassCircuit::sameEffectiveControls` (ignoring unused `bridgeVolume` in P mode) and pre-`prepare()` guards across `BassAmp`, `BassCircuit`, `BasstraEngine`, and `BasstraPerformer`.

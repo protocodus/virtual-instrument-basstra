@@ -183,7 +183,8 @@ public:
     // the open string's speaking length from nut to saddle, and how far the
     // saddle sits behind the scale's end, metres. Call it before prepare.
     // Every position on the string (setTaps, pluck, setDamper, rub) is metres
-    // from this saddle.
+    // from this saddle. This also engages the sustain calibration for
+    // the assembled instrument (neck, pickups and player).
     void setIntonation(double openMetres, double saddleSetbackMetres) noexcept;
     // Where the player's tuner left the open string at rest: its pitch over
     // standard pitch (BasstraEngine::restPitch), with the host's master tune on
@@ -496,6 +497,13 @@ private:
     // and ramped between.
     double stretchSamplesPerJoule = 0.0;
     double stretchStiffness = 0.0;
+    // A fitted instrument compensates the settled string. The bare string
+    // retains its physical small-signal tuning at every excitation level.
+    bool intonated = false;
+    double sustainStretch = 0.0;
+    double sustainMix = 0.0;
+    double sustainStep = 0.0;
+    int attackLeft = 0;
     double stretch = 0.0;
     double stretchStep = 0.0;
     int stretchCountdown = 0;

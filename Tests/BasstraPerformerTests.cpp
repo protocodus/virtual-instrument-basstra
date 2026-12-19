@@ -3149,6 +3149,32 @@ void testSlideAndLegatoStrokes()
     }
 }
 
+// Different fingerings of the same key have different speaking lengths,
+// tension and coupling to the neck. Test actual sound on the requested
+// string after the attack, including notes the automatic player assigns
+// elsewhere.
+void testEveryFingering()
+{
+    auto p = makePerformer();
+    double worst = 0.0;
+    for (int s = 0; s < BasstraEngine::stringCount; ++s)
+        for (int fret = (s == 0 ? -5 : 0); fret <= BasstraPerformer::frets; ++fret)
+        {
+            const int key = openNote[s] + fret;
+            p->reset();
+            p->noteOn(0, key, 77, s);
+            const auto y = render(*p, 0.85);
+            const double target = 440.0 * std::exp2((key - 69) / 12.0);
+            const double error = peakCentsFrom(y, rate, 0.35, 0.45, target);
+            if (!(std::abs(error) <= 1.0))
+                std::printf("string %d fret %d MIDI %d: %+.4f cents\n", s, fret, key, error);
+            check(p->stringNote(s) == key && std::abs(error) <= 1.0,
+                  "every string and fret plays within one cent of equal temperament");
+            worst = std::max(worst, std::abs(error));
+        }
+    std::printf("every fingering at velocity 77: %.3f cents worst\n", worst);
+}
+
 // Every key in tune at the ordinary stroke once its attack has passed, as
 // harmonics, under the full palm and while the palm moves.
 void testAllTonesTuned()
@@ -3169,7 +3195,7 @@ void testAllTonesTuned()
         }
     }
     std::printf("every key 23..63 at the ordinary stroke: %.2f cents worst (key %d)\n", worstKey, worstNote);
-    check(worstKey < 2.5, "every key is in tune");
+    check(worstKey <= 1.0, "every key is in tune");
 
     // A bass string's own partials stand off k times its fundamental where
     // they meet the neck's modes (BassNeck, Fleischer's measured
@@ -5028,6 +5054,7 @@ int main()
     testConnectedLookaheadFretNoise();
     testPickEdgeCases();
     testAllControlsAndKeyswitchesHaveSoundImpact();
+    testEveryFingering();
     testAllTonesTuned();
     testPerformerStateFixes();
     testArticulationAndPickBalance();
